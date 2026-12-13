@@ -396,8 +396,16 @@ else()
         get_filename_component(MKW_ANDROID_NDK_ROOT "${CMAKE_TOOLCHAIN_FILE}" DIRECTORY)
         get_filename_component(MKW_ANDROID_NDK_ROOT "${MKW_ANDROID_NDK_ROOT}" DIRECTORY)
         get_filename_component(MKW_ANDROID_NDK_ROOT "${MKW_ANDROID_NDK_ROOT}" DIRECTORY)
+        # The NDK's prebuilt folder is named after the machine building (a Windows PC builds too).
+        if(CMAKE_HOST_WIN32)
+            set(MKW_ANDROID_NDK_HOST_TAG "windows-x86_64")
+        elseif(CMAKE_HOST_APPLE)
+            set(MKW_ANDROID_NDK_HOST_TAG "darwin-x86_64")
+        else()
+            set(MKW_ANDROID_NDK_HOST_TAG "linux-x86_64")
+        endif()
         set(MKW_ANDROID_LOG_LIB
-            "${MKW_ANDROID_NDK_ROOT}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/28/liblog.so")
+            "${MKW_ANDROID_NDK_ROOT}/toolchains/llvm/prebuilt/${MKW_ANDROID_NDK_HOST_TAG}/sysroot/usr/lib/aarch64-linux-android/28/liblog.so")
         if(NOT EXISTS "${MKW_ANDROID_LOG_LIB}")
             message(FATAL_ERROR "Could not derive this machine's liblog.so from CMAKE_TOOLCHAIN_FILE "
                 "(looked for ${MKW_ANDROID_LOG_LIB}) - the Dawn Android package patch below needs it.")
