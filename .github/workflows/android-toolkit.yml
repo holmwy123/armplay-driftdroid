@@ -38,6 +38,7 @@ jobs:
 
       - name: Publish
         run: |
+          set -o pipefail
           dotnet publish translator/src/Translator.Cli/Translator.Cli.csproj -c Release -r linux-bionic-arm64 \
             -p:CppCompilerAndLinker="$NDK_BIN/aarch64-linux-android29-clang" \
             -p:ObjCopyName="$NDK_BIN/llvm-objcopy" \

@@ -38,6 +38,9 @@
     <TrimmerRootAssembly Include="Translator.Cli" />
     <TrimmerRootAssembly Include="Translator.Core" />
     <TrimmerRootAssembly Include="YamlDotNet" />
+    <!-- The NDK's newer lld refuses the runtime's version script naming _init/_fini, which bionic
+         executables do not define. -->
+    <LinkerArg Include="-Wl,--undefined-version" />
   </ItemGroup>
 
 </Project>
