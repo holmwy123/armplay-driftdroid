@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Translator.Core.Build;
 using Translator.Core.Mods;
+using Translator.Core;
 using Xunit;
 
 namespace Translator.Tests;
