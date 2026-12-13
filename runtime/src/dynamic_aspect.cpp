@@ -470,8 +470,12 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
     if (!(canvas > MkwDynamicAspect::kEggRecordWidth169 + 8.0f)) {
         return widen;                                          // not wider than 16:9
     }
-    if (std::fabs(2.0f * screenHalf - canvas) > canvas * 0.02f) {
-        return widen;                                          // not the screen's own 2D canvas
+    // The screen's own 2D projection: as wide as one of the canvas records (the menus draw with the
+    // framebuffer-width one, 608 x the widening, and scale the layout into it by the view matrix).
+    const float canvas43 = static_cast<float>(Memory::Read16(kEggScreenRecord43));
+    if (std::fabs(2.0f * screenHalf - canvas) > canvas * 0.02f &&
+        std::fabs(2.0f * screenHalf - canvas43) > canvas43 * 0.02f) {
+        return widen;
     }
     const float frameHalf = screenHalf * (MkwDynamicAspect::kEggRecordWidth169 / canvas);
     const float reach = screenHalf + 2.0f;
