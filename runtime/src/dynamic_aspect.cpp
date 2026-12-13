@@ -295,7 +295,9 @@ enum class MenuWide { Keep, Stretch, FollowBar };
 MenuWide MenuWideRule(const char* layout) {
     if (IsFullScreenLayout(layout) || std::strcmp(layout, "bg") == 0 ||
         std::strcmp(layout, "option_bg") == 0 || std::strcmp(layout, "bg_ranking") == 0 ||
-        std::strcmp(layout, "ending_photo_snap_bg") == 0) {
+        std::strcmp(layout, "ending_photo_snap_bg") == 0 ||
+        // The Title scene's blurred background, which stays behind the license pages.
+        std::strcmp(layout, "title_boke") == 0) {
         return MenuWide::Stretch;
     }
     if (std::strcmp(layout, "common_w008_back") == 0) {

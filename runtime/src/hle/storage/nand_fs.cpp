@@ -7,6 +7,7 @@
 #include "isa/big_endian.h"
 #include "hle/storage/riivolution.h"
 #include "runtime_log.h"
+#include "guest_abi/guest_region.h"
 
 #include <array>
 #include <cstring>
@@ -253,16 +254,23 @@ static bool ResolveRiivolutionSaveHostPath(const std::string& absoluteWiiPath, s
 }
 
 // A save made on a Wii of another region stamps that region in the top four bits of the halfword at
-// 0x26B0A (RKSYS::CheckRegion, 0x805482D8). This PAL game then only offers "Create New Save Data" or
+// 0x26B0A (RKSYS::CheckRegion, 0x805482D8): 0 Japan, 1 USA, 2 Europe. The game then only offers "Create New Save Data" or
 // "Return to the Wii Menu" ("Your Country setting has been changed..."), which is what players saw
 // after importing a US save. The save format is otherwise the same in every region, so the save is
-// restamped as PAL with its checksum fixed (CRC-32 of the first 0x27FFC bytes, stored after them),
+// restamped as the running disc's region (it used to be PAL always, which made a USA disc reject its
+// own save on every boot) with its checksum fixed (CRC-32 of the first 0x27FFC bytes, stored after them),
 // once per file, keeping the original as rksys.dat.region-backup.
 namespace {
 constexpr size_t kSaveBytes = 0x2BC000;
 constexpr size_t kSaveRegionOffset = 0x26B0A;
 constexpr size_t kSaveChecksumOffset = 0x27FFC;
-constexpr uint16_t kSaveRegionPal = 2;
+uint16_t SaveRegionOfDisc() {
+    switch (::GuestRegion::CurrentFacts().letter) {
+    case 'J': return 0;
+    case 'E': return 1;
+    default: return 2; // PAL
+    }
+}
 
 uint32_t SaveCrc32(const uint8_t* data, size_t length) {
     static const auto table = [] {
@@ -306,12 +314,12 @@ void RestampSaveRegion(const std::string& hostPath) {
                uint32_t{save[offset + 3]};
     };
     const uint16_t stamp = static_cast<uint16_t>((save[kSaveRegionOffset] << 8) | save[kSaveRegionOffset + 1]);
-    if (std::memcmp(save.data(), "RKSD", 4) != 0 || (stamp >> 12) == kSaveRegionPal ||
+    if (std::memcmp(save.data(), "RKSD", 4) != 0 || (stamp >> 12) == SaveRegionOfDisc() ||
         SaveCrc32(save.data(), kSaveChecksumOffset) != readBe32(kSaveChecksumOffset)) {
         return; // not a save, already PAL, or damaged (the game reports that itself)
     }
     std::filesystem::copy_file(hostPath, hostPath + ".region-backup", std::filesystem::copy_options::skip_existing, ec);
-    const uint16_t restamped = static_cast<uint16_t>((stamp & 0x0FFF) | (kSaveRegionPal << 12));
+    const uint16_t restamped = static_cast<uint16_t>((stamp & 0x0FFF) | (SaveRegionOfDisc() << 12));
     save[kSaveRegionOffset] = static_cast<uint8_t>(restamped >> 8);
     save[kSaveRegionOffset + 1] = static_cast<uint8_t>(restamped);
     const uint32_t crc = SaveCrc32(save.data(), kSaveChecksumOffset);
@@ -320,7 +328,8 @@ void RestampSaveRegion(const std::string& hostPath) {
     }
     std::ofstream out(hostPath, std::ios::binary | std::ios::trunc);
     out.write(reinterpret_cast<const char*>(save.data()), static_cast<std::streamsize>(save.size()));
-    LogNandWarning("SaveRegion", "save from region %u restamped as PAL: %s", static_cast<unsigned>(stamp >> 12),
+    LogNandWarning("SaveRegion", "save from region %u restamped as region %u: %s", static_cast<unsigned>(stamp >> 12),
+                   static_cast<unsigned>(SaveRegionOfDisc()),
                    hostPath.c_str());
 }
 
