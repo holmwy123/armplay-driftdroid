@@ -44,7 +44,7 @@ public sealed class BaseFunctionIndex
     public static BaseFunctionIndex Load(string path)
     {
         var json = File.ReadAllText(path);
-        var manifest = JsonSerializer.Deserialize<BaseManifest>(json)
+        var manifest = JsonSerializer.Deserialize<BaseManifest>(json, Translator.Core.IO.JsonOutput.Compact)
             ?? throw new InvalidDataException($"Failed to parse base manifest: {path}");
         return new BaseFunctionIndex(manifest.Functions);
     }

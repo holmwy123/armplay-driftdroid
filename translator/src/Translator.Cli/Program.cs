@@ -1734,7 +1734,7 @@ int RunTranslateModCore(string[] argsTail, string? outputDirectoryOverride)
             $"[translator] Suppressed legacy Retro WFC payload bootstrap hook at 0x{legacyBootstrapHook:X8}; " +
             "the shared payload is initialized statically.");
     }
-    var baseManifest = JsonSerializer.Deserialize<BaseManifest>(File.ReadAllText(baseManifestPath))
+    var baseManifest = JsonSerializer.Deserialize<BaseManifest>(File.ReadAllText(baseManifestPath), JsonOutput.Compact)
         ?? throw new InvalidDataException($"Failed to parse base manifest: {baseManifestPath}");
     RetroWfcContractLoweringPlan? retroWfcLoweringPlan = null;
     RetroWfcPayloadLoadResult? retroWfcPayload = null;

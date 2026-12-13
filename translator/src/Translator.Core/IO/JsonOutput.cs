@@ -1,6 +1,7 @@
 using System;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 
 namespace Translator.Core.IO;
 
@@ -14,17 +15,22 @@ public static class JsonOutput
     /// Machine-read documents. Indentation only inflates files that already
     /// measure tens of megabytes and that no human opens.
     /// </summary>
-    public static readonly JsonSerializerOptions Compact = new() { WriteIndented = false };
+    public static readonly JsonSerializerOptions Compact = new() { WriteIndented = false, TypeInfoResolver = Resolver() };
 
     /// <summary>Machine-read documents whose schema is spelled in camelCase.</summary>
     public static readonly JsonSerializerOptions CompactCamelCase = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        WriteIndented = false
+        WriteIndented = false,
+        TypeInfoResolver = Resolver()
     };
 
     /// <summary>Documents small enough - and read by people often enough - to indent.</summary>
-    public static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
+    public static readonly JsonSerializerOptions Indented = new() { WriteIndented = true, TypeInfoResolver = Resolver() };
+
+    // Compile-time metadata first (needed by the Android build), reflection for everything else.
+    private static IJsonTypeInfoResolver Resolver() =>
+        JsonTypeInfoResolver.Combine(TranslatorJsonContext.Default, new DefaultJsonTypeInfoResolver());
 
     private static readonly byte[] TrailingNewLine = Encoding.UTF8.GetBytes(Environment.NewLine);
 
