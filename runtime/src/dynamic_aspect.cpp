@@ -22,6 +22,9 @@ extern "C" int g_gxFrameCount;
 namespace {
 
 bool g_widescreenConfigured = false;
+// Title scene tracking for the white widescreen sides (see NoteControlLoaded).
+bool g_titleScene = false;
+int g_lastControlLoadFrame = -1000;
 uint32_t g_lastEggWidth43 = 0;
 uint32_t g_lastEggWidth169 = 0;
 
@@ -214,6 +217,9 @@ void UpdateMkwDynamicAspectSurface(uint32_t surfaceWidth, uint32_t surfaceHeight
     }
     AuroraSetViewportPolicy(AURORA_VIEWPORT_STRETCH);
     ApplyEggScreenRecords(surfaceWidth, surfaceHeight);
+    const bool whiteSides = g_titleScene && Memory::Read32(MKW_GADDR(809BD730)) == 0 &&
+                            MkwDynamicAspect::AspectRatioFactor(surfaceWidth, surfaceHeight) > 1.02f;
+    AuroraSetDisplayClearOverride(whiteSides ? 1u : 0u, 0xFF, 0xFF, 0xFF);
 }
 
 void ConfigureMkwDynamicAspect(bool widescreen, uint32_t surfaceWidth, uint32_t surfaceHeight) {
@@ -227,6 +233,7 @@ void ConfigureMkwDynamicAspect(bool widescreen, uint32_t surfaceWidth, uint32_t 
         return;
     }
 
+    AuroraSetDisplayClearOverride(0u, 0, 0, 0);
     AuroraSetViewportPolicy(AURORA_VIEWPORT_FIT);
     VILockAspectRatio(4, 3);
     ApplyEggScreenRecords(surfaceWidth, surfaceHeight);
@@ -290,18 +297,29 @@ bool IsFullScreenLayout(const char* layout) {
 // the top and bottom bars stretch to the screen edges; the bars' title, instruction text and Back
 // button move with their bar; everything else (buttons, text, pictures) keeps its 16:9 shape in
 // the middle.
-enum class MenuWide { Keep, Stretch, FollowBar, Zoom };
+enum class MenuWide { Keep, Stretch, FollowBar };
+
+// The Title scene (title screen and license pages) is drawn at its 16:9 size in the middle, the
+// title screen and the blurred copy of it behind the license pages at the same place, so nothing
+// jumps between them; the empty sides are cleared white instead of black. A scene loads its
+// controls in one burst, so a burst that includes the "title" layout marks the Title scene and the
+// next burst without it ends it.
+
+void NoteControlLoaded(const char* layout) {
+    if (g_gxFrameCount - g_lastControlLoadFrame > 30) {
+        g_titleScene = false;
+    }
+    g_lastControlLoadFrame = g_gxFrameCount;
+    if (layout != nullptr && std::strcmp(layout, "title") == 0) {
+        g_titleScene = true;
+    }
+}
 
 MenuWide MenuWideRule(const char* layout) {
     if (IsFullScreenLayout(layout) || std::strcmp(layout, "bg") == 0 ||
         std::strcmp(layout, "option_bg") == 0 || std::strcmp(layout, "bg_ranking") == 0 ||
         std::strcmp(layout, "ending_photo_snap_bg") == 0) {
         return MenuWide::Stretch;
-    }
-    // The Title scene's blurred picture of the title screen, behind the license pages: a picture,
-    // so it is enlarged evenly (losing a little blurred top and bottom) rather than stretched.
-    if (std::strcmp(layout, "title_boke") == 0) {
-        return MenuWide::Zoom;
     }
     if (std::strcmp(layout, "common_w008_back") == 0) {
         return MenuWide::FollowBar;
@@ -365,16 +383,12 @@ extern "C" void ControlLoader_LoadVariant_HLE_805c33a8(CpuContext* ctx)
     const uint32_t raceConfig = Memory::Read32(MKW_GADDR(809BD728));
     const uint32_t screens = raceConfig != 0 ? Memory::Read8(raceConfig + 0x29u) : 1u;
     const MenuWide menuRule = named ? MenuWideRule(layout) : MenuWide::Keep;
+    NoteControlLoaded(named ? layout : nullptr);
 
     if (wide > 1.02f && menuRule == MenuWide::Stretch) {
         // Backgrounds, bars and black backdrops: stretched to the full width.
         position[0] *= wide;
         position[3] *= wide;
-    } else if (wide > 1.02f && menuRule == MenuWide::Zoom) {
-        position[0] *= wide;
-        position[1] *= wide;
-        position[3] *= wide;
-        position[4] *= wide;
     } else if (wide > 1.02f && !inRace && menuRule == MenuWide::FollowBar) {
         // Title, instruction text and Back button: same place on their stretched bar.
         position[0] *= wide;

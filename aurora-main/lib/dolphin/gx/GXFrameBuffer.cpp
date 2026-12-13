@@ -1,3 +1,4 @@
+#include "dolphin/gx/GXAurora.h"
 #include "gx.hpp"
 #include "__gx.h"
 
@@ -12,6 +13,7 @@
 #include "../vi/vi_internal.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -23,6 +25,9 @@ struct CopyClearState {
   bool clearDepth = false;
   aurora::Vec4<float> clearColorValue{0.f, 0.f, 0.f, 1.f};
 };
+
+// ArmPlay display-clear override: bit 24 = enabled, low 24 bits = 0xRRGGBB.
+std::atomic<u32> g_displayClearOverride{0};
 
 CopyClearState get_copy_clear_state(GXBool clear) {
   if (!clear) {
@@ -397,6 +402,11 @@ u32 GXSetDispCopyYScale(f32 vscale) {
   return get_num_xfb_lines_internal(static_cast<u16>(g_gxState.dispCopySrc.height), iScale);
 }
 
+void AuroraSetDisplayClearOverride(u32 enable, u8 r, u8 g, u8 b) {
+  g_displayClearOverride.store(enable ? (0x1000000u | (u32{r} << 16) | (u32{g} << 8) | u32{b}) : 0u,
+                               std::memory_order_relaxed);
+}
+
 void GXSetCopyClear(GXColor color, u32 depth) {
   // BP 0x4F: clear color R + A
   u32 reg0 = 0;
@@ -507,7 +517,14 @@ void GXCopyDisp(void* dest, GXBool clear) {
     g_gxState.displayCopyHeight = dstHeight;
   }
 
-  const auto clearState = get_copy_clear_state(clear);
+  auto clearState = get_copy_clear_state(clear);
+  if (const u32 ov = g_displayClearOverride.load(std::memory_order_relaxed);
+      clearState.clearColor && (ov & 0x1000000u) != 0) {
+    clearState.clearColorValue = aurora::Vec4<float>{static_cast<float>((ov >> 16) & 0xFF) / 255.f,
+                                                     static_cast<float>((ov >> 8) & 0xFF) / 255.f,
+                                                     static_cast<float>(ov & 0xFF) / 255.f,
+                                                     clearState.clearColorValue.w()};
+  }
   auto copyFilter = combined_copy_filter_coefficients(g_gxState.copyFilterVFilter);
   if (aurora::g_config.disableCopyFilter) {
     copyFilter = {0, copyFilter[0] + copyFilter[1] + copyFilter[2], 0};
