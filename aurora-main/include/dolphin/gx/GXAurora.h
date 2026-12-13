@@ -107,10 +107,6 @@ typedef enum _AuroraViewportPolicy {
  * When AURORA_VIEWPORT_NATIVE is used, GXSetTexCopySrc/GXSetTexCopyDst will use native framebuffer resolution.
  */
 void AuroraSetViewportPolicy(AuroraViewportPolicy policy);
-// ArmPlay: when enabled, display copies clear the EFB to this colour instead of the game's copy-clear
-// colour (used to make the empty sides of a widescreen title screen white). Texture copies keep the
-// game's colour. Safe to call from any thread.
-void AuroraSetDisplayClearOverride(u32 enable, u8 r, u8 g, u8 b);
 // Opt-in workaround for GPU drivers that mis-handle dynamically indexed matrix arrays in vertex
 // shaders (reported on Adreno: skinned characters render as only their eyes). Takes effect for
 // pipelines created after the call.

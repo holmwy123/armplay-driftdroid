@@ -112,11 +112,24 @@ PPC_NATIVE_OVERRIDE_VOID(80173430, GX__SetScissor_80173430, (uint32_t l, uint32_
 // Projection
 // ============================================================================
 
+// ArmPlay: the last projection, for the menu edge widening in dynamic_aspect.cpp.
+extern "C" {
+float g_armplayProjScaleX = 0.0f;
+float g_armplayProjOffsetX = 0.0f;
+int g_armplayProjOrtho = 0;
+}
+static void ArmPlayNoteProjection(const float* m, GXProjectionType pt) {
+    g_armplayProjOrtho = pt == GX_ORTHOGRAPHIC ? 1 : 0;
+    g_armplayProjScaleX = m[0];
+    g_armplayProjOffsetX = m[3];
+}
+
 extern "C" void GX__SetProjection_8017301c(uint32_t ma, uint32_t pt) {
     const uint32_t* raw=(const uint32_t*)GuestToHostPtr(ma, 64); float m[16];
     SwapBeF32ArrayToHost(raw, m, 16);
     GXSetProjection(m, (GXProjectionType)pt);
     UpdateProjectionVectorFromMatrix(m, (GXProjectionType)pt);
+    ArmPlayNoteProjection(m, (GXProjectionType)pt);
 }
 PPC_NATIVE_OVERRIDE_VOID(8017301c, GX__SetProjection_8017301c, (uint32_t ma, uint32_t pt), (ma, pt));
 
@@ -128,6 +141,7 @@ extern "C" void GX__SetProjectionv_80173080(uint32_t pa) {
     if(pt==GX_PERSPECTIVE){ m[2]=v[2]; m[6]=v[4]; m[14]=-1.f; } else { m[3]=v[2]; m[7]=v[4]; m[15]=1.f; }
     GXSetProjection(m, pt);
     UpdateProjectionVectorFromProjV(v);
+    ArmPlayNoteProjection(m, pt);
 }
 PPC_NATIVE_OVERRIDE_VOID(80173080, GX__SetProjectionv_80173080, (uint32_t pa), (pa));
 

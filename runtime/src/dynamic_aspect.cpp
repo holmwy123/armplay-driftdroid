@@ -22,9 +22,6 @@ extern "C" int g_gxFrameCount;
 namespace {
 
 bool g_widescreenConfigured = false;
-// Title scene tracking for the white widescreen sides (see NoteControlLoaded).
-bool g_titleScene = false;
-int g_lastControlLoadFrame = -1000;
 uint32_t g_lastEggWidth43 = 0;
 uint32_t g_lastEggWidth169 = 0;
 
@@ -217,9 +214,6 @@ void UpdateMkwDynamicAspectSurface(uint32_t surfaceWidth, uint32_t surfaceHeight
     }
     AuroraSetViewportPolicy(AURORA_VIEWPORT_STRETCH);
     ApplyEggScreenRecords(surfaceWidth, surfaceHeight);
-    const bool whiteSides = g_titleScene && Memory::Read32(MKW_GADDR(809BD730)) == 0 &&
-                            MkwDynamicAspect::AspectRatioFactor(surfaceWidth, surfaceHeight) > 1.02f;
-    AuroraSetDisplayClearOverride(whiteSides ? 1u : 0u, 0xFF, 0xFF, 0xFF);
 }
 
 void ConfigureMkwDynamicAspect(bool widescreen, uint32_t surfaceWidth, uint32_t surfaceHeight) {
@@ -233,7 +227,6 @@ void ConfigureMkwDynamicAspect(bool widescreen, uint32_t surfaceWidth, uint32_t 
         return;
     }
 
-    AuroraSetDisplayClearOverride(0u, 0, 0, 0);
     AuroraSetViewportPolicy(AURORA_VIEWPORT_FIT);
     VILockAspectRatio(4, 3);
     ApplyEggScreenRecords(surfaceWidth, surfaceHeight);
@@ -293,44 +286,12 @@ bool IsFullScreenLayout(const char* layout) {
     return false;
 }
 
-// ArmPlay widescreen for menus (screens wider than 16:9), the Dolphin look: the backgrounds and
-// the top and bottom bars stretch to the screen edges; the bars' title, instruction text and Back
-// button move with their bar; everything else (buttons, text, pictures) keeps its 16:9 shape in
-// the middle.
-enum class MenuWide { Keep, Stretch, FollowBar };
-
-// The Title scene (title screen and license pages) is drawn at its 16:9 size in the middle, the
-// title screen and the blurred copy of it behind the license pages at the same place, so nothing
-// jumps between them; the empty sides are cleared white instead of black. A scene loads its
-// controls in one burst, so a burst that includes the "title" layout marks the Title scene and the
-// next burst without it ends it.
-
-void NoteControlLoaded(const char* layout) {
-    if (g_gxFrameCount - g_lastControlLoadFrame > 30) {
-        g_titleScene = false;
-    }
-    g_lastControlLoadFrame = g_gxFrameCount;
-    if (layout != nullptr && std::strcmp(layout, "title") == 0) {
-        g_titleScene = true;
-    }
-}
+// Menus on screens wider than 16:9 are handled per picture by Picture_DrawSelf_HLE below (the
+// same rule as ArmPlay's Dolphin widescreen); here only the full-screen black backdrops are widened.
+enum class MenuWide { Keep, Stretch };
 
 MenuWide MenuWideRule(const char* layout) {
-    if (IsFullScreenLayout(layout) || std::strcmp(layout, "bg") == 0 ||
-        std::strcmp(layout, "option_bg") == 0 || std::strcmp(layout, "bg_ranking") == 0 ||
-        std::strcmp(layout, "ending_photo_snap_bg") == 0) {
-        return MenuWide::Stretch;
-    }
-    if (std::strcmp(layout, "common_w008_back") == 0) {
-        return MenuWide::FollowBar;
-    }
-    // obi_top, obi_bottom, obi_top_go, gr_obi_top, option_obi_top, present_obi_top_course, ...
-    if (std::strstr(layout, "obi_") != nullptr) {
-        return (std::strstr(layout, "_text") != nullptr || std::strstr(layout, "_message") != nullptr)
-                   ? MenuWide::FollowBar
-                   : MenuWide::Stretch;
-    }
-    return MenuWide::Keep;
+    return IsFullScreenLayout(layout) ? MenuWide::Stretch : MenuWide::Keep;
 }
 
 } // namespace
@@ -383,15 +344,11 @@ extern "C" void ControlLoader_LoadVariant_HLE_805c33a8(CpuContext* ctx)
     const uint32_t raceConfig = Memory::Read32(MKW_GADDR(809BD728));
     const uint32_t screens = raceConfig != 0 ? Memory::Read8(raceConfig + 0x29u) : 1u;
     const MenuWide menuRule = named ? MenuWideRule(layout) : MenuWide::Keep;
-    NoteControlLoaded(named ? layout : nullptr);
 
     if (wide > 1.02f && menuRule == MenuWide::Stretch) {
-        // Backgrounds, bars and black backdrops: stretched to the full width.
+        // Black backdrops (fades, pause and message backgrounds): stretched to the full width.
         position[0] *= wide;
         position[3] *= wide;
-    } else if (wide > 1.02f && !inRace && menuRule == MenuWide::FollowBar) {
-        // Title, instruction text and Back button: same place on their stretched bar.
-        position[0] *= wide;
     } else if (wide > 1.02f && inRace && screens <= 2 && std::fabs(position[0]) >= 150.0f) {
         // Race HUD on the sides (position, lap, item box, timer, map: |x| >= 150 in 16:9 units,
         // as tested in Dolphin) moves out by the extra width, keeping its distance from the
@@ -426,3 +383,207 @@ extern "C" void ControlLoader_LoadVariant_HLE_805c33a8(CpuContext* ctx)
     InvokeIndirectCpu(MKW_GADDR(8063D3CC), ctx);
 }
 PPC_NATIVE_OVERRIDE_VOID(805C33A8, ControlLoader_LoadVariant_HLE_805c33a8, (CpuContext* ctx), (ctx));
+
+// ---------------------------------------------------------------------------------------------
+// Menu backgrounds out to the screen edges, ported from ArmPlay's Dolphin widescreen (bgHook in
+// MkwWidescreen.kt, tested there on the title screen, license pages, main menu, single player,
+// engine, character and cup screens and in races).
+//
+// nw4r::lyt::Picture::DrawSelf (PAL 0x8007B220), reimplemented call for call (USA 0x8007B180:
+// LoadMtx, IsModulateVertexColor, the material's SetupGX, SetVertexFormat, GetVtxPos, DrawQuad),
+// with one addition around the DrawQuad call. On a canvas wider than 16:9 a Picture pane that
+// reaches the edge of the game's 16:9 frame (bars, stripes, plain fills, the title screen's card)
+// is drawn wider, out to the real screen edge, and its texture coordinates are pushed out by the
+// same amount, so its pattern carries on (repeated or edge-extended) instead of being stretched.
+// Only a pane that stands still is widened (its position is kept in the pane's spare byte 0xD7),
+// so buttons sliding in and out are left alone. The game's stripe pane, named "line", reaches both
+// edges and is drawn wider with its texture spread over it, so its stripes and fade line up.
+// The pane's size and texture coordinates are put back right after the draw.
+// ---------------------------------------------------------------------------------------------
+
+extern "C" float g_armplayProjScaleX;  // last GXSetProjection(v): m[0] and m[3], orthographic flag
+extern "C" float g_armplayProjOffsetX; // (gx_transform.cpp)
+extern "C" int g_armplayProjOrtho;
+
+namespace {
+
+struct EdgeWiden {
+    bool active = false;
+    float savedWidth = 0.0f;
+    uint32_t texCoords = 0;
+    uint32_t texSets = 0;
+    float savedU[2][4] = {};
+};
+
+// basePt: guest address of the quad's top-left point (x is widened in place, it is a stack copy).
+EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t basePt,
+                                    uint32_t texCoordNum, uint32_t texCoords) {
+    EdgeWiden widen;
+    if (!g_widescreenConfigured || g_armplayProjOrtho == 0) {
+        return widen;
+    }
+    constexpr float kTiny = 1e-4f;
+    float scaleX = Memory::ReadFloat32(pic + 0x84);           // global matrix m00
+    if (!(scaleX >= kTiny) || std::fabs(Memory::ReadFloat32(pic + 0x88)) > kTiny) {
+        return widen;                                          // mirrored or rotated: leave it
+    }
+    float transX = Memory::ReadFloat32(pic + 0x90);           // global matrix m03
+    if (drawInfo != 0 && (Memory::Read8(drawInfo + 0x50) & 0x80) != 0) {
+        const float view = Memory::ReadFloat32(drawInfo + 0x04);
+        scaleX *= view;
+        transX = transX * view + Memory::ReadFloat32(drawInfo + 0x10);
+    }
+    const float baseX = Memory::ReadFloat32(basePt);
+    const float width = Memory::ReadFloat32(pic + 0x4C);
+    if (!(width >= kTiny)) {
+        return widen;
+    }
+    // A centred orthographic projection: the drawn canvas is 2 / p0 wide.
+    const float p0 = g_armplayProjScaleX;
+    if (!(p0 >= kTiny) || std::fabs(g_armplayProjOffsetX) > 0.01f) {
+        return widen;
+    }
+    const float screenHalf = 1.0f / p0;
+    const float canvas = static_cast<float>(Memory::Read16(kEggScreenRecord169));
+    if (!(canvas > MkwDynamicAspect::kEggRecordWidth169 + 8.0f)) {
+        return widen;                                          // not wider than 16:9
+    }
+    if (std::fabs(2.0f * screenHalf - canvas) > canvas * 0.02f) {
+        return widen;                                          // not the screen's own 2D canvas
+    }
+    const float frameHalf = screenHalf * (MkwDynamicAspect::kEggRecordWidth169 / canvas);
+    const float reach = screenHalf + 2.0f;
+    const float edge = frameHalf - 1.0f;
+
+    const float left = scaleX * baseX + transX;
+    const float right = scaleX * (baseX + width) + transX;
+    float extraLeft = 0.0f;
+    float extraRight = 0.0f;
+    if (left <= -edge && left + reach >= 0.0f) {
+        extraLeft = (left + reach) / scaleX;
+    }
+    if (right >= edge && reach - right >= 0.0f) {
+        extraRight = (reach - right) / scaleX;
+    }
+    if (!(extraLeft + extraRight > 0.0f)) {
+        return widen;
+    }
+    // Only a pane that stood at the same place last frame.
+    const uint8_t key = static_cast<uint8_t>(static_cast<int32_t>(left + right + left) & 0xFF);
+    const uint8_t previous = Memory::Read8(pic + 0xD7);
+    Memory::Write8(pic + 0xD7, key);
+    if (key != previous) {
+        return widen;
+    }
+
+    widen.active = true;
+    widen.savedWidth = width;
+    Memory::WriteFloat32(basePt, baseX - extraLeft);
+    Memory::WriteFloat32(pic + 0x4C, width + extraLeft + extraRight);
+
+    // "line" (the stripes) reaching both edges: its texture is spread over the wider quad.
+    float texLeft = extraLeft;
+    float texRight = extraRight;
+    if (extraLeft > 0.0f && extraRight > 0.0f) {
+        const uint32_t material = Memory::Read32(pic + 0x28);
+        const uint32_t texInfo = material != 0 ? Memory::Read32(material + 0x40) : 0;
+        if (texInfo != 0 && ((Memory::Read32(texInfo + 0x18) >> 25) & 3u) != 0 &&
+            Memory::Read32(pic + 0xBC) == 0x6C696E65u /* "line" */ && Memory::Read8(pic + 0xC0) == 0) {
+            texLeft = 0.0f;
+            texRight = 0.0f;
+        }
+    }
+    widen.texCoords = texCoords;
+    widen.texSets = texCoords != 0 ? std::min<uint32_t>(texCoordNum, 2u) : 0u;
+    for (uint32_t set = 0; set < widen.texSets; ++set) {
+        const uint32_t tc = texCoords + set * 0x20u;
+        // Top edge (u at +0x00 / +0x08), then bottom edge (+0x10 / +0x18).
+        for (uint32_t row = 0; row < 2; ++row) {
+            const uint32_t a = tc + row * 0x10u;
+            const float u0 = Memory::ReadFloat32(a);
+            const float u1 = Memory::ReadFloat32(a + 8);
+            widen.savedU[set][row * 2] = u0;
+            widen.savedU[set][row * 2 + 1] = u1;
+            const float perUnit = (u1 - u0) / width;
+            Memory::WriteFloat32(a, u0 - texLeft * perUnit);
+            Memory::WriteFloat32(a + 8, u1 + texRight * perUnit);
+        }
+    }
+    return widen;
+}
+
+void PutPictureBack(uint32_t pic, const EdgeWiden& widen) {
+    if (!widen.active) {
+        return;
+    }
+    Memory::WriteFloat32(pic + 0x4C, widen.savedWidth);
+    for (uint32_t set = 0; set < widen.texSets; ++set) {
+        const uint32_t tc = widen.texCoords + set * 0x20u;
+        for (uint32_t row = 0; row < 2; ++row) {
+            Memory::WriteFloat32(tc + row * 0x10u, widen.savedU[set][row * 2]);
+            Memory::WriteFloat32(tc + row * 0x10u + 8, widen.savedU[set][row * 2 + 1]);
+        }
+    }
+}
+
+} // namespace
+
+extern "C" void Picture_DrawSelf_HLE_8007b220(CpuContext* ctx)
+{
+    const uint32_t pic = ctx->gpr[3];
+    const uint32_t drawInfo = ctx->gpr[4];
+    if (Memory::Read32(pic + 0x28) == 0) {
+        return; // no material
+    }
+    const uint32_t callerSp = ctx->gpr[1];
+    const uint32_t frame = callerSp - 0x20u;
+    Memory::Write32(frame, callerSp);
+    ctx->gpr[1] = frame;
+
+    // this->LoadMtx(drawInfo) (vtable +0x70)
+    ctx->gpr[3] = pic;
+    ctx->gpr[4] = drawInfo;
+    InvokeIndirectCpu(Memory::Read32(Memory::Read32(pic) + 0x70u), ctx);
+
+    // material->SetupGX(IsModulateVertexColor(vtxColors, alpha), alpha) (vtable +0x0C)
+    const uint32_t alpha = Memory::Read8(pic + 0xB9);
+    ctx->gpr[3] = pic + 0xD8u;
+    ctx->gpr[4] = alpha;
+    InvokeIndirectCpu(MKW_GADDR(80084610), ctx);
+    const uint32_t material = Memory::Read32(pic + 0x28);
+    ctx->gpr[4] = ctx->gpr[3];
+    ctx->gpr[3] = material;
+    ctx->gpr[5] = alpha;
+    InvokeIndirectCpu(Memory::Read32(Memory::Read32(material) + 0x0Cu), ctx);
+    const uint32_t modulate = ctx->gpr[3];
+
+    // SetVertexFormat(modulate, texCoordNum)
+    ctx->gpr[4] = Memory::Read8(pic + 0xE9);
+    InvokeIndirectCpu(MKW_GADDR(800846D0), ctx);
+
+    const uint32_t vtxColors = modulate != 0 ? pic + 0xD8u : 0u;
+    const uint32_t texCoords = Memory::Read32(pic + 0xEC);
+    const uint32_t texCoordNum = Memory::Read8(pic + 0xE9);
+
+    // basePt = GetVtxPos() (returned in r3:r4), kept in this frame
+    ctx->gpr[3] = pic;
+    InvokeIndirectCpu(MKW_GADDR(800797D0), ctx);
+    const uint32_t basePt = frame + 8u;
+    Memory::Write32(basePt, ctx->gpr[3]);
+    Memory::Write32(basePt + 4u, ctx->gpr[4]);
+
+    const EdgeWiden widen = WidenPictureToScreenEdges(pic, drawInfo, basePt, texCoordNum, texCoords);
+
+    // detail::DrawQuad(basePt, size, texCoordNum, texCoords, vtxColors, alpha)
+    ctx->gpr[3] = basePt;
+    ctx->gpr[4] = pic + 0x4Cu;
+    ctx->gpr[5] = texCoordNum;
+    ctx->gpr[6] = texCoords;
+    ctx->gpr[7] = vtxColors;
+    ctx->gpr[8] = Memory::Read8(pic + 0xB9);
+    InvokeIndirectCpu(MKW_GADDR(80084D20), ctx);
+
+    PutPictureBack(pic, widen);
+    ctx->gpr[1] = callerSp;
+}
+PPC_NATIVE_OVERRIDE_VOID(8007B220, Picture_DrawSelf_HLE_8007b220, (CpuContext* ctx), (ctx));
