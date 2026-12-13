@@ -18,6 +18,12 @@ if(EXISTS "${GUEST_SYMBOL_TABLE_FILE}")
 else()
     list(APPEND SOURCES "${MKW_RUNTIME_SOURCE_DIR}/cmake/guest_symbol_table_stub.cpp")
 endif()
+# The region the game code was translated from (kMkwGuestRegion, guest_abi/guest_region.h), written
+# by generate-data-init beside the data initializer.
+set(GUEST_REGION_FILE "${MKW_RUNTIME_SOURCE_DIR}/../generated/guest_region.cpp")
+if(EXISTS "${GUEST_REGION_FILE}")
+    list(APPEND SOURCES "${GUEST_REGION_FILE}")
+endif()
 if(EXISTS "${DATA_INIT_BLOB_ASM}")
     enable_language(ASM)
     set_source_files_properties("${DATA_INIT_BLOB_ASM}" PROPERTIES LANGUAGE ASM SKIP_UNITY_BUILD_INCLUSION ON)
@@ -26,7 +32,7 @@ endif()
 # Game-derived sources compile on their own, outside the runtime's unity batches and its
 # precompiled header: the PC builder (tools/pc-builder) ships the runtime prebuilt and compiles only
 # what the translator made from the player's disc.
-foreach(_mkw_game_source IN ITEMS "${DATA_INIT_FILE}" "${GUEST_SYMBOL_TABLE_FILE}")
+foreach(_mkw_game_source IN ITEMS "${DATA_INIT_FILE}" "${GUEST_SYMBOL_TABLE_FILE}" "${GUEST_REGION_FILE}")
     if(EXISTS "${_mkw_game_source}")
         set_source_files_properties("${_mkw_game_source}" PROPERTIES
             SKIP_UNITY_BUILD_INCLUSION ON SKIP_PRECOMPILE_HEADERS ON)
@@ -101,8 +107,14 @@ function(mkw_bound_translated_compiles target)
     endif()
 endfunction()
 
+# The region the translator built for; translated code and runtime/game bind addresses to it.
+if(NOT DEFINED MKW_TRANSLATED_GUEST_REGION)
+    message(FATAL_ERROR "The translator shard manifest names no guest region; re-run emit-build-shards.")
+endif()
+
 function(mkw_configure_translated_target target)
     mkw_configure_object_target(${target})
+    target_compile_definitions(${target} PRIVATE MKW_TRANSLATED_GUEST_REGION=${MKW_TRANSLATED_GUEST_REGION})
     mkw_apply_translated_compile_options(${target})
     mkw_bound_translated_compiles(${target})
 endfunction()

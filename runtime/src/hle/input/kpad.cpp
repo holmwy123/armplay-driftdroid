@@ -1,4 +1,5 @@
 #include "hle_stubs.h"
+#include "guest_abi/guest_region.h"
 #include "memory.h"
 #include "wii_remote_input.h"
 
@@ -93,7 +94,7 @@ extern "C" int32_t KPAD__Read_HLE(uint32_t chan, uint32_t statusPtr, uint32_t co
         static uint32_t lastFlick = 0xFFFFFFFFu;
         uint32_t manager = 0;
         uint32_t holder = 0;
-        if (Memory::TryRead32(0x809BD70C, manager) && manager != 0 && (holder = manager + 4) != 0) {
+        if (Memory::TryRead32(MKW_GADDR(809BD70C), manager) && manager != 0 && (holder = manager + 4) != 0) {
             uint32_t word = 0;
             if (Memory::TryRead32(holder + 0x28 + 0x10, word) && word != lastFlick) {
                 lastFlick = word;

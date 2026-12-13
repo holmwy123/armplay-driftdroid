@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include "guest_abi/guest_region.h"
 
 struct CpuContext;
 
@@ -15,11 +16,11 @@ struct CpuContext;
 // ordering matters: before the next audio block is generated.
 namespace SoundCore {
 
-inline constexpr uint32_t kSoundThreadObject = 0x802ECEB0u;
-inline constexpr uint32_t kSoundThreadQueue = kSoundThreadObject + 800u;
-inline constexpr uint32_t kSoundThreadMutex = kSoundThreadObject + 852u;
+inline const uint32_t kSoundThreadObject = MKW_GADDR(802ECEB0);
+inline const uint32_t kSoundThreadQueue = kSoundThreadObject + 800u;
+inline const uint32_t kSoundThreadMutex = kSoundThreadObject + 852u;
 // bool SoundThread::FrameProcess(): receive one message, run one block; false on shutdown.
-inline constexpr uint32_t kSoundThreadFrameProcess = 0x800A4AF0u;
+inline const uint32_t kSoundThreadFrameProcess = MKW_GADDR(800A4AF0);
 
 // Fixed at first use (config / environment); false on platforms that are not ready for it.
 bool Enabled();

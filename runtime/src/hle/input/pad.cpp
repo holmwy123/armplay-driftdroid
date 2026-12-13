@@ -1,4 +1,5 @@
 #include "hle_stubs.h"
+#include "guest_abi/guest_region.h"
 #include "memory.h"
 #include "hle/controller_status_contract.h"
 #include "wii_remote_input.h"
@@ -42,15 +43,15 @@ PPC_NATIVE_OVERRIDE(801AF2F0, PAD__Init_HLE, uint32_t, (), ());
 
 // RaceManager instance (PAL); non-zero while a race is loaded. Its stage is the word at +0x28
 // (Raceinfo::IsAtLeastStage, 0x80536230): 0 intro, 1 countdown, 2 racing, then finished.
-constexpr uint32_t kRaceInstancePointer = 0x809BD730;
+const uint32_t kRaceInstancePointer = MKW_GADDR(809BD730);
 constexpr uint32_t kRaceStageOffset = 0x28;
 constexpr uint32_t kRaceStageRacing = 2;
 // RaceScene::isPaused (0x80554E14): the scene's own flag (byte +0x4C of the scene at 0x809BD6F8),
 // or the current UI section's (byte +0x38B of *SectionManager, SectionManager at 0x809C1E38), which
 // is the one the pause menu sets.
-constexpr uint32_t kGameScenePointer = 0x809BD6F8;
+const uint32_t kGameScenePointer = MKW_GADDR(809BD6F8);
 constexpr uint32_t kGameScenePausedOffset = 0x4C;
-constexpr uint32_t kSectionManagerPointer = 0x809C1E38;
+const uint32_t kSectionManagerPointer = MKW_GADDR(809C1E38);
 constexpr uint32_t kSectionPausedWord = 0x388; // the flag is this word's last byte (+0x38B)
 
 // The player is driving: a race is under way and not paused. The pause menu, its quit
@@ -118,7 +119,7 @@ extern "C" uint32_t PAD__Read_HLE(uint32_t statusPtr)
         static uint32_t lastButtons = 0xFFFFFFFFu;
         uint32_t manager = 0;
         uint32_t buttons = 0;
-        if (Memory::TryRead32(0x809BD70C, manager) && manager != 0 &&
+        if (Memory::TryRead32(MKW_GADDR(809BD70C), manager) && manager != 0 &&
             Memory::TryRead32(manager + 4 + 0x28 + 0x04, buttons) && buttons != lastButtons) {
             lastButtons = buttons;
             std::fprintf(stderr, "[pad-probe] race buttons %08X pad %04X\n", buttons, statuses[0].button);

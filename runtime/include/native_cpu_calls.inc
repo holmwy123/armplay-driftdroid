@@ -98,8 +98,12 @@ extern "C" void GX__SetViewport_801733b4(float l, float t, float w, float h, flo
 extern "C" void GX__SetViewportJitter_80173378(float l, float t, float w, float h, float nz, float fz, uint32_t f);
 extern "C" void GX__GetViewportv_801733e0(uint32_t oa);
 
+// Keyed by the translated region's addresses (the arguments are PAL addresses, guest_abi/guest_region.h),
+// so only translated code sees these; runtime calls resolve through the registry.
+#if defined(MKW_TRANSLATED_GUEST_REGION)
+
 #define MKW_KNOWN_TYPED_NATIVE(addr, fn, ...) \
-template <> struct KnownTypedNativeCpuCall<addr> { \
+template <> struct KnownTypedNativeCpuCall<MKW_GADDR_CT(addr)> { \
     static constexpr bool kAvailable = true; \
     static constexpr bool kLeaf = false; \
     static void Invoke(CpuContext* cpu) { (void)cpu; fn(__VA_ARGS__); } \
@@ -114,114 +118,116 @@ template <> struct KnownTypedNativeCpuCall<addr> { \
 // that can reach the scheduler, a guest callback or the frame/timing services (GXBegin,
 // GXCallDisplayList, GXDrawDone, GXCopyDisp, anything that can sleep).
 #define MKW_KNOWN_LEAF_NATIVE(addr, fn, ...) \
-template <> struct KnownTypedNativeCpuCall<addr> { \
+template <> struct KnownTypedNativeCpuCall<MKW_GADDR_CT(addr)> { \
     static constexpr bool kAvailable = true; \
     static constexpr bool kLeaf = true; \
     static void Invoke(CpuContext* cpu) { (void)cpu; fn(__VA_ARGS__); } \
 }
 #define MKW_KNOWN_LEAF_NATIVE_RET(addr, fn, ...) \
-template <> struct KnownTypedNativeCpuCall<addr> { \
+template <> struct KnownTypedNativeCpuCall<MKW_GADDR_CT(addr)> { \
     static constexpr bool kAvailable = true; \
     static constexpr bool kLeaf = true; \
     static void Invoke(CpuContext* cpu) { cpu->gpr[3] = static_cast<uint32_t>(fn(__VA_ARGS__)); } \
 }
 
-MKW_KNOWN_LEAF_NATIVE(0x8016D3A4u, GX__SetVtxDesc_8016d3a4, cpu->gpr[3], cpu->gpr[4]);
-MKW_KNOWN_LEAF_NATIVE(0x8016DC34u, GX__ClearVtxDesc_8016dc34);
-MKW_KNOWN_LEAF_NATIVE(0x8016DC68u, GX__SetVtxAttrFmt_8016dc68, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5], cpu->gpr[6], cpu->gpr[7]);
-MKW_KNOWN_LEAF_NATIVE(0x8016E37Cu, GX__SetTexCoordGen2_8016e37c, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5], cpu->gpr[6], cpu->gpr[7], cpu->gpr[8]);
-MKW_KNOWN_LEAF_NATIVE(0x8016E5A4u, GX__SetNumTexGens_8016e5a4, cpu->gpr[3]);
-MKW_KNOWN_TYPED_NATIVE(0x8016EAB0u, GX__DrawDone_8016eab0);
-MKW_KNOWN_TYPED_NATIVE(0x8016F0F0u, GX__Begin_8016f0f0, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5]);
-MKW_KNOWN_LEAF_NATIVE(0x8016F314u, GX__SetLineWidth_8016f314, cpu->gpr[3], cpu->gpr[4]);
-MKW_KNOWN_LEAF_NATIVE(0x8016F348u, GX__SetPointSize_8016f348, cpu->gpr[3], cpu->gpr[4]);
-MKW_KNOWN_LEAF_NATIVE(0x8016F3B8u, GX__SetCullMode_8016f3b8, cpu->gpr[3]);
-MKW_KNOWN_LEAF_NATIVE(0x8017054Cu, GX__SetNumChans_8017054c, cpu->gpr[3]);
-MKW_KNOWN_LEAF_NATIVE(0x80170570u, GX__SetChanCtrl_80170570, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5], cpu->gpr[6], cpu->gpr[7], cpu->gpr[8], cpu->gpr[9]);
-MKW_KNOWN_LEAF_NATIVE(0x801707F8u, GX__InitTexObj_801707f8, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5], cpu->gpr[6], cpu->gpr[7], cpu->gpr[8], cpu->gpr[9], cpu->gpr[10]);
-MKW_KNOWN_LEAF_NATIVE(0x80170A4Cu, GX__InitTexObjLOD_80170a4c, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5], static_cast<float>(cpu->fpr[1].d), static_cast<float>(cpu->fpr[2].d), static_cast<float>(cpu->fpr[3].d), cpu->gpr[6], cpu->gpr[7], cpu->gpr[8]);
-MKW_KNOWN_LEAF_NATIVE(0x80171110u, GX__InvalidateTexAll_80171110);
-MKW_KNOWN_LEAF_NATIVE(0x80170F2Cu, GX__LoadTexObj_80170f2c, cpu->gpr[3], cpu->gpr[4]);
-MKW_KNOWN_LEAF_NATIVE(0x80171B38u, GX__SetNumIndStages_80171b38, cpu->gpr[3]);
-MKW_KNOWN_LEAF_NATIVE(0x80171B58u, GX__SetTevDirect_80171b58, cpu->gpr[3]);
-MKW_KNOWN_LEAF_NATIVE(0x80171CE0u, GX__SetTevColorIn_80171ce0, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5], cpu->gpr[6], cpu->gpr[7]);
-MKW_KNOWN_LEAF_NATIVE(0x80171D20u, GX__SetTevAlphaIn_80171d20, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5], cpu->gpr[6], cpu->gpr[7]);
-MKW_KNOWN_LEAF_NATIVE(0x80171D60u, GX__SetTevColorOp_80171d60, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5], cpu->gpr[6], cpu->gpr[7], cpu->gpr[8]);
-MKW_KNOWN_LEAF_NATIVE(0x80171DB8u, GX__SetTevAlphaOp_80171db8, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5], cpu->gpr[6], cpu->gpr[7], cpu->gpr[8]);
-MKW_KNOWN_LEAF_NATIVE(0x80171E70u, GX__SetTevColorS10_80171e70, cpu->gpr[3], cpu->gpr[4]);
-MKW_KNOWN_LEAF_NATIVE(0x80171ED4u, GX__SetTevKColor_80171ed4, cpu->gpr[3], cpu->gpr[4]);
-MKW_KNOWN_LEAF_NATIVE(0x80171F30u, GX__SetTevKColorSel_80171f30, cpu->gpr[3], cpu->gpr[4]);
-MKW_KNOWN_LEAF_NATIVE(0x80171F80u, GX__SetTevKAlphaSel_80171f80, cpu->gpr[3], cpu->gpr[4]);
-MKW_KNOWN_LEAF_NATIVE(0x80171FD0u, GX__SetTevSwapMode_80171fd0, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5]);
-MKW_KNOWN_LEAF_NATIVE(0x8017200Cu, GX__SetTevSwapModeTable_8017200c, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5], cpu->gpr[6], cpu->gpr[7]);
-MKW_KNOWN_LEAF_NATIVE(0x8017214Cu, GX__SetTevOrder_8017214c, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5], cpu->gpr[6]);
-MKW_KNOWN_LEAF_NATIVE(0x801722A8u, GX__SetNumTevStages_801722a8, cpu->gpr[3]);
-MKW_KNOWN_LEAF_NATIVE(0x8017277Cu, GX__SetBlendMode_8017277c, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5], cpu->gpr[6]);
-MKW_KNOWN_LEAF_NATIVE(0x8017310Cu, GX__LoadPosMtxImm_8017310c, cpu->gpr[3], cpu->gpr[4]);
-MKW_KNOWN_LEAF_NATIVE(0x80173214u, GX__SetCurrentMtx_80173214, cpu->gpr[3]);
+MKW_KNOWN_LEAF_NATIVE(8016D3A4, GX__SetVtxDesc_8016d3a4, cpu->gpr[3], cpu->gpr[4]);
+MKW_KNOWN_LEAF_NATIVE(8016DC34, GX__ClearVtxDesc_8016dc34);
+MKW_KNOWN_LEAF_NATIVE(8016DC68, GX__SetVtxAttrFmt_8016dc68, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5], cpu->gpr[6], cpu->gpr[7]);
+MKW_KNOWN_LEAF_NATIVE(8016E37C, GX__SetTexCoordGen2_8016e37c, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5], cpu->gpr[6], cpu->gpr[7], cpu->gpr[8]);
+MKW_KNOWN_LEAF_NATIVE(8016E5A4, GX__SetNumTexGens_8016e5a4, cpu->gpr[3]);
+MKW_KNOWN_TYPED_NATIVE(8016EAB0, GX__DrawDone_8016eab0);
+MKW_KNOWN_TYPED_NATIVE(8016F0F0, GX__Begin_8016f0f0, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5]);
+MKW_KNOWN_LEAF_NATIVE(8016F314, GX__SetLineWidth_8016f314, cpu->gpr[3], cpu->gpr[4]);
+MKW_KNOWN_LEAF_NATIVE(8016F348, GX__SetPointSize_8016f348, cpu->gpr[3], cpu->gpr[4]);
+MKW_KNOWN_LEAF_NATIVE(8016F3B8, GX__SetCullMode_8016f3b8, cpu->gpr[3]);
+MKW_KNOWN_LEAF_NATIVE(8017054C, GX__SetNumChans_8017054c, cpu->gpr[3]);
+MKW_KNOWN_LEAF_NATIVE(80170570, GX__SetChanCtrl_80170570, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5], cpu->gpr[6], cpu->gpr[7], cpu->gpr[8], cpu->gpr[9]);
+MKW_KNOWN_LEAF_NATIVE(801707F8, GX__InitTexObj_801707f8, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5], cpu->gpr[6], cpu->gpr[7], cpu->gpr[8], cpu->gpr[9], cpu->gpr[10]);
+MKW_KNOWN_LEAF_NATIVE(80170A4C, GX__InitTexObjLOD_80170a4c, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5], static_cast<float>(cpu->fpr[1].d), static_cast<float>(cpu->fpr[2].d), static_cast<float>(cpu->fpr[3].d), cpu->gpr[6], cpu->gpr[7], cpu->gpr[8]);
+MKW_KNOWN_LEAF_NATIVE(80171110, GX__InvalidateTexAll_80171110);
+MKW_KNOWN_LEAF_NATIVE(80170F2C, GX__LoadTexObj_80170f2c, cpu->gpr[3], cpu->gpr[4]);
+MKW_KNOWN_LEAF_NATIVE(80171B38, GX__SetNumIndStages_80171b38, cpu->gpr[3]);
+MKW_KNOWN_LEAF_NATIVE(80171B58, GX__SetTevDirect_80171b58, cpu->gpr[3]);
+MKW_KNOWN_LEAF_NATIVE(80171CE0, GX__SetTevColorIn_80171ce0, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5], cpu->gpr[6], cpu->gpr[7]);
+MKW_KNOWN_LEAF_NATIVE(80171D20, GX__SetTevAlphaIn_80171d20, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5], cpu->gpr[6], cpu->gpr[7]);
+MKW_KNOWN_LEAF_NATIVE(80171D60, GX__SetTevColorOp_80171d60, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5], cpu->gpr[6], cpu->gpr[7], cpu->gpr[8]);
+MKW_KNOWN_LEAF_NATIVE(80171DB8, GX__SetTevAlphaOp_80171db8, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5], cpu->gpr[6], cpu->gpr[7], cpu->gpr[8]);
+MKW_KNOWN_LEAF_NATIVE(80171E70, GX__SetTevColorS10_80171e70, cpu->gpr[3], cpu->gpr[4]);
+MKW_KNOWN_LEAF_NATIVE(80171ED4, GX__SetTevKColor_80171ed4, cpu->gpr[3], cpu->gpr[4]);
+MKW_KNOWN_LEAF_NATIVE(80171F30, GX__SetTevKColorSel_80171f30, cpu->gpr[3], cpu->gpr[4]);
+MKW_KNOWN_LEAF_NATIVE(80171F80, GX__SetTevKAlphaSel_80171f80, cpu->gpr[3], cpu->gpr[4]);
+MKW_KNOWN_LEAF_NATIVE(80171FD0, GX__SetTevSwapMode_80171fd0, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5]);
+MKW_KNOWN_LEAF_NATIVE(8017200C, GX__SetTevSwapModeTable_8017200c, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5], cpu->gpr[6], cpu->gpr[7]);
+MKW_KNOWN_LEAF_NATIVE(8017214C, GX__SetTevOrder_8017214c, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5], cpu->gpr[6]);
+MKW_KNOWN_LEAF_NATIVE(801722A8, GX__SetNumTevStages_801722a8, cpu->gpr[3]);
+MKW_KNOWN_LEAF_NATIVE(8017277C, GX__SetBlendMode_8017277c, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5], cpu->gpr[6]);
+MKW_KNOWN_LEAF_NATIVE(8017310C, GX__LoadPosMtxImm_8017310c, cpu->gpr[3], cpu->gpr[4]);
+MKW_KNOWN_LEAF_NATIVE(80173214, GX__SetCurrentMtx_80173214, cpu->gpr[3]);
 
-MKW_KNOWN_LEAF_NATIVE_RET(0x801A65ACu, OS__DisableInterrupts_801a65ac);
-MKW_KNOWN_LEAF_NATIVE_RET(0x801A65C0u, OS__EnableInterrupts_FromGuest);
-MKW_KNOWN_LEAF_NATIVE_RET(0x801A65D4u, OS__RestoreInterrupts_FromGuest, static_cast<int32_t>(cpu->gpr[3]));
-MKW_KNOWN_LEAF_NATIVE(0x80173188u, GX__LoadNrmMtxImm_80173188, cpu->gpr[3], cpu->gpr[4]);
-MKW_KNOWN_LEAF_NATIVE(0x80173234u, GX__LoadTexMtxImm_80173234, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5]);
-MKW_KNOWN_LEAF_NATIVE(0x8017315Cu, GX__LoadPosMtxIndx_8017315c, cpu->gpr[3], cpu->gpr[4]);
-MKW_KNOWN_LEAF_NATIVE(0x801731E0u, GX__LoadNrmMtxIndx3x3_801731e0, cpu->gpr[3], cpu->gpr[4]);
-MKW_KNOWN_LEAF_NATIVE(0x8016E32Cu, GX__SetArray_8016e32c, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5]);
-MKW_KNOWN_LEAF_NATIVE(0x8016E1C4u, GX__SetArray_8016e1c4, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5]);
-MKW_KNOWN_LEAF_NATIVE(0x8016D9F0u, GX__GetVtxDesc_8016d9f0, cpu->gpr[3], cpu->gpr[4]);
-MKW_KNOWN_LEAF_NATIVE(0x8016DBA4u, GX__GetVtxDescv_8016dba4, cpu->gpr[3]);
-MKW_KNOWN_LEAF_NATIVE(0x8016D608u, GX__SetVtxDescv_8016d608, cpu->gpr[3]);
-MKW_KNOWN_LEAF_NATIVE(0x8016DE08u, GX__SetVtxAttrFmtv_8016de08, cpu->gpr[3], cpu->gpr[4]);
-MKW_KNOWN_LEAF_NATIVE(0x8016E04Cu, GX__GetVtxAttrFmt_8016e04c, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5], cpu->gpr[6], cpu->gpr[7]);
-MKW_KNOWN_LEAF_NATIVE(0x8016E2B8u, GX__GetVtxAttrFmtv_8016e2b8, cpu->gpr[3], cpu->gpr[4]);
-MKW_KNOWN_LEAF_NATIVE(0x8016F37Cu, GX__EnableTexOffsets_8016f37c, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5]);
-MKW_KNOWN_LEAF_NATIVE(0x80172824u, GX__SetZMode_80172824, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5]);
-MKW_KNOWN_LEAF_NATIVE(0x80172858u, GX__SetZCompLoc_80172858, cpu->gpr[3]);
-MKW_KNOWN_LEAF_NATIVE(0x80172088u, GX__SetAlphaCompare_80172088, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5], cpu->gpr[6], cpu->gpr[7]);
-MKW_KNOWN_LEAF_NATIVE(0x801727CCu, GX__SetColorUpdate_801727cc, cpu->gpr[3]);
-MKW_KNOWN_LEAF_NATIVE(0x801727F8u, GX__SetAlphaUpdate_801727f8, cpu->gpr[3]);
-MKW_KNOWN_LEAF_NATIVE(0x8017295Cu, GX__SetDstAlpha_8017295c, cpu->gpr[3], cpu->gpr[4]);
-MKW_KNOWN_LEAF_NATIVE(0x801722CCu, GX__SetFog_801722cc, cpu->gpr[3], static_cast<float>(cpu->fpr[1].d), static_cast<float>(cpu->fpr[2].d), static_cast<float>(cpu->fpr[3].d), static_cast<float>(cpu->fpr[4].d), cpu->gpr[4]);
-MKW_KNOWN_LEAF_NATIVE(0x801720C0u, GX__SetZTexture_801720c0, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5]);
-MKW_KNOWN_LEAF_NATIVE(0x8017039Cu, GX__SetChanAmbColor_8017039c, cpu->gpr[3], cpu->gpr[4]);
-MKW_KNOWN_LEAF_NATIVE(0x80170474u, GX__SetChanMatColor_80170474, cpu->gpr[3], cpu->gpr[4]);
-MKW_KNOWN_LEAF_NATIVE(0x80170320u, GX__LoadLightObjImm_80170320, cpu->gpr[3], cpu->gpr[4]);
-MKW_KNOWN_LEAF_NATIVE(0x80171C4Cu, GX__SetTevOp_80171c4c, cpu->gpr[3], cpu->gpr[4]);
-MKW_KNOWN_LEAF_NATIVE(0x80171E10u, GX__SetTevColor_80171e10, cpu->gpr[3], cpu->gpr[4]);
-MKW_KNOWN_LEAF_NATIVE(0x80171A6Cu, GX__SetIndTexOrder_80171a6c, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5]);
-MKW_KNOWN_LEAF_NATIVE(0x80171968u, GX__SetIndTexCoordScale_80171968, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5]);
-MKW_KNOWN_LEAF_NATIVE(0x80171814u, GX__SetIndTexMtx_80171814, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5]);
-MKW_KNOWN_LEAF_NATIVE(0x80171BA0u, GX__SetTevIndWarp_80171ba0, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5], cpu->gpr[6], cpu->gpr[7]);
-MKW_KNOWN_LEAF_NATIVE(0x80171180u, GX__SetTexCoordScaleManually_80171180, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5], cpu->gpr[6]);
-MKW_KNOWN_LEAF_NATIVE(0x801711FCu, GX__SetTexCoordBias_801711fc, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5]);
-MKW_KNOWN_LEAF_NATIVE(0x80170FA8u, GX__LoadTlut_80170fa8, cpu->gpr[3], cpu->gpr[4]);
-MKW_KNOWN_LEAF_NATIVE(0x80170F80u, GX__InitTlutObj_80170f80, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5], cpu->gpr[6]);
-MKW_KNOWN_LEAF_NATIVE(0x80170B50u, GX__InitTexObjWrapMode_80170b50, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5]);
-MKW_KNOWN_LEAF_NATIVE(0x80170B64u, GX__InitTexObjTlut_80170b64, cpu->gpr[3], cpu->gpr[4]);
-MKW_KNOWN_LEAF_NATIVE(0x80170B6Cu, GX__InitTexObjFilter_80170b6c, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5]);
-MKW_KNOWN_LEAF_NATIVE(0x80170B94u, GX__InitTexObjLODBias_80170b94, cpu->gpr[3], static_cast<float>(cpu->fpr[1].d));
-MKW_KNOWN_LEAF_NATIVE(0x80170BE8u, GX__InitTexObjUserData_80170be8, cpu->gpr[3], cpu->gpr[4]);
-MKW_KNOWN_LEAF_NATIVE(0x8017301Cu, GX__SetProjection_8017301c, cpu->gpr[3], cpu->gpr[4]);
-MKW_KNOWN_LEAF_NATIVE(0x80173080u, GX__SetProjectionv_80173080, cpu->gpr[3]);
-MKW_KNOWN_LEAF_NATIVE(0x801730CCu, GX__GetProjectionv_801730cc, cpu->gpr[3]);
-MKW_KNOWN_LEAF_NATIVE(0x80173430u, GX__SetScissor_80173430, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5], cpu->gpr[6]);
-MKW_KNOWN_LEAF_NATIVE(0x801733B4u, GX__SetViewport_801733b4, static_cast<float>(cpu->fpr[1].d), static_cast<float>(cpu->fpr[2].d), static_cast<float>(cpu->fpr[3].d), static_cast<float>(cpu->fpr[4].d), static_cast<float>(cpu->fpr[5].d), static_cast<float>(cpu->fpr[6].d));
-MKW_KNOWN_LEAF_NATIVE(0x80173378u, GX__SetViewportJitter_80173378, static_cast<float>(cpu->fpr[1].d), static_cast<float>(cpu->fpr[2].d), static_cast<float>(cpu->fpr[3].d), static_cast<float>(cpu->fpr[4].d), static_cast<float>(cpu->fpr[5].d), static_cast<float>(cpu->fpr[6].d), cpu->gpr[3]);
-MKW_KNOWN_LEAF_NATIVE(0x801733E0u, GX__GetViewportv_801733e0, cpu->gpr[3]);
+MKW_KNOWN_LEAF_NATIVE_RET(801A65AC, OS__DisableInterrupts_801a65ac);
+MKW_KNOWN_LEAF_NATIVE_RET(801A65C0, OS__EnableInterrupts_FromGuest);
+MKW_KNOWN_LEAF_NATIVE_RET(801A65D4, OS__RestoreInterrupts_FromGuest, static_cast<int32_t>(cpu->gpr[3]));
+MKW_KNOWN_LEAF_NATIVE(80173188, GX__LoadNrmMtxImm_80173188, cpu->gpr[3], cpu->gpr[4]);
+MKW_KNOWN_LEAF_NATIVE(80173234, GX__LoadTexMtxImm_80173234, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5]);
+MKW_KNOWN_LEAF_NATIVE(8017315C, GX__LoadPosMtxIndx_8017315c, cpu->gpr[3], cpu->gpr[4]);
+MKW_KNOWN_LEAF_NATIVE(801731E0, GX__LoadNrmMtxIndx3x3_801731e0, cpu->gpr[3], cpu->gpr[4]);
+MKW_KNOWN_LEAF_NATIVE(8016E32C, GX__SetArray_8016e32c, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5]);
+MKW_KNOWN_LEAF_NATIVE(8016E1C4, GX__SetArray_8016e1c4, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5]);
+MKW_KNOWN_LEAF_NATIVE(8016D9F0, GX__GetVtxDesc_8016d9f0, cpu->gpr[3], cpu->gpr[4]);
+MKW_KNOWN_LEAF_NATIVE(8016DBA4, GX__GetVtxDescv_8016dba4, cpu->gpr[3]);
+MKW_KNOWN_LEAF_NATIVE(8016D608, GX__SetVtxDescv_8016d608, cpu->gpr[3]);
+MKW_KNOWN_LEAF_NATIVE(8016DE08, GX__SetVtxAttrFmtv_8016de08, cpu->gpr[3], cpu->gpr[4]);
+MKW_KNOWN_LEAF_NATIVE(8016E04C, GX__GetVtxAttrFmt_8016e04c, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5], cpu->gpr[6], cpu->gpr[7]);
+MKW_KNOWN_LEAF_NATIVE(8016E2B8, GX__GetVtxAttrFmtv_8016e2b8, cpu->gpr[3], cpu->gpr[4]);
+MKW_KNOWN_LEAF_NATIVE(8016F37C, GX__EnableTexOffsets_8016f37c, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5]);
+MKW_KNOWN_LEAF_NATIVE(80172824, GX__SetZMode_80172824, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5]);
+MKW_KNOWN_LEAF_NATIVE(80172858, GX__SetZCompLoc_80172858, cpu->gpr[3]);
+MKW_KNOWN_LEAF_NATIVE(80172088, GX__SetAlphaCompare_80172088, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5], cpu->gpr[6], cpu->gpr[7]);
+MKW_KNOWN_LEAF_NATIVE(801727CC, GX__SetColorUpdate_801727cc, cpu->gpr[3]);
+MKW_KNOWN_LEAF_NATIVE(801727F8, GX__SetAlphaUpdate_801727f8, cpu->gpr[3]);
+MKW_KNOWN_LEAF_NATIVE(8017295C, GX__SetDstAlpha_8017295c, cpu->gpr[3], cpu->gpr[4]);
+MKW_KNOWN_LEAF_NATIVE(801722CC, GX__SetFog_801722cc, cpu->gpr[3], static_cast<float>(cpu->fpr[1].d), static_cast<float>(cpu->fpr[2].d), static_cast<float>(cpu->fpr[3].d), static_cast<float>(cpu->fpr[4].d), cpu->gpr[4]);
+MKW_KNOWN_LEAF_NATIVE(801720C0, GX__SetZTexture_801720c0, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5]);
+MKW_KNOWN_LEAF_NATIVE(8017039C, GX__SetChanAmbColor_8017039c, cpu->gpr[3], cpu->gpr[4]);
+MKW_KNOWN_LEAF_NATIVE(80170474, GX__SetChanMatColor_80170474, cpu->gpr[3], cpu->gpr[4]);
+MKW_KNOWN_LEAF_NATIVE(80170320, GX__LoadLightObjImm_80170320, cpu->gpr[3], cpu->gpr[4]);
+MKW_KNOWN_LEAF_NATIVE(80171C4C, GX__SetTevOp_80171c4c, cpu->gpr[3], cpu->gpr[4]);
+MKW_KNOWN_LEAF_NATIVE(80171E10, GX__SetTevColor_80171e10, cpu->gpr[3], cpu->gpr[4]);
+MKW_KNOWN_LEAF_NATIVE(80171A6C, GX__SetIndTexOrder_80171a6c, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5]);
+MKW_KNOWN_LEAF_NATIVE(80171968, GX__SetIndTexCoordScale_80171968, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5]);
+MKW_KNOWN_LEAF_NATIVE(80171814, GX__SetIndTexMtx_80171814, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5]);
+MKW_KNOWN_LEAF_NATIVE(80171BA0, GX__SetTevIndWarp_80171ba0, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5], cpu->gpr[6], cpu->gpr[7]);
+MKW_KNOWN_LEAF_NATIVE(80171180, GX__SetTexCoordScaleManually_80171180, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5], cpu->gpr[6]);
+MKW_KNOWN_LEAF_NATIVE(801711FC, GX__SetTexCoordBias_801711fc, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5]);
+MKW_KNOWN_LEAF_NATIVE(80170FA8, GX__LoadTlut_80170fa8, cpu->gpr[3], cpu->gpr[4]);
+MKW_KNOWN_LEAF_NATIVE(80170F80, GX__InitTlutObj_80170f80, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5], cpu->gpr[6]);
+MKW_KNOWN_LEAF_NATIVE(80170B50, GX__InitTexObjWrapMode_80170b50, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5]);
+MKW_KNOWN_LEAF_NATIVE(80170B64, GX__InitTexObjTlut_80170b64, cpu->gpr[3], cpu->gpr[4]);
+MKW_KNOWN_LEAF_NATIVE(80170B6C, GX__InitTexObjFilter_80170b6c, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5]);
+MKW_KNOWN_LEAF_NATIVE(80170B94, GX__InitTexObjLODBias_80170b94, cpu->gpr[3], static_cast<float>(cpu->fpr[1].d));
+MKW_KNOWN_LEAF_NATIVE(80170BE8, GX__InitTexObjUserData_80170be8, cpu->gpr[3], cpu->gpr[4]);
+MKW_KNOWN_LEAF_NATIVE(8017301C, GX__SetProjection_8017301c, cpu->gpr[3], cpu->gpr[4]);
+MKW_KNOWN_LEAF_NATIVE(80173080, GX__SetProjectionv_80173080, cpu->gpr[3]);
+MKW_KNOWN_LEAF_NATIVE(801730CC, GX__GetProjectionv_801730cc, cpu->gpr[3]);
+MKW_KNOWN_LEAF_NATIVE(80173430, GX__SetScissor_80173430, cpu->gpr[3], cpu->gpr[4], cpu->gpr[5], cpu->gpr[6]);
+MKW_KNOWN_LEAF_NATIVE(801733B4, GX__SetViewport_801733b4, static_cast<float>(cpu->fpr[1].d), static_cast<float>(cpu->fpr[2].d), static_cast<float>(cpu->fpr[3].d), static_cast<float>(cpu->fpr[4].d), static_cast<float>(cpu->fpr[5].d), static_cast<float>(cpu->fpr[6].d));
+MKW_KNOWN_LEAF_NATIVE(80173378, GX__SetViewportJitter_80173378, static_cast<float>(cpu->fpr[1].d), static_cast<float>(cpu->fpr[2].d), static_cast<float>(cpu->fpr[3].d), static_cast<float>(cpu->fpr[4].d), static_cast<float>(cpu->fpr[5].d), static_cast<float>(cpu->fpr[6].d), cpu->gpr[3]);
+MKW_KNOWN_LEAF_NATIVE(801733E0, GX__GetViewportv_801733e0, cpu->gpr[3]);
 
 #undef MKW_KNOWN_TYPED_NATIVE
 #undef MKW_KNOWN_LEAF_NATIVE
 #undef MKW_KNOWN_LEAF_NATIVE_RET
 
 #define MKW_KNOWN_NATIVE_CPU_CALL(addr, fn) \
-template <> struct KnownNativeCpuCall<addr> { \
+template <> struct KnownNativeCpuCall<MKW_GADDR_CT(addr)> { \
     static constexpr bool kAvailable = true; \
     static constexpr uint32_t kNonvolatileFprWriteMask = 0; \
     static constexpr void (*Entry)(CpuContext*) = &fn; \
 }
 
-MKW_KNOWN_NATIVE_CPU_CALL(0x800847C0u, nw4r__lyt__detail__DrawQuad_800847c0);
-MKW_KNOWN_NATIVE_CPU_CALL(0x80084D20u, nw4r__lyt__detail__DrawQuad_80084d20);
+MKW_KNOWN_NATIVE_CPU_CALL(800847C0, nw4r__lyt__detail__DrawQuad_800847c0);
+MKW_KNOWN_NATIVE_CPU_CALL(80084D20, nw4r__lyt__detail__DrawQuad_80084d20);
 
 #undef MKW_KNOWN_NATIVE_CPU_CALL
+
+#endif // MKW_TRANSLATED_GUEST_REGION

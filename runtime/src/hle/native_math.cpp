@@ -27,6 +27,7 @@
 #if defined(__aarch64__) && defined(MKW_NATIVE_MATH)
 
 #include "abi_bridge.h"
+#include "guest_abi/guest_region.h"
 #include "memory.h"
 #include "ppc_runtime.h"
 #include "runtime_log.h"
@@ -159,7 +160,7 @@ void CheckedCall(CpuContext* ctx, uint32_t guestAddress, void (*real)(CpuContext
 // --- MTX: PSMTXConcat (0x80199D64) -------------------------------------------------------------
 // r3 = a, r4 = b, r5 = ab; all 3x4 float matrices, ab may be a or b.
 
-constexpr uint32_t kUnit01Pair = 0x80385A08u;  // the routine's own { 0.0f, 1.0f } constant
+const uint32_t kUnit01Pair = MKW_GADDR(80385A08);  // the routine's own { 0.0f, 1.0f } constant
 
 inline float32x4_t ConcatRow(float32x4_t a, float32x4_t b0, float32x4_t b1, float32x4_t b2, float32x2_t unit01) {
     float32x4_t row = vmulq_laneq_f32(b0, a, 0);
@@ -296,22 +297,22 @@ MKW_NATIVE_INLINE bool MemcpyIsPlain(const CpuContext* ctx) {
 
 MKW_NATIVE_MATH_ENTRY(80199D64, NativePSMTXConcat, ConcatIsPlain, {
     const Range touched[] = {{ctx->gpr[3], 48}, {ctx->gpr[4], 48}, {ctx->gpr[5], 48}};
-    CheckedCall(ctx, 0x80199D64u, __real_func_80199D64, [](CpuContext* c) { NativePSMTXConcat(c); }, touched, 3, touched[2], false);
+    CheckedCall(ctx, MKW_GADDR(80199D64), __real_func_80199D64, [](CpuContext* c) { NativePSMTXConcat(c); }, touched, 3, touched[2], false);
 })
 
 MKW_NATIVE_MATH_ENTRY(8019A91C, NativePSMTXMultVec, MultVecIsPlain, {
     const Range touched[] = {{ctx->gpr[3], 48}, {ctx->gpr[4], 12}, {ctx->gpr[5], 12}};
-    CheckedCall(ctx, 0x8019A91Cu, __real_func_8019A91C, [](CpuContext* c) { NativePSMTXMultVec(c); }, touched, 3, touched[2], false);
+    CheckedCall(ctx, MKW_GADDR(8019A91C), __real_func_8019A91C, [](CpuContext* c) { NativePSMTXMultVec(c); }, touched, 3, touched[2], false);
 })
 
 MKW_NATIVE_MATH_ENTRY(80085B80, NativeMTX44Copy, Mtx44CopyIsPlain, {
     const Range touched[] = {{ctx->gpr[3], 64}, {ctx->gpr[4], 64}};
-    CheckedCall(ctx, 0x80085B80u, __real_func_80085B80, [](CpuContext* c) { NativeMTX44Copy(c); }, touched, 2, touched[0], false);
+    CheckedCall(ctx, MKW_GADDR(80085B80), __real_func_80085B80, [](CpuContext* c) { NativeMTX44Copy(c); }, touched, 2, touched[0], false);
 })
 
 MKW_NATIVE_MATH_ENTRY(80005F34, NativeMemcpy, MemcpyIsPlain, {
     const Range touched[] = {{ctx->gpr[3], ctx->gpr[5]}, {ctx->gpr[4], ctx->gpr[5]}};
-    CheckedCall(ctx, 0x80005F34u, __real_func_80005F34, [](CpuContext* c) { NativeMemcpy(c); }, touched, 2, touched[0], true);
+    CheckedCall(ctx, MKW_GADDR(80005F34), __real_func_80005F34, [](CpuContext* c) { NativeMemcpy(c); }, touched, 2, touched[0], true);
 })
 
 // Called once from main() after the SD card is reachable.

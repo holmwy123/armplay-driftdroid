@@ -24,7 +24,7 @@ extern std::atomic<bool> g_interrupts_enabled;
 // observable state, not just bookkeeping.
 extern std::atomic<uint32_t> g_interrupt_mask;
 
-constexpr uint32_t kInterruptHandlerTablePtrAddr = 0x803868f8u;
+const uint32_t kInterruptHandlerTablePtrAddr = MKW_GADDR(803868f8);
 constexpr uint32_t kInterruptHandlerTableAddr = 0x80003040u;
 constexpr size_t kInterruptHandlerTableBytes = 0x80u;
 constexpr uint32_t kInterruptMaskLoAddr = 0x800000c4u;
@@ -36,17 +36,17 @@ constexpr uint32_t kThreadListHeadAddr = 0x800000dcu;    // First thread in thre
 constexpr uint32_t kThreadListTailAddr = 0x800000e0u;    // Last added thread (tail of thread list)
 constexpr uint32_t kOSRunningContextAddr = 0x800000e4u;  // Currently running thread context
 
-constexpr uint32_t kDefaultThreadContextAddr = 0x80347498u;
-constexpr uint32_t kIdleThreadContextAddr = 0x803478b0u;
-constexpr uint32_t kThreadQueueArrayAddr = 0x803477b0u;
+const uint32_t kDefaultThreadContextAddr = MKW_GADDR(80347498);
+const uint32_t kIdleThreadContextAddr = MKW_GADDR(803478b0);
+const uint32_t kThreadQueueArrayAddr = MKW_GADDR(803477b0);
 constexpr size_t kThreadQueueArrayBytes = 0x100u;
-constexpr uint32_t kSwitchThreadCallbackPtrAddr = 0x80385ae0u;
-constexpr uint32_t kSchedulerReschedCounterAddr = 0x8038691cu;
-constexpr uint32_t kSchedulerPendingFlagAddr = 0x80386920u;
+const uint32_t kSwitchThreadCallbackPtrAddr = MKW_GADDR(80385ae0);
+const uint32_t kSchedulerReschedCounterAddr = MKW_GADDR(8038691c);
+const uint32_t kSchedulerPendingFlagAddr = MKW_GADDR(80386920);
 // RVL OS uses this as the OSDisableScheduler/OSEnableScheduler nesting count.
 // SelectThread exits early while the count is non-zero.
-constexpr uint32_t kSchedulerIdleFlagAddr = 0x80386918u;
-constexpr uint32_t kAlarmQueueOffsetFromR13 = 0x6360u;
+const uint32_t kSchedulerIdleFlagAddr = MKW_GADDR(80386918);
+const uint32_t kAlarmQueueAddr = MKW_GADDR(803868A0);
 
 // The wait queue func_8020FE24 (DWC's per-frame connect-retry poll, called from inside a VI
 // retrace callback) blocks on. On-device logs
@@ -57,7 +57,10 @@ constexpr uint32_t kAlarmQueueOffsetFromR13 = 0x6360u;
 // address is also used by an unrelated early-boot async wait (a shared low-level utility, not
 // connect-specific); letting that one really park too is expected to be equally safe, since
 // it's waiting on host work (NAND) with the same "can't spin through it" shape.
-constexpr uint32_t kDwcConnectWaitQueueAddr = 0x804294A4u;
+// A heap object (PAL 0x804294A4): the MEM1 arena starts lower in the other regions by the size their
+// code is smaller, and the heap is laid out the same from there.
+inline const uint32_t kDwcConnectWaitQueueAddr =
+    0x804294A4u - (0x80399180u - ::GuestRegion::CurrentFacts().mem1ArenaLo);
 
 // Guest link-register value on entry to OSSleepTicks for DWC's connect-poll's own short
 // (~0.5ms) per-attempt wait. On real hardware
@@ -67,7 +70,7 @@ constexpr uint32_t kDwcConnectWaitQueueAddr = 0x804294A4u;
 // settle. Our fiber switch resolves this near-instantly whether it "succeeds" or not, so
 // OSSleepTicks pads this one known call site up to a minimum real duration - see
 // kDwcConnectPollMinDuration below - without touching every other short sleep in the game.
-constexpr uint32_t kDwcConnectPollLr = 0x80009700u;
+const uint32_t kDwcConnectPollLr = MKW_GADDR(80009700);
 
 constexpr uint32_t kThreadStateOffset = 0x2C8u;
 constexpr uint32_t kThreadAttrOffset = 0x2CAu;

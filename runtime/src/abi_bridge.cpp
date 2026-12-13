@@ -17,6 +17,9 @@
 #include <vector>
 #include "generated/RuntimeConfig.h"
 #include "runtime_log.h"
+#include "guest_function_imports.h"
+#include "system_bridge.h"
+#include <cstdlib>
 
 // Nothing reads CpuContext by offset; these asserts just canary accidental field reordering
 // (the order is a cache-locality choice explained at the struct definition).
@@ -495,6 +498,31 @@ const TranslatedFunctionInfo* TranslatedFunctionRegistry::FindByAddressPtrSlow(u
         }
     }
     return nullptr;
+}
+
+GuestFunctions::Entry GuestFunctions::BaseTranslation(uint32_t address) {
+    std::unique_lock<std::mutex> lock(RegistryMutex(), std::defer_lock);
+    if (!RegistryFrozen().load(std::memory_order_acquire)) {
+        lock.lock();
+    }
+    for (const auto& entry : Registry()) {
+        if (entry.address == address && entry.kind == FunctionKind::BaseTranslated && entry.rawCpuInvoker) {
+            return entry.rawCpuInvoker;
+        }
+    }
+    if (lock.owns_lock()) {
+        lock.unlock();
+    }
+    RT_LOG(RT_TAG_RUNTIME) << "ERROR: no base translation registered at 0x" << std::hex << address << std::dec
+                           << std::endl;
+    std::ostringstream message;
+    message << "The runtime calls the translated function at guest address 0x" << std::hex << address
+            << ", but it was not translated.";
+    RuntimeCrash::WriteCrashArtifacts("missing_guest_function", message.str(), &address);
+    SetRuntimeExitCode(EXIT_FAILURE);
+    ShowRuntimeFatalPopup("Missing translated function", message.str());
+    MarkFatalErrorReported();
+    std::exit(EXIT_FAILURE);
 }
 
 const RawDispatchRecord* TranslatedFunctionRegistry::FindRawByAddressPtrSlow(uint32_t address) {

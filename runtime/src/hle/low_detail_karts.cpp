@@ -16,6 +16,7 @@
 // ghosts and online opponents are left alone.
 
 #include "abi_bridge.h"
+#include "guest_abi/guest_region.h"
 #include "memory.h"
 #include "runtime_log.h"
 
@@ -28,7 +29,7 @@ extern "C" const char* DVDResolveHostPathForTest(const char* dvdPath);
 
 namespace {
 
-constexpr uint32_t kRacedataPointer = 0x809BD728u;    // Racedata::sInstance
+const uint32_t kRacedataPointer = MKW_GADDR(809BD728);    // Racedata::sInstance
 constexpr uint32_t kScreenCountOffset = 0x27u;
 constexpr uint32_t kPlayerStride = 0xF0u;
 constexpr uint32_t kPlayerVehicleOffset = 0x30u;
@@ -41,7 +42,7 @@ constexpr uint32_t kMaxPlayers = 12u;
 constexpr uint32_t kCharacterNames = 0x808B3960u + 0x130u;   // 0x30 entries, indexed by character
 constexpr uint32_t kVehicleNames = 0x808B3960u + 0x1F0u;     // 0x24 entries, indexed by vehicle
 constexpr uint32_t kTeamSuffixes = 0x808B3960u + 0x280u;
-constexpr uint32_t kLoadKartArchiveReturnInOnEnter = 0x805540F8u;
+const uint32_t kLoadKartArchiveReturnInOnEnter = MKW_GADDR(805540F8);
 // Retro Rewind (pack 6.13.0, the Code.pul this build is tied to) leaves that call alone and gives
 // computer drivers their costumes inside LoadKartArchive instead: it replaces the snprintf that
 // builds the archive name (0x80540EF4) with its own, which tries "<character>-<n><suffix>" and
@@ -136,22 +137,17 @@ void OnDriverLoadModels(CpuContext* ctx) {
 } // namespace
 
 void RuntimeSetLowDetailComputerKarts(bool enabled) noexcept {
-    g_enabled.store(enabled, std::memory_order_relaxed);
+    // ArchiveMgr::LoadKartArchive's name tables (kCharacterNames...) are only known for the PAL
+    // StaticR.rel; elsewhere computer karts keep their normal models.
+    g_enabled.store(enabled && ::GuestRegion::Current() == ::GuestRegion::Id::Pal, std::memory_order_relaxed);
 }
 
 extern "C" void RuntimeLowDetailKartsHook(uint32_t target, CpuContext* ctx) {
-    switch (target) {
-    case 0x80540E3Cu:
+    if (::GuestRegion::Is<0x80540E3Cu>(target)) {
         OnLoadKartArchive(ctx);
-        break;
-    case 0x80576D8Cu:
-    case 0x80576E90u:
+    } else if (::GuestRegion::Is<0x80576D8Cu>(target) || ::GuestRegion::Is<0x80576E90u>(target)) {
         OnLoadBrres(ctx);
-        break;
-    case 0x807C7828u:
+    } else if (::GuestRegion::Is<0x807C7828u>(target)) {
         OnDriverLoadModels(ctx);
-        break;
-    default:
-        break;
     }
 }

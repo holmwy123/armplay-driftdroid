@@ -26,17 +26,18 @@
 // Runs on entry to the callee (see ApplyRuntimeCallOptions in abi_bridge.h).
 
 #include "abi_bridge.h"
+#include "guest_abi/guest_region.h"
 #include "memory.h"
 
 #include <atomic>
 
 namespace {
 
-constexpr uint32_t kSetFramerateReturnInRaceScene = 0x80554274u;
+const uint32_t kSetFramerateReturnInRaceScene = MKW_GADDR(80554274);
 constexpr uint32_t kModCodeStart = 0x81800000u;       // MEM1_KAMEK_OVERLAY
 constexpr uint32_t kModCodeEnd = 0x81A00000u;
 constexpr uint32_t kThirtyFramesPerSecond = 1u;
-constexpr uint32_t kRacedataPointer = 0x809BD728u;    // Racedata::sInstance
+const uint32_t kRacedataPointer = MKW_GADDR(809BD728);    // Racedata::sInstance
 constexpr uint32_t kGameModeOffset = 0xB70u;
 constexpr uint32_t kSceneKindOffset = 0x28u;
 

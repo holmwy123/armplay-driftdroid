@@ -1,4 +1,5 @@
 #include "sound_core.h"
+#include "guest_abi/guest_region.h"
 
 #include "abi_bridge.h"
 #include "hle_stubs.h"
@@ -395,7 +396,7 @@ void EnqueueLocked(uint32_t message)
 // race loading, results) the guest sound thread gets them and runs on the emulation thread as it
 // does with the core off. `sound_core_everywhere.flag` (Switch) or MKW_SOUND_CORE_EVERYWHERE=1
 // keeps the host thread on everywhere, for hunting that crash.
-constexpr uint32_t kRaceInstancePointer = 0x809BD730u; // RaceManager; stage at +0x28
+const uint32_t kRaceInstancePointer = MKW_GADDR(809BD730); // RaceManager; stage at +0x28
 constexpr uint32_t kRaceStageOffset = 0x28u;
 constexpr uint32_t kRaceStageCountdown = 1u;
 constexpr uint32_t kRaceStageRacing = 2u;
