@@ -12,6 +12,7 @@
 // equivalent anyway.
 #if defined(__ANDROID__) || defined(__SWITCH__)
 
+#include "guest_abi/guest_region.h"
 #include "hle/storage/wii_disc_extractor.h"
 
 #include <cryptopp/aes.h>
@@ -43,7 +44,7 @@ std::atomic<uint64_t> g_bytesDone{0};
 std::atomic<uint64_t> g_bytesTotal{0};
 
 // Retail common key (index 0). Korean/vWii discs use different keys and are rejected below
-// rather than guessed at, since this project only supports PAL RMCP01 anyway.
+// rather than guessed at (the three supported releases share this layout).
 constexpr uint8_t kCommonKey[16] = {
     0xeb, 0xe4, 0x2a, 0x22, 0x5e, 0x85, 0x93, 0xe4, 0x48, 0xd9, 0xc5, 0x45, 0x73, 0x81, 0xaa, 0xf7,
 };
@@ -478,9 +479,11 @@ int WiiDiscExtractor_Extract(int sourceFd, const char* destDataFolder, char* err
         // container type.
         char gameId[6];
         source->ReadAt(0, gameId, sizeof(gameId));
-        if (std::memcmp(gameId, "RMCP01", 6) != 0) {
-            throw ExtractError("This disc's game ID is " + std::string(gameId, sizeof(gameId)) +
-                                ", not RMCP01 (PAL Mario Kart Wii). Only the PAL release is supported.");
+        // The game code was translated from one release; its disc must be that release.
+        const char* wanted = ::GuestRegion::CurrentFacts().gameId;
+        if (std::memcmp(gameId, wanted, 6) != 0) {
+            throw ExtractError("This disc's game ID is " + std::string(gameId, sizeof(gameId)) + ", not " + wanted +
+                                ": this game code was made from a " + wanted + " disc, so it needs that release.");
         }
 
         const PartitionInfo partition = OpenDataPartition(*source);

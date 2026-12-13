@@ -123,10 +123,10 @@ class RomImportOverlay private constructor(
                 showResult(false, T("Couldn't read \"%s\" - make sure it's a valid disc image.").format(name))
                 return
             }
-            if (gameId != "RMCP01") {
+            if (gameId !in com.driftdroid.android.GameRegion.SUPPORTED) {
                 showResult(
                     false,
-                    "\"$name\" is game ID $gameId, not RMCP01 (PAL Mario Kart Wii). Only the PAL release is supported.",
+                    "\"$name\" is game ID $gameId, not Mario Kart Wii (RMCP01, RMCE01 or RMCJ01).",
                 )
                 return
             }

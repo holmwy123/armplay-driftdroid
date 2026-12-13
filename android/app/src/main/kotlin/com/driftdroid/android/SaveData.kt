@@ -18,7 +18,7 @@ import java.util.zip.CRC32
  * from a Wii NAND backup or Dolphin, and take it back out again).
  *
  * Mario Kart Wii keeps its save in the emulated NAND. Retro Rewind is launched with a Riivolution
- * <savegame> redirect, so it has its own copy under riivolution/save/RetroWFC/RMCP (see
+ * <savegame> redirect, so it has its own copy under riivolution/save/RetroWFC/RMCP (RMCE, RMCJ; see
  * nand_fs.cpp's ResolveRiivolutionSaveHostPath); the two are separate saves.
  */
 internal object SaveData {
@@ -42,12 +42,18 @@ internal object SaveData {
     /** "RKSD" header, then a CRC-32 of the first 0x27FFC bytes stored big-endian at 0x27FFC. */
     private const val CHECKSUM_OFFSET = 0x27FFC
 
-    internal enum class Game(val label: String, val relativePath: String) {
-        MarioKartWii("Mario Kart Wii", "WiiCompiled/NAND/title/00010004/524d4350/data/rksys.dat"),
-        RetroRewind("Retro Rewind", "WiiCompiled/riivolution/save/RetroWFC/RMCP/rksys.dat"),
+    internal enum class Game(val label: String) {
+        MarioKartWii("Mario Kart Wii"),
+        RetroRewind("Retro Rewind");
+
+        /** Where the save is, for the release this install plays (GameRegion): the NAND title and Retro Rewind's folder are named after it. */
+        fun relativePath(context: android.content.Context): String = when (this) {
+            MarioKartWii -> "WiiCompiled/NAND/title/00010004/${GameRegion.titleHex(context)}/data/rksys.dat"
+            RetroRewind -> "WiiCompiled/riivolution/save/RetroWFC/${GameRegion.id4(context)}/rksys.dat"
+        }
     }
 
-    private fun saveFile(activity: Activity, game: Game): File = File(activity.filesDir, game.relativePath)
+    private fun saveFile(activity: Activity, game: Game): File = File(activity.filesDir, game.relativePath(activity))
 
     fun showDialog(activity: Activity) {
         val sheet = DriftSheet(activity, "Save data", T("Licenses, unlocks and ghosts"))

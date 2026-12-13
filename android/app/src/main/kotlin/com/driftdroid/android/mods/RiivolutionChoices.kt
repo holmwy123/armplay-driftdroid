@@ -17,19 +17,17 @@ import org.w3c.dom.Element
  * is left alone.
  */
 internal object RiivolutionChoices {
-    /** Only PAL Mario Kart Wii (RMCP01) discs are accepted, so only its config is read. */
-    private const val GAME_ID4 = "RMCP"
-
-    fun configFile(root: File): File = File(root, "riivolution/config/$GAME_ID4.xml")
+    /** The config of the release this install plays (GameRegion: RMCP, RMCE or RMCJ). */
+    fun configFile(root: File, gameId4: String = "RMCP"): File = File(root, "riivolution/config/$gameId4.xml")
 
     /** Writes the config for the pack at [root] if it has Riivolution XMLs and no config yet. True when written. */
-    fun ensure(root: File): Boolean {
+    fun ensure(root: File, gameId4: String = "RMCP"): Boolean {
         val xmls =
             File(root, "riivolution").listFiles { f -> f.isFile && f.name.endsWith(".xml", ignoreCase = true) }
                 ?.sortedBy { it.name.lowercase() }
                 .orEmpty()
         if (xmls.isEmpty()) return false
-        val config = configFile(root)
+        val config = configFile(root, gameId4)
         if (config.exists()) return false
         val choices = LinkedHashMap<String, Int>()
         for (xml in xmls) runCatching { choices.putAll(choicesFor(xml.readText())) }

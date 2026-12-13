@@ -122,7 +122,7 @@ object ModManager {
     fun prepareEnabledPacks(context: Context) {
         for (pack in installedPacks(context)) {
             if (!pack.enabled) continue
-            runCatching { RiivolutionChoices.ensure(pack.dir) }
+            runCatching { RiivolutionChoices.ensure(pack.dir, GameRegion.id4(context)) }
             runCatching { RetroRewindPatches.addRegionTwins(pack.dir) }
         }
     }
@@ -174,7 +174,7 @@ object ModManager {
                 resolved.copyRecursively(dest, overwrite = true)
             }
             File(dest, META_FILE).writeText(meta.toJson().toString())
-            RiivolutionChoices.ensure(dest)
+            RiivolutionChoices.ensure(dest, GameRegion.id4(context))
             RetroRewindPatches.addRegionTwins(dest)
             val order = installedPacks(context).map { it.name }.filter { it != dest.name }
             setOrder(context, listOf(dest.name) + order)

@@ -68,7 +68,7 @@ internal object SaveFile {
 
     class Save(val game: SaveData.Game, val licenses: List<License>)
 
-    fun file(context: Context, game: SaveData.Game): File = File(context.filesDir, game.relativePath)
+    fun file(context: Context, game: SaveData.Game): File = File(context.filesDir, game.relativePath(context))
 
     /** The licenses in [game]'s save, or null when there's no usable save yet. */
     fun load(context: Context, game: SaveData.Game): Save? {
