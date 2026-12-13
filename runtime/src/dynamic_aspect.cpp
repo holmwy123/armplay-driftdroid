@@ -11,9 +11,6 @@
 
 #include <dolphin/vi.h>
 
-#ifdef __ANDROID__
-#include <android/log.h>
-#endif
 
 // Advanced by GXCopyDisp (gx_copy.cpp), defined in gx_utils.cpp. Declared here
 // rather than via gx_internal.h, which is private to the GX HLE sources.
@@ -366,12 +363,6 @@ extern "C" void ControlLoader_LoadVariant_HLE_805c33a8(CpuContext* ctx)
         position[1] += position[1] > 0.0f ? extra : -extra;
     }
 
-#ifdef __ANDROID__
-    __android_log_print(ANDROID_LOG_INFO, "ArmPlayWide",
-                        "LoadVariant layout=%s x=%.1f y=%.1f sx=%.3f sy=%.3f wide=%.3f rule=%d race=%d",
-                        named ? layout : "?", position[0], position[1], position[3], position[4], wide,
-                        static_cast<int>(menuRule), inRace ? 1 : 0);
-#endif
     for (uint32_t i = 0; i < 5; ++i) {
         Memory::WriteFloat32(control + 4 + i * 4, position[i]);
     }
@@ -416,31 +407,9 @@ struct EdgeWiden {
 };
 
 // basePt: guest address of the quad's top-left point (x is widened in place, it is a stack copy).
-void EdgeLog(uint32_t pic, const char* why, float a, float b, float c) {
-#ifdef __ANDROID__
-    static int frame = -1;
-    static int count = 0;
-    if (frame != g_gxFrameCount / 60) {
-        frame = g_gxFrameCount / 60;
-        count = 0;
-    }
-    if (++count > 40) {
-        return;
-    }
-    char name[17] = {};
-    for (int i = 0; i < 16; ++i) {
-        name[i] = static_cast<char>(Memory::Read8(pic + 0xBC + i));
-        if (name[i] == 0) break;
-    }
-    __android_log_print(ANDROID_LOG_INFO, "ArmPlayEdge", "%s %s %.4f %.2f %.2f", name, why, a, b, c);
-#endif
-}
-
 EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t basePt,
                                     uint32_t texCoordNum, uint32_t texCoords) {
     EdgeWiden widen;
-    EdgeLog(pic, "proj", g_armplayProjScaleX, g_armplayProjOffsetX,
-            static_cast<float>(g_armplayProjOrtho * 1000 + Memory::Read16(kEggScreenRecord169)));
     if (!g_widescreenConfigured || g_armplayProjOrtho == 0) {
         return widen;
     }
@@ -491,7 +460,6 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
     if (right >= edge && reach - right >= 0.0f) {
         extraRight = (reach - right) / scaleX;
     }
-    EdgeLog(pic, "edges", left, right, frameHalf);
     if (!(extraLeft + extraRight > 0.0f)) {
         return widen;
     }
@@ -503,7 +471,6 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
         EdgeLog(pic, "moving", left, right, 0.0f);
         return widen;
     }
-    EdgeLog(pic, "WIDEN", extraLeft, extraRight, scaleX);
 
     widen.active = true;
     widen.savedWidth = width;
