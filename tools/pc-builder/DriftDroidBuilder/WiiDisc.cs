@@ -37,9 +37,9 @@ public sealed class WiiDisc : IDisposable
         var gameId = new byte[6];
         _source.ReadAt(0, gameId);
         var id = System.Text.Encoding.ASCII.GetString(gameId);
-        if (id != "RMCP01")
+        if (id is not ("RMCP01" or "RMCE01" or "RMCJ01"))
         {
-            throw new BuildException($"This disc's game ID is {id}, not RMCP01. Only the PAL (European) Mario Kart Wii disc works.");
+            throw new BuildException($"This disc's game ID is {id}, not Mario Kart Wii (RMCP01, RMCE01 or RMCJ01).");
         }
 
         var partition = FindDataPartition();
@@ -47,7 +47,7 @@ public sealed class WiiDisc : IDisposable
         _source.ReadAt(partition, ticket);
         if (ticket[0x1f1] != 0)
         {
-            throw new BuildException("This disc uses a Korean/vWii key. Only the standard PAL retail disc works.");
+            throw new BuildException("This disc uses a Korean/vWii key. Only the standard retail discs work.");
         }
         var iv = new byte[16];
         Array.Copy(ticket, 0x1dc, iv, 0, 8);

@@ -64,12 +64,11 @@ public static class Builder
             using var disc = new WiiDisc(path);
             var dol = Files.Sha256(disc.ReadMainDol());
             var rel = Files.Sha256(disc.ReadFile("rel/StaticR.rel"));
-            if (dol == Translation.MainDolSha256 && rel == Translation.StaticRelSha256)
+            if (Translation.Identify(dol, rel) is { } release)
             {
-                return new DiscCheck(true, "Mario Kart Wii (PAL): ready", Path.GetFileName(path));
+                return new DiscCheck(true, $"Mario Kart Wii ({release.Name}): ready", Path.GetFileName(path));
             }
-            return new DiscCheck(false, "This disc can't be used",
-                "DriftDroid needs an unmodified PAL (European) Mario Kart Wii disc, game ID RMCP01.");
+            return new DiscCheck(false, "This disc can't be used", Translation.WrongDisc);
         }
         catch (BuildException e)
         {
@@ -149,7 +148,7 @@ public static class Builder
         Cancel.ThrowIfRequested();
 
         Log.Step(Stage.Disc, $"{++number}. Reading your disc");
-        Translation.ExtractGameFiles(request.Disc, repo);
+        var release = Translation.ExtractGameFiles(request.Disc, repo);
         Cancel.ThrowIfRequested();
 
         Log.Step(Stage.RetroRewind, $"{++number}. Getting Retro Rewind's game code");
@@ -157,7 +156,7 @@ public static class Builder
         Cancel.ThrowIfRequested();
 
         Log.Step(Stage.Translate, $"{++number}. Translating the game code (15-40 minutes)");
-        Translation.Run(Path.Combine(ToolkitDir, "translator"), repo);
+        Translation.Run(Path.Combine(ToolkitDir, "translator"), repo, release);
 
         Directory.CreateDirectory(OutputDir);
         var jobs = CompileJobs();
