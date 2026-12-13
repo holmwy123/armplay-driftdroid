@@ -9,6 +9,8 @@ on:
     branches: [usa]
     paths:
       - 'translator/**'
+      - 'runtime/**'
+      - 'aurora-main/**'
       - '.github/scripts/**'
       - '.github/workflows/android-toolkit.yml'
   workflow_dispatch:
@@ -87,7 +89,7 @@ jobs:
           gh release upload toolkit-dev translator-android-arm64 -R "$GITHUB_REPOSITORY" --clobber
 
   compiler-android:
-    name: Compiler for Android (Termux clang + lld, NDK sysroot)
+    name: Compiler and build tools for the phone (Termux clang/lld/cmake/ninja in an NDK r27c layout)
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -96,34 +98,52 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Termux clang and lld with their libraries
-        run: python3 .github/scripts/termux_bundle.py out/clang clang lld
-
-      - name: Android headers and libraries (NDK sysroot, arm64, API 29)
+      - name: NDK r27c (headers, libraries and CMake files only; the same NDK the app is built with)
         run: |
-          NDK=""
-          for d in "$ANDROID_HOME/ndk/27.2.12479018" "$ANDROID_NDK_LATEST_HOME" "$ANDROID_NDK_HOME"; do
-            if [ -d "$d/toolchains/llvm/prebuilt/linux-x86_64/sysroot" ]; then NDK="$d"; break; fi
-          done
-          echo "NDK: $NDK"; ls "$ANDROID_HOME/ndk" || true
-          S="$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
-          mkdir -p out/clang/android-sysroot/usr/lib/aarch64-linux-android
-          cp -a "$S/usr/include" out/clang/android-sysroot/usr/
-          cp -a "$S/usr/lib/aarch64-linux-android/29" out/clang/android-sysroot/usr/lib/aarch64-linux-android/
-          find "$S/usr/lib/aarch64-linux-android" -maxdepth 1 -type f -exec cp -a {} out/clang/android-sysroot/usr/lib/aarch64-linux-android/ \;
-          # the NDK clang's own builtins library (compiler-rt) for linking
-          RT=$(ls -d "$NDK"/toolchains/llvm/prebuilt/linux-x86_64/lib/clang/*/lib/linux | head -1)
-          mkdir -p out/clang/android-sysroot/compiler-rt
-          cp -a "$RT"/libclang_rt.builtins-aarch64-android.a out/clang/android-sysroot/compiler-rt/ || true
-          echo "ndk $(basename "$NDK")" >> out/clang/versions.txt
-          du -sh out/clang out/clang/android-sysroot
-          ls out/clang/bin | head -40
-          cat out/clang/versions.txt
+          curl -fsSL -o ndk.zip https://dl.google.com/android/repository/android-ndk-r27c-linux.zip
+          unzip -q ndk.zip 'android-ndk-r27c/build/cmake/*' 'android-ndk-r27c/meta/*' 'android-ndk-r27c/source.properties' \
+            'android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/sysroot/*' \
+            'android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/lib/clang/*'
+          rm ndk.zip
+
+      - name: The phone's NDK (Termux tools where the NDK's host tools would be)
+        run: |
+          NDK=out/ndk/27.2.12479018
+          L=$NDK/toolchains/llvm/prebuilt/linux-x86_64
+          python3 .github/scripts/termux_bundle.py $L clang lld cmake ninja
+          mv $L/versions.txt out/versions.txt
+          cp -a android-ndk-r27c/build android-ndk-r27c/meta android-ndk-r27c/source.properties $NDK/
+          S=android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/sysroot
+          mkdir -p $L/sysroot/usr/lib
+          cp -a $S/usr/include $L/sysroot/usr/
+          cp -a $S/usr/lib/aarch64-linux-android $L/sysroot/usr/lib/
+          # The NDK clang's runtime pieces (builtins, libunwind) where clang 21 looks for them too.
+          NRT=$(ls -d android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/lib/clang/*/lib/linux)
+          CV=$(ls $L/lib/clang | head -1)
+          mkdir -p $L/lib/clang/$CV/lib/linux/aarch64
+          cp -a $NRT/libclang_rt.builtins-aarch64-android.a $L/lib/clang/$CV/lib/linux/
+          cp -a $NRT/aarch64/. $L/lib/clang/$CV/lib/linux/aarch64/
+          echo "ndk 27.2.12479018 (r27c) headers, libraries and CMake files" >> out/versions.txt
+          # The NDK's CMake files only know Linux, macOS and Windows hosts: accept the phone as Linux.
+          python3 - $NDK/build/cmake <<'PY'
+          import pathlib, re, sys
+          for f in pathlib.Path(sys.argv[1]).rglob('*.cmake'):
+              t = f.read_text()
+              n = t.replace('CMAKE_HOST_SYSTEM_NAME STREQUAL Linux', '(CMAKE_HOST_SYSTEM_NAME STREQUAL Linux OR CMAKE_HOST_SYSTEM_NAME STREQUAL Android)')
+              n = n.replace('CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux"', '(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_HOST_SYSTEM_NAME STREQUAL "Android")')
+              if n != t:
+                  f.write_text(n); print('patched', f)
+          PY
+          grep -rn "HOST_SYSTEM_NAME" $NDK/build/cmake | head -20
+          find $L/lib/clang -name '*builtins*' -o -name 'libunwind.a' | head
+          ls $L/bin | grep -E '^(clang|clang\+\+|clang-[0-9]+|ld\.lld|lld|llvm-ar|llvm-ranlib|llvm-strip|llvm-objcopy|cmake|ninja)$'
+          du -sh out
+          cat out/versions.txt
 
       - name: Pack
         run: |
-          tar -C out -czf clang-android-arm64.tar.gz clang
-          ls -la clang-android-arm64.tar.gz
+          tar -C out -czf phone-ndk-arm64.tar.gz ndk versions.txt
+          ls -la phone-ndk-arm64.tar.gz
 
       - name: Publish to the toolkit-dev release
         env:
@@ -133,4 +153,72 @@ jobs:
             gh release create toolkit-dev -R "$GITHUB_REPOSITORY" --prerelease --target usa \
               --title "Android toolkit (development)" \
               --notes "Parts ArmPlay uses to recompile a Wii game on the phone. No game code."
-          gh release upload toolkit-dev clang-android-arm64.tar.gz -R "$GITHUB_REPOSITORY" --clobber
+          gh release upload toolkit-dev phone-ndk-arm64.tar.gz -R "$GITHUB_REPOSITORY" --clobber
+
+  sources-android:
+    name: Engine sources for the phone build (runtime, aurora, fetched libraries; no game code)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: NDK r27c
+        run: |
+          curl -fsSL -o ndk.zip https://dl.google.com/android/repository/android-ndk-r27c-linux.zip
+          unzip -q ndk.zip && rm ndk.zip
+          echo "NDK=$PWD/android-ndk-r27c" >> "$GITHUB_ENV"
+
+      - name: Configure once to fetch every library the build downloads
+        run: |
+          # A placeholder translator output, only so the configure runs; it holds no game code.
+          mkdir -p generated/build_shards
+          cat > generated/build_shards/shards.cmake <<'CM'
+          set(MKW_TRANSLATED_SHARD_ROOT "${CMAKE_CURRENT_LIST_DIR}")
+          set(MKW_TRANSLATED_GUEST_REGION 1)
+          set(MKW_BASE_FUNCTION_COUNT 0)
+          set(MKW_SHARED_BASE_FUNCTION_COUNT 0)
+          set(MKW_PORTABLE_SHARED_BASE_FUNCTION_COUNT 0)
+          set(MKW_PROFILE_SENSITIVE_TARGET_COUNT 0)
+          set(MKW_PROFILE_SENSITIVE_CALLER_COUNT 0)
+          set(MKW_RETRO_REWIND_FUNCTION_COUNT 0)
+          set(MKW_BASE_COMMON_SHARDS "${CMAKE_CURRENT_LIST_DIR}/placeholder.cpp")
+          set(MKW_BASE_PORTABLE_SENSITIVE_SHARDS)
+          set(MKW_RETRO_PORTABLE_SENSITIVE_SHARDS)
+          set(MKW_RETRO_MOD_SHARDS)
+          set(MKW_BASE_REGISTRATION_SOURCES)
+          set(MKW_RETRO_REGISTRATION_SOURCES)
+          set(MKW_RETRO_EXTRA_SOURCES)
+          set(MKW_HAVE_RETRO_REWIND_SHARDS OFF)
+          CM
+          echo "" > generated/build_shards/placeholder.cpp
+          cmake -S runtime -B b -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_shared \
+            -DFETCHCONTENT_BASE_DIR=$PWD/deps 2>&1 | tail -25
+          ls deps
+
+      - name: Pack
+        run: |
+          mkdir -p pack/src
+          cp -a runtime aurora-main projects pack/src/
+          rm -rf pack/src/runtime/tests
+          mkdir -p pack/src/deps
+          for d in deps/*-src; do cp -a "$d" pack/src/deps/; done
+          find pack/src -name .git -prune -exec rm -rf {} +
+          git rev-parse HEAD > pack/src/SOURCE_COMMIT
+          du -sh pack/src pack/src/deps/* | sort -h | tail -15
+          tar -C pack -czf wii-engine-sources.tar.gz src
+          ls -la wii-engine-sources.tar.gz
+
+      - name: Publish to the toolkit-dev release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view toolkit-dev -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create toolkit-dev -R "$GITHUB_REPOSITORY" --prerelease --target usa \
+              --title "Android toolkit (development)" \
+              --notes "Parts ArmPlay uses to recompile a Wii game on the phone. No game code."
+          gh release upload toolkit-dev wii-engine-sources.tar.gz -R "$GITHUB_REPOSITORY" --clobber
