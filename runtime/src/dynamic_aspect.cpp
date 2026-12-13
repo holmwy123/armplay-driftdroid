@@ -468,7 +468,6 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
     const uint8_t previous = Memory::Read8(pic + 0xD7);
     Memory::Write8(pic + 0xD7, key);
     if (key != previous) {
-        EdgeLog(pic, "moving", left, right, 0.0f);
         return widen;
     }
 
