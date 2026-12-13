@@ -9,7 +9,7 @@ namespace Translator.Core.Loading;
 public static class ChecksumUtilities
 {
     public static string Sha256Hex(ReadOnlySpan<byte> data) =>
-        Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
+        Convert.ToHexString(PortableHash.Sha256(data)).ToLowerInvariant();
 
     public static string Sha256Hex(byte[] data) =>
         Sha256Hex((ReadOnlySpan<byte>)data);
@@ -22,6 +22,6 @@ public static class ChecksumUtilities
     public static string Sha256HexOfFile(string path)
     {
         using var stream = File.OpenRead(path);
-        return ToHex(SHA256.HashData(stream));
+        return ToHex(PortableHash.Sha256(stream));
     }
 }

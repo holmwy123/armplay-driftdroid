@@ -71,7 +71,7 @@ public sealed class TranslationSourceBundle
                 writer.Write(pathBytes.Length);
                 writer.Write(pathBytes);
                 writer.Write(sourceBytes.Length);
-                writer.Write(SHA256.HashData(sourceBytes));
+                writer.Write(Translator.Core.Loading.PortableHash.Sha256(sourceBytes));
                 writer.Write(sourceBytes);
             }
         }
@@ -98,7 +98,7 @@ public sealed class TranslationSourceBundle
             var hash = reader.ReadBytes(32);
             if (sourceLength < 0) throw new InvalidDataException("Negative translation source length.");
             var sourceBytes = reader.ReadBytes(sourceLength);
-            if (sourceBytes.Length != sourceLength || !SHA256.HashData(sourceBytes).SequenceEqual(hash))
+            if (sourceBytes.Length != sourceLength || !Translator.Core.Loading.PortableHash.Sha256(sourceBytes).SequenceEqual(hash))
                 throw new InvalidDataException($"Translation source 0x{address:X8} is truncated or corrupt.");
             if (!identities.Add((address, virtualPath)))
                 throw new InvalidDataException($"Duplicate translation source 0x{address:X8} '{virtualPath}'.");
@@ -188,7 +188,7 @@ public sealed class TranslationSourceBundleWriter : IDisposable
         _writer.Write(pathBytes.Length);
         _writer.Write(pathBytes);
         _writer.Write(sourceBytes.Length);
-        _writer.Write(SHA256.HashData(sourceBytes));
+        _writer.Write(Translator.Core.Loading.PortableHash.Sha256(sourceBytes));
         _writer.Write(sourceBytes);
         _previous = (entry.EntryPoint, virtualPath);
         _written++;

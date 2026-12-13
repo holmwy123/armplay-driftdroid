@@ -1923,7 +1923,7 @@ int RunTranslateModCore(string[] argsTail, string? outputDirectoryOverride)
         baseManifest,
         dvdOverlayRoots,
         relocatedModuleImage,
-        SHA1.HashData(selected.CodeBlob),
+        Translator.Core.Loading.PortableHash.Sha1(selected.CodeBlob),
         retroWfcLoweringPlan?.StaticPointers,
         selected.CodeSize,
         selected.BssSize,
