@@ -122,8 +122,8 @@ jobs:
 
       - name: Pack
         run: |
-          tar -C out -cJf clang-android-arm64.tar.xz clang
-          ls -la clang-android-arm64.tar.xz
+          tar -C out -czf clang-android-arm64.tar.gz clang
+          ls -la clang-android-arm64.tar.gz
 
       - name: Publish to the toolkit-dev release
         env:
@@ -133,4 +133,4 @@ jobs:
             gh release create toolkit-dev -R "$GITHUB_REPOSITORY" --prerelease --target usa \
               --title "Android toolkit (development)" \
               --notes "Parts ArmPlay uses to recompile a Wii game on the phone. No game code."
-          gh release upload toolkit-dev clang-android-arm64.tar.xz -R "$GITHUB_REPOSITORY" --clobber
+          gh release upload toolkit-dev clang-android-arm64.tar.gz -R "$GITHUB_REPOSITORY" --clobber
