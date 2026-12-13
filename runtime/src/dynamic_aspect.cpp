@@ -10,6 +10,7 @@
 #include "hle/gx/gx_dynamic_aspect.h"
 
 #include <dolphin/vi.h>
+#include <aurora/gfx.h>
 
 
 // Advanced by GXCopyDisp (gx_copy.cpp), defined in gx_utils.cpp. Declared here
@@ -205,7 +206,22 @@ void ApplyPendingMkwAspectMode(uint32_t surfaceWidth, uint32_t surfaceHeight) {
     ConfigureMkwDynamicAspect(widescreen, surfaceWidth, surfaceHeight);
 }
 
+// "Skip draws while shaders compile" only during races. Menus draw some things once and keep the
+// result (the vehicle icons are rendered into textures when the vehicle screen opens): a draw skipped
+// there because its shader was still compiling left those icons black until the screen was opened
+// again. In menus a new shader now costs a short hitch the first time instead. Runs every frame.
+void ApplySkipUnreadyPipelinesForScene() {
+    static int applied = -1;
+    const bool wanted = RuntimeConfigFile::SkipUnreadyPipelines(true) &&
+                        Memory::Read32(MKW_GADDR(809BD730)) != 0;
+    if (applied != (wanted ? 1 : 0) || aurora_get_skip_unready_pipelines() != wanted) {
+        applied = wanted ? 1 : 0;
+        aurora_set_skip_unready_pipelines(wanted);
+    }
+}
+
 void UpdateMkwDynamicAspectSurface(uint32_t surfaceWidth, uint32_t surfaceHeight) {
+    ApplySkipUnreadyPipelinesForScene();
     if (!g_widescreenConfigured || surfaceWidth == 0 || surfaceHeight == 0) {
         return;
     }
