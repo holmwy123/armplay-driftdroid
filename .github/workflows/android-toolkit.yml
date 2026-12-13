@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write   # the toolkit-dev release below (toolkit only, never game code)
 
 jobs:
   translator-android:
@@ -54,3 +54,15 @@ jobs:
           path: |
             out/translator
             publish.log
+
+      - name: Publish to the toolkit-dev release
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view toolkit-dev -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create toolkit-dev -R "$GITHUB_REPOSITORY" --prerelease --target usa \
+              --title "Android toolkit (development)" \
+              --notes "Parts ArmPlay uses to recompile a Wii game on the phone. No game code."
+          cp out/translator/Translator.Cli translator-android-arm64
+          gh release upload toolkit-dev translator-android-arm64 -R "$GITHUB_REPOSITORY" --clobber
