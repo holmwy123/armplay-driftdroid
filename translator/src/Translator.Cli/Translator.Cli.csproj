@@ -21,4 +21,23 @@
     <PackageReference Include="YamlDotNet" Version="15.1.2" />
   </ItemGroup>
 
+  <!-- ArmPlay: the translator as a native Android program (NativeAOT, linux-bionic-arm64), so the phone
+       can recompile the game itself. Only applies to that publish (.github/workflows/android-toolkit.yml).
+       YamlDotNet and System.Text.Json find types by reflection: keep every assembly whole. -->
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' == 'linux-bionic-arm64'">
+    <PublishAot>true</PublishAot>
+    <PublishAotUsingRuntimePack>true</PublishAotUsingRuntimePack>
+    <DisableUnsupportedError>true</DisableUnsupportedError>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <SuppressTrimAnalysisWarnings>true</SuppressTrimAnalysisWarnings>
+    <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <IlcGenerateStackTraceData>true</IlcGenerateStackTraceData>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(RuntimeIdentifier)' == 'linux-bionic-arm64'">
+    <TrimmerRootAssembly Include="Translator.Cli" />
+    <TrimmerRootAssembly Include="Translator.Core" />
+    <TrimmerRootAssembly Include="YamlDotNet" />
+  </ItemGroup>
+
 </Project>
