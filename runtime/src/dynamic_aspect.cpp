@@ -230,12 +230,15 @@ void ConfigureMkwDynamicAspect(bool widescreen, uint32_t surfaceWidth, uint32_t 
 
 namespace {
 
-// A .brctr in memory: 'bctr', then at +0x10 the string table's offset and at +0x12 the layout
-// name's offset in it. A variant record sits inside its file, so the nearest header before it is
-// the one it came from (the files are a few hundred bytes).
-bool VariantUsesFullScreenLayout(uint32_t variant) {
+// A .brctr in memory: 'bctr', then at +0x10 the offset of its string table. The table starts with
+// an empty string; the layout's name is the string right after it (checked against every .brctr
+// on the USA disc: 833 of 841 name a layout in the same archive, the rest name a shared one). A
+// variant record sits inside its file, so the nearest header before it is the one it came from
+// (the files are a few hundred bytes).
+bool VariantLayoutName(uint32_t variant, char (&buffer)[40]) {
     constexpr uint32_t kBctrMagic = 0x62637472u; // "bctr"
     constexpr uint32_t kMaxSearch = 0x2000u;
+    buffer[0] = '\0';
     uint32_t header = 0;
     for (uint32_t back = 0; back <= kMaxSearch && back <= variant; back += 4) {
         uint32_t word = 0;
@@ -250,27 +253,57 @@ bool VariantUsesFullScreenLayout(uint32_t variant) {
     if (header == 0) {
         return false;
     }
-    const uint32_t name = header + Memory::Read16(header + 0x10) + Memory::Read16(header + 0x12);
-    // Black screens drawn as one picture the size of the 16:9 canvas: the fall-out wipe, the
-    // pause and message backdrops, and the loading backdrop.
-    constexpr const char* kFullScreenLayouts[] = {"wipe", "black_down", "black_down_race",
-                                                  "common_w074_loading_back"};
-    char buffer[32] = {};
+    const uint32_t name = header + Memory::Read16(header + 0x10) + 1u;
     for (uint32_t i = 0; i + 1 < sizeof(buffer); ++i) {
         if (!Memory::Contains(name + i)) {
+            buffer[0] = '\0';
             return false;
         }
         buffer[i] = static_cast<char>(Memory::Read8(name + i));
+        buffer[i + 1] = '\0';
         if (buffer[i] == '\0') {
             break;
         }
     }
-    for (const char* layout : kFullScreenLayouts) {
-        if (std::strcmp(buffer, layout) == 0) {
+    return buffer[0] != '\0';
+}
+
+// Black screens drawn as one picture the size of the 16:9 canvas: the fall-out wipe, the pause,
+// message and fade backdrops, and the loading backdrop.
+bool IsFullScreenLayout(const char* layout) {
+    constexpr const char* kFullScreenLayouts[] = {"wipe", "black_down", "black_down_race",
+                                                  "gr_black_down", "black_fade",
+                                                  "common_w074_loading_back"};
+    for (const char* full : kFullScreenLayouts) {
+        if (std::strcmp(layout, full) == 0) {
             return true;
         }
     }
     return false;
+}
+
+// ArmPlay widescreen for menus (screens wider than 16:9), the Dolphin look: the backgrounds and
+// the top and bottom bars stretch to the screen edges; the bars' title, instruction text and Back
+// button move with their bar; everything else (buttons, text, pictures) keeps its 16:9 shape in
+// the middle.
+enum class MenuWide { Keep, Stretch, FollowBar };
+
+MenuWide MenuWideRule(const char* layout) {
+    if (IsFullScreenLayout(layout) || std::strcmp(layout, "bg") == 0 ||
+        std::strcmp(layout, "option_bg") == 0 || std::strcmp(layout, "bg_ranking") == 0 ||
+        std::strcmp(layout, "ending_photo_snap_bg") == 0) {
+        return MenuWide::Stretch;
+    }
+    if (std::strcmp(layout, "common_w008_back") == 0) {
+        return MenuWide::FollowBar;
+    }
+    // obi_top, obi_bottom, obi_top_go, gr_obi_top, option_obi_top, present_obi_top_course, ...
+    if (std::strstr(layout, "obi_") != nullptr) {
+        return (std::strstr(layout, "_text") != nullptr || std::strstr(layout, "_message") != nullptr)
+                   ? MenuWide::FollowBar
+                   : MenuWide::Stretch;
+    }
+    return MenuWide::Keep;
 }
 
 } // namespace
@@ -303,11 +336,46 @@ extern "C" void ControlLoader_LoadVariant_HLE_805c33a8(CpuContext* ctx)
     constexpr float kSideX = 100.0f;
     constexpr float kOffCentreY = 40.0f;
     const float expansion = Memory::ReadFloat32(kEggScreenProjScaleY);
-    if (expansion > 1.05f && VariantUsesFullScreenLayout(variant)) {
+    char layout[40];
+    const bool named = VariantLayoutName(variant, layout);
+    const bool inRace = Memory::Read32(kRaceManagerInstance) != 0;
+
+    // ArmPlay widescreen: on a screen wider than 16:9 the canvas is wider than 832 units, centred.
+    // Worked out from the surface rather than the live canvas record, which the next frame may
+    // still be about to update when a scene loads.
+    float wide = 1.0f;
+    if (g_widescreenConfigured) {
+        uint32_t surfaceWidth = 0;
+        uint32_t surfaceHeight = 0;
+        AuroraGetSurfaceSize(&surfaceWidth, &surfaceHeight);
+        wide = static_cast<float>(MkwDynamicAspect::EggRecordWidth(
+                   MkwDynamicAspect::kEggRecordWidth169, surfaceWidth, surfaceHeight)) /
+               static_cast<float>(MkwDynamicAspect::kEggRecordWidth169);
+    }
+    // RaceConfig's race scenario holds the number of screens (HUDs) at +0x29.
+    const uint32_t raceConfig = Memory::Read32(MKW_GADDR(809BD728));
+    const uint32_t screens = raceConfig != 0 ? Memory::Read8(raceConfig + 0x29u) : 1u;
+    const MenuWide menuRule = named ? MenuWideRule(layout) : MenuWide::Keep;
+
+    if (wide > 1.02f && menuRule == MenuWide::Stretch) {
+        // Backgrounds, bars and black backdrops: stretched to the full width.
+        position[0] *= wide;
+        position[3] *= wide;
+    } else if (wide > 1.02f && !inRace && menuRule == MenuWide::FollowBar) {
+        // Title, instruction text and Back button: same place on their stretched bar.
+        position[0] *= wide;
+    } else if (wide > 1.02f && inRace && screens <= 2 && std::fabs(position[0]) >= 150.0f) {
+        // Race HUD on the sides (position, lap, item box, timer, map: |x| >= 150 in 16:9 units,
+        // as tested in Dolphin) moves out by the extra width, keeping its distance from the
+        // screen edge; centred controls (countdown, banners, pause menu, name tags) stay.
+        const float extra =
+            0.5f * static_cast<float>(MkwDynamicAspect::kEggRecordWidth169) * (wide - 1.0f);
+        position[0] += position[0] > 0.0f ? extra : -extra;
+    } else if (expansion > 1.05f && named && IsFullScreenLayout(layout)) {
         // Split-screen variants sit off centre; their offset stretches with them.
         position[1] *= expansion;
         position[4] *= expansion;
-    } else if (expansion > 1.05f && Memory::Read32(kRaceManagerInstance) != 0 &&
+    } else if (expansion > 1.05f && inRace &&
         std::fabs(position[0]) >= kSideX && std::fabs(position[1]) >= kOffCentreY) {
         const float extra = 0.5f * static_cast<float>(MkwDynamicAspect::kEggScreenHeight) * (expansion - 1.0f);
         position[1] += position[1] > 0.0f ? extra : -extra;
