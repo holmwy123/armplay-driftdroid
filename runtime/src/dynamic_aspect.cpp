@@ -290,15 +290,18 @@ bool IsFullScreenLayout(const char* layout) {
 // the top and bottom bars stretch to the screen edges; the bars' title, instruction text and Back
 // button move with their bar; everything else (buttons, text, pictures) keeps its 16:9 shape in
 // the middle.
-enum class MenuWide { Keep, Stretch, FollowBar };
+enum class MenuWide { Keep, Stretch, FollowBar, Zoom };
 
 MenuWide MenuWideRule(const char* layout) {
     if (IsFullScreenLayout(layout) || std::strcmp(layout, "bg") == 0 ||
         std::strcmp(layout, "option_bg") == 0 || std::strcmp(layout, "bg_ranking") == 0 ||
-        std::strcmp(layout, "ending_photo_snap_bg") == 0 ||
-        // The Title scene's blurred background, which stays behind the license pages.
-        std::strcmp(layout, "title_boke") == 0) {
+        std::strcmp(layout, "ending_photo_snap_bg") == 0) {
         return MenuWide::Stretch;
+    }
+    // The Title scene's blurred picture of the title screen, behind the license pages: a picture,
+    // so it is enlarged evenly (losing a little blurred top and bottom) rather than stretched.
+    if (std::strcmp(layout, "title_boke") == 0) {
+        return MenuWide::Zoom;
     }
     if (std::strcmp(layout, "common_w008_back") == 0) {
         return MenuWide::FollowBar;
@@ -367,6 +370,11 @@ extern "C" void ControlLoader_LoadVariant_HLE_805c33a8(CpuContext* ctx)
         // Backgrounds, bars and black backdrops: stretched to the full width.
         position[0] *= wide;
         position[3] *= wide;
+    } else if (wide > 1.02f && menuRule == MenuWide::Zoom) {
+        position[0] *= wide;
+        position[1] *= wide;
+        position[3] *= wide;
+        position[4] *= wide;
     } else if (wide > 1.02f && !inRace && menuRule == MenuWide::FollowBar) {
         // Title, instruction text and Back button: same place on their stretched bar.
         position[0] *= wide;
