@@ -94,7 +94,17 @@ def main():
                         if not rel or rel.startswith(("share/doc", "share/man", "share/info", "lib/python")):
                             continue
                         info.name = rel
-                        tar.extract(info, out, set_attrs=False)
+                        if info.issym() and info.linkname.startswith("/data/data/com.termux/files/usr/"):
+                            # Termux links inside its own prefix by absolute path; make them relative.
+                            target = info.linkname[len("/data/data/com.termux/files/usr/"):]
+                            info.linkname = os.path.relpath(target, os.path.dirname(rel) or ".")
+                        if info.issym() and os.path.isabs(info.linkname):
+                            print(f"note: skipped {rel}, a link to {info.linkname} outside the bundle")
+                            continue
+                        dest = os.path.join(out, rel)
+                        if os.path.lexists(dest) and not os.path.isdir(dest):
+                            os.remove(dest)
+                        tar.extract(info, out, set_attrs=False, filter="fully_trusted")
 
 
 if __name__ == "__main__":
