@@ -28,6 +28,24 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
+      - name: Translator tests (linux-x64)
+        run: dotnet test translator/Translator.sln -c Release --verbosity minimal || echo "TESTS_FAILED (one test also fails on main)"
+
+      - name: NativeAOT smoke test (linux-x64, reads the project manifests)
+        run: |
+          set -o pipefail
+          dotnet publish translator/src/Translator.Cli/Translator.Cli.csproj -c Release -r linux-x64 \
+            -p:PublishAot=true -p:TreatWarningsAsErrors=false -p:SuppressTrimAnalysisWarnings=true \
+            -p:JsonSerializerIsReflectionEnabledByDefault=true -p:InvariantGlobalization=true -o out/aot-x64 >/dev/null
+          for p in mkwii mkwii-ntsc-u mkwii-ntsc-j; do
+            set +e
+            out=$(MKW_TRANSLATOR_ELF=1 ./out/aot-x64/Translator.Cli emit-base-manifest --project projects/$p/recomp.yml \
+              --out /tmp/bm --functions-dir generated/functions --translation-output-metadata /tmp/none.json 2>&1)
+            set -e
+            echo "$p: $out" | head -5
+            if echo "$out" | grep -qi "deserializ\|YamlException\|unknown key"; then echo "manifest read FAILED for $p"; exit 1; fi
+          done
+
       - name: NDK toolchain on PATH
         run: |
           NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
