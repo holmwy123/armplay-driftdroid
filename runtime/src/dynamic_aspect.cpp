@@ -416,9 +416,31 @@ struct EdgeWiden {
 };
 
 // basePt: guest address of the quad's top-left point (x is widened in place, it is a stack copy).
+void EdgeLog(uint32_t pic, const char* why, float a, float b, float c) {
+#ifdef __ANDROID__
+    static int frame = -1;
+    static int count = 0;
+    if (frame != g_gxFrameCount / 60) {
+        frame = g_gxFrameCount / 60;
+        count = 0;
+    }
+    if (++count > 40) {
+        return;
+    }
+    char name[17] = {};
+    for (int i = 0; i < 16; ++i) {
+        name[i] = static_cast<char>(Memory::Read8(pic + 0xBC + i));
+        if (name[i] == 0) break;
+    }
+    __android_log_print(ANDROID_LOG_INFO, "ArmPlayEdge", "%s %s %.4f %.2f %.2f", name, why, a, b, c);
+#endif
+}
+
 EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t basePt,
                                     uint32_t texCoordNum, uint32_t texCoords) {
     EdgeWiden widen;
+    EdgeLog(pic, "proj", g_armplayProjScaleX, g_armplayProjOffsetX,
+            static_cast<float>(g_armplayProjOrtho * 1000 + Memory::Read16(kEggScreenRecord169)));
     if (!g_widescreenConfigured || g_armplayProjOrtho == 0) {
         return widen;
     }
@@ -465,6 +487,7 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
     if (right >= edge && reach - right >= 0.0f) {
         extraRight = (reach - right) / scaleX;
     }
+    EdgeLog(pic, "edges", left, right, frameHalf);
     if (!(extraLeft + extraRight > 0.0f)) {
         return widen;
     }
@@ -473,8 +496,10 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
     const uint8_t previous = Memory::Read8(pic + 0xD7);
     Memory::Write8(pic + 0xD7, key);
     if (key != previous) {
+        EdgeLog(pic, "moving", left, right, 0.0f);
         return widen;
     }
+    EdgeLog(pic, "WIDEN", extraLeft, extraRight, scaleX);
 
     widen.active = true;
     widen.savedWidth = width;
