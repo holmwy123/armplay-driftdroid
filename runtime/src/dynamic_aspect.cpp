@@ -11,6 +11,10 @@
 
 #include <dolphin/vi.h>
 
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
+
 // Advanced by GXCopyDisp (gx_copy.cpp), defined in gx_utils.cpp. Declared here
 // rather than via gx_internal.h, which is private to the GX HLE sources.
 extern "C" int g_gxFrameCount;
@@ -381,6 +385,12 @@ extern "C" void ControlLoader_LoadVariant_HLE_805c33a8(CpuContext* ctx)
         position[1] += position[1] > 0.0f ? extra : -extra;
     }
 
+#ifdef __ANDROID__
+    __android_log_print(ANDROID_LOG_INFO, "ArmPlayWide",
+                        "LoadVariant layout=%s x=%.1f y=%.1f sx=%.3f sy=%.3f wide=%.3f rule=%d race=%d",
+                        named ? layout : "?", position[0], position[1], position[3], position[4], wide,
+                        static_cast<int>(menuRule), inRace ? 1 : 0);
+#endif
     for (uint32_t i = 0; i < 5; ++i) {
         Memory::WriteFloat32(control + 4 + i * 4, position[i]);
     }
