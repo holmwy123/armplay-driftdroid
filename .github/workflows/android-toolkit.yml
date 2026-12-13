@@ -9,6 +9,7 @@ on:
     branches: [usa]
     paths:
       - 'translator/**'
+      - '.github/scripts/**'
       - '.github/workflows/android-toolkit.yml'
   workflow_dispatch:
 
@@ -84,3 +85,52 @@ jobs:
               --notes "Parts ArmPlay uses to recompile a Wii game on the phone. No game code."
           cp out/translator/Translator.Cli translator-android-arm64
           gh release upload toolkit-dev translator-android-arm64 -R "$GITHUB_REPOSITORY" --clobber
+
+  compiler-android:
+    name: Compiler for Android (Termux clang + lld, NDK sysroot)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Termux clang and lld with their libraries
+        run: python3 .github/scripts/termux_bundle.py out/clang clang lld
+
+      - name: Android headers and libraries (NDK sysroot, arm64, API 29)
+        run: |
+          NDK=""
+          for d in "$ANDROID_HOME/ndk/27.2.12479018" "$ANDROID_NDK_LATEST_HOME" "$ANDROID_NDK_HOME"; do
+            if [ -d "$d/toolchains/llvm/prebuilt/linux-x86_64/sysroot" ]; then NDK="$d"; break; fi
+          done
+          echo "NDK: $NDK"; ls "$ANDROID_HOME/ndk" || true
+          S="$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
+          mkdir -p out/clang/android-sysroot/usr/lib/aarch64-linux-android
+          cp -a "$S/usr/include" out/clang/android-sysroot/usr/
+          cp -a "$S/usr/lib/aarch64-linux-android/29" out/clang/android-sysroot/usr/lib/aarch64-linux-android/
+          find "$S/usr/lib/aarch64-linux-android" -maxdepth 1 -type f -exec cp -a {} out/clang/android-sysroot/usr/lib/aarch64-linux-android/ \;
+          # the NDK clang's own builtins library (compiler-rt) for linking
+          RT=$(ls -d "$NDK"/toolchains/llvm/prebuilt/linux-x86_64/lib/clang/*/lib/linux | head -1)
+          mkdir -p out/clang/android-sysroot/compiler-rt
+          cp -a "$RT"/libclang_rt.builtins-aarch64-android.a out/clang/android-sysroot/compiler-rt/ || true
+          echo "ndk $(basename "$NDK")" >> out/clang/versions.txt
+          du -sh out/clang out/clang/android-sysroot
+          ls out/clang/bin | head -40
+          cat out/clang/versions.txt
+
+      - name: Pack
+        run: |
+          tar -C out -cJf clang-android-arm64.tar.xz clang
+          ls -la clang-android-arm64.tar.xz
+
+      - name: Publish to the toolkit-dev release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view toolkit-dev -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create toolkit-dev -R "$GITHUB_REPOSITORY" --prerelease --target usa \
+              --title "Android toolkit (development)" \
+              --notes "Parts ArmPlay uses to recompile a Wii game on the phone. No game code."
+          gh release upload toolkit-dev clang-android-arm64.tar.xz -R "$GITHUB_REPOSITORY" --clobber
