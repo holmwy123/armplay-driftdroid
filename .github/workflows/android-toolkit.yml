@@ -156,6 +156,20 @@ jobs:
           file $L/hostlib/libarmplay_exec.so
           echo "armplay_exec (LD_PRELOAD: exec through /system/bin/linker64)" >> out/versions.txt
 
+      - name: Disc reader (wiidisc; .iso, .wbfs and .rvz)
+        run: |
+          L=out/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64
+          T=$PWD/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin
+          pip download --no-binary :all: --no-deps zstandard==0.23.0 -d zs >/dev/null
+          tar -xzf zs/zstandard-0.23.0.tar.gz -C zs
+          Z=zs/zstandard-0.23.0/zstd
+          $T/aarch64-linux-android29-clang -O2 -march=armv8-a+crypto -c $Z/zstd.c -o zstd.o
+          $T/aarch64-linux-android29-clang++ -std=c++17 -O2 -march=armv8-a+crypto -Wall -Werror -static-libstdc++ -I$Z \
+            runtime/tools/wiidisc/wiidisc.cpp zstd.o -o $L/bin/wiidisc
+          $T/llvm-strip $L/bin/wiidisc
+          file $L/bin/wiidisc
+          echo "wiidisc (disc reader: .iso .wbfs .rvz; zstd 1.5.6 from python-zstandard 0.23.0)" >> out/versions.txt
+
       - name: Ninja for Android (Termux's runs commands through Termux's own shell, absent outside Termux)
         run: |
           L=out/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64
