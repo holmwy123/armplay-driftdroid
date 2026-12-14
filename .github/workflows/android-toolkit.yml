@@ -148,6 +148,14 @@ jobs:
           du -sh out
           cat out/versions.txt
 
+      - name: Exec shim (downloaded tools run inside the app through /system/bin/linker64)
+        run: |
+          L=out/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64
+          CC=$PWD/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang
+          $CC -shared -fPIC -O2 -Wall -Werror -o $L/hostlib/libarmplay_exec.so .github/scripts/armplay_exec.c -ldl
+          file $L/hostlib/libarmplay_exec.so
+          echo "armplay_exec (LD_PRELOAD: exec through /system/bin/linker64)" >> out/versions.txt
+
       - name: Ninja for Android (Termux's runs commands through Termux's own shell, absent outside Termux)
         run: |
           L=out/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64
