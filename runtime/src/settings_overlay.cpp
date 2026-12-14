@@ -3392,7 +3392,18 @@ extern "C" JNIEXPORT void JNICALL Java_com_driftdroid_android_ArmPlaySettings_na
 }
 
 extern "C" JNIEXPORT jint JNICALL Java_com_driftdroid_android_ArmPlaySettings_nativeFps(JNIEnv*, jclass) {
-    return settings_overlay::ArmPlayWholeFps();
+    const int game = settings_overlay::ArmPlayWholeFps();
+    // Race frame interpolation (120 / 180): the frames shown on the screen, the in-between ones included, in whole frames up to the
+    // target (the game's own frames stay at 60, and a dropped one of those still shows as a drop of the shown rate)
+    const uint32_t target = settings_overlay::kFrameInterpolationTargetFps[static_cast<size_t>(settings_overlay::g_frameInterpolationMode)];
+    if (game > 0 && target > 60) {
+        AuroraPresentTiming t{};
+        aurora_get_present_timing(&t);
+        if (t.sampleCount > 0 && t.framesPerSecond > 75.0) {
+            return std::min(static_cast<int>(std::floor(t.framesPerSecond + 0.8 * (t.framesPerSecond / 60.0))), static_cast<int>(target));
+        }
+    }
+    return game;
 }
 
 extern "C" JNIEXPORT void JNICALL Java_com_driftdroid_android_ArmPlaySettings_nativeSet(JNIEnv* env, jclass, jstring id,
@@ -3404,7 +3415,8 @@ extern "C" JNIEXPORT void JNICALL Java_com_driftdroid_android_ArmPlaySettings_na
         settings_overlay::g_armplayPending.emplace_back(i != nullptr ? i : "", v != nullptr ? v : "");
     } catch (...) {
     }
-    ArmPlayMenuStepFrames();          // (ArmPlay's menu open, the game held: two frames through, so the change shows at once)
+    // (ArmPlay's menu open, the game held: the change is made when the menu closes; ArmPlay's menu shows the picked value meanwhile.
+    // ArmPlayMenuStepFrames, letting two frames through to show it at once, was taken out again: the user didn't want frames going by)
     if (i != nullptr) env->ReleaseStringUTFChars(id, i);
     if (v != nullptr) env->ReleaseStringUTFChars(value, v);
 }
