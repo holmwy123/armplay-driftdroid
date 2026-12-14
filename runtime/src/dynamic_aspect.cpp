@@ -567,9 +567,11 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
                     }
                 }
             };
-            if (colLeft) add(L - extraLeft, mainL, mainL + inward, mainL + inward, true);
+            // the outer parts overlap the middle by a unit: drawn edge to edge, a hairline gap showed where they met
+            const float overlap = 1.0f / scaleX;
+            if (colLeft) add(L - extraLeft, mainL + overlap, mainL + inward, mainL + inward, true);
             add(mainL, mainR, 0.0f, 0.0f, false);
-            if (colRight) add(mainR, R + extraRight, mainR - inward, mainR - inward, true);
+            if (colRight) add(mainR - overlap, R + extraRight, mainR - inward, mainR - inward, true);
             widen.texCoords = texCoords;
             widen.texSets = sets;
             for (uint32_t set = 0; set < sets; ++set) {
