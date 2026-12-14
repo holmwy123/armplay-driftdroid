@@ -20,6 +20,7 @@
 #include <iostream>
 #include <mutex>
 #include <cstdlib>
+#include <ctime>
 #include <cstring>
 #include <string>
 #include <thread>
@@ -786,6 +787,48 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
     settings_overlay::AdvancePresentedFrame();
     // (ArmPlay 2026-12-14: the fastest-cores experiments that ran here are out again: holding the cores every frame and turning
     // the frame hint session off made it worse, down to 30 FPS in the pause menu)
+#if defined(__ANDROID__)
+    {
+        // ArmPlay (TEMP-FPS 2026-12-14): every second with a dropped frame goes to WiiCompiled/armplay_fps.txt (time, frames in that
+        // second, the longest gap between two frames), and a line a minute says how many seconds had all 60, for checking whether
+        // the game really holds 60 (the counter on screen wobbles by a frame either way)
+        using Clock = std::chrono::steady_clock;
+        static Clock::time_point secondStart = Clock::now(), last = Clock::now();
+        static int frames = 0, seconds = 0, fullSeconds = 0;
+        static double longest = 0.0;
+        const auto now = Clock::now();
+        longest = std::max(longest, std::chrono::duration<double, std::milli>(now - last).count());
+        last = now;
+        ++frames;
+        if (now - secondStart >= std::chrono::seconds(1)) {
+            ++seconds;
+            const bool full = frames >= 59 && longest < 25.0;
+            if (full) {
+                ++fullSeconds;
+            }
+            if (!full || seconds % 60 == 0) {
+                static const std::string path = (RuntimeConfigFile::ApplicationDataDirectory() / "armplay_fps.txt").string();
+                static bool started = false;          // (a new file each time the game starts)
+                if (FILE* f = std::fopen(path.c_str(), started ? "a" : "w")) {
+                    started = true;
+                    const std::time_t t = std::time(nullptr);
+                    char when[16];
+                    std::strftime(when, sizeof(when), "%H:%M:%S", std::localtime(&t));
+                    if (!full) {
+                        std::fprintf(f, "%s %d frames, longest gap %.0f ms\n", when, frames, longest);
+                    }
+                    if (seconds % 60 == 0) {
+                        std::fprintf(f, "%s -- %d of %d seconds with every frame on time\n", when, fullSeconds, seconds);
+                    }
+                    std::fclose(f);
+                }
+            }
+            frames = 0;
+            longest = 0.0;
+            secondStart = now;
+        }
+    }
+#endif
     g_auroraFrameActive.store(false, std::memory_order_release);
     g_auroraFrameHadWork.store(false, std::memory_order_release);
     if (presentedXfb) {
