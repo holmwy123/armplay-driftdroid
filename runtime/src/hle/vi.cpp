@@ -784,6 +784,8 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
         s_lastPacedRetraceCount = g_vi.retraceCount;
     }
     settings_overlay::AdvancePresentedFrame();
+    // (ArmPlay 2026-12-14: the fastest-cores experiments that ran here are out again: holding the cores every frame and turning
+    // the frame hint session off made it worse, down to 30 FPS in the pause menu)
     g_auroraFrameActive.store(false, std::memory_order_release);
     g_auroraFrameHadWork.store(false, std::memory_order_release);
     if (presentedXfb) {
