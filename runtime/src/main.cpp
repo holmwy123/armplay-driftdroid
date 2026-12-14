@@ -66,6 +66,11 @@ void SwitchReleaseForHandoff() noexcept;
 #include <signal.h>
 #include <ucontext.h>
 #include <unistd.h>
+#if defined(__ANDROID__)
+#include <android/log.h>
+#include <dlfcn.h>
+#include <unwind.h>
+#endif
 #endif
 
 #include "abi_bridge.h"
@@ -2499,6 +2504,30 @@ void AbortSignalHandler(int signum) {
         std::_Exit(EXIT_FAILURE);
     }
 
+#if defined(__ANDROID__)
+    // ArmPlay: where abort was called from (the native frames: the game's guest state above says little when it's the renderer or
+    // the platform), into the console log and logcat. Only in this crash path, so not signal-safe is fine
+    {
+        struct Trace { uintptr_t pcs[48]; int n = 0; } trace;
+        _Unwind_Backtrace([](_Unwind_Context* uc, void* arg) -> _Unwind_Reason_Code {
+            auto* t = static_cast<Trace*>(arg);
+            if (t->n >= 48) return _URC_END_OF_STACK;
+            t->pcs[t->n++] = static_cast<uintptr_t>(_Unwind_GetIP(uc));
+            return _URC_NO_REASON;
+        }, &trace);
+        for (int i = 0; i < trace.n; ++i) {
+            Dl_info info{};
+            const bool found = dladdr(reinterpret_cast<void*>(trace.pcs[i]), &info) != 0;
+            const uintptr_t base = found ? reinterpret_cast<uintptr_t>(info.dli_fbase) : 0;
+            const char* lib = found && info.dli_fname ? std::strrchr(info.dli_fname, '/') : nullptr;
+            char line[320];
+            std::snprintf(line, sizeof(line), "abort trace #%02d %s+0x%zx %s", i, lib ? lib + 1 : (found && info.dli_fname ? info.dli_fname : "?"),
+                          static_cast<size_t>(trace.pcs[i] - base), found && info.dli_sname ? info.dli_sname : "");
+            RT_LOG(RT_TAG_RUNTIME) << line << std::endl;
+            __android_log_print(ANDROID_LOG_ERROR, "WiiCompiled", "%s", line);
+        }
+    }
+#endif
     WriteFatalLogImpl("sigabrt");
 
     std::fflush(stderr);
