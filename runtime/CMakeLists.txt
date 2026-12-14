@@ -418,10 +418,12 @@ else()
         )
         FetchContent_MakeAvailable(dawn_prebuilt)
         set(MKW_DAWN_TARGETS_FILE "${dawn_prebuilt_SOURCE_DIR}/lib/cmake/Dawn/DawnTargets.cmake")
+        # The path can also be one an earlier configure on another machine already wrote here (the
+        # phone build ships the fetched package from the toolkit build), so match any NDK folder.
         if(EXISTS "${MKW_DAWN_TARGETS_FILE}")
             file(READ "${MKW_DAWN_TARGETS_FILE}" MKW_DAWN_TARGETS_CONTENT)
             string(REGEX REPLACE
-                "/[^;\"]*/ndk/[^;\"]*/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/28/liblog\\.so"
+                "([A-Za-z]:)?/[^;\"]*/toolchains/llvm/prebuilt/[^/;\"]*/sysroot/usr/lib/aarch64-linux-android/28/liblog\\.so"
                 "${MKW_ANDROID_LOG_LIB}"
                 MKW_DAWN_TARGETS_CONTENT_PATCHED "${MKW_DAWN_TARGETS_CONTENT}")
             if(NOT MKW_DAWN_TARGETS_CONTENT_PATCHED STREQUAL MKW_DAWN_TARGETS_CONTENT)
