@@ -83,7 +83,7 @@ public class SDLControllerManager
      * This method is called by SDL using JNI.
      */
     static void joystickSetLED(int device_id, int red, int green, int blue) {
-        mJoystickHandler.setLED(device_id, red, green, blue);
+        onMain(() -> mJoystickHandler.setLED(device_id, red, green, blue));
     }
 
     /**
@@ -97,14 +97,14 @@ public class SDLControllerManager
      * This method is called by SDL using JNI.
      */
     static void hapticRun(int device_id, float intensity, int length) {
-        mHapticHandler.run(device_id, intensity, length);
+        onMain(() -> mHapticHandler.run(device_id, intensity, length));
     }
 
     /**
      * This method is called by SDL using JNI.
      */
     static void hapticRumble(int device_id, float low_frequency_intensity, float high_frequency_intensity, int length) {
-        mHapticHandler.rumble(device_id, low_frequency_intensity, high_frequency_intensity, length);
+        onMain(() -> mHapticHandler.rumble(device_id, low_frequency_intensity, high_frequency_intensity, length));
     }
 
     /**
@@ -112,7 +112,46 @@ public class SDLControllerManager
      */
     static void hapticStop(int device_id)
     {
-        mHapticHandler.stop(device_id);
+        onMain(() -> mHapticHandler.stop(device_id));
+    }
+
+    // ArmPlay: calls into Android's system services (vibrators, lights: each a Binder call) are made on the main thread. SDL calls
+    // these from the game's thread, which in WiiCompiled runs on its own stacks (fibers), and a Binder call from there tripped
+    // Android's JNI checks in debuggable builds ("invalid JNI transition frame reference", the app stopped as a controller connected
+    // or rumbled). The answers they need are kept per controller (sHw), worked out on the main thread
+    private static final Handler sMain = new Handler(Looper.getMainLooper());
+    static void onMain(Runnable r) {
+        if (Looper.myLooper() == Looper.getMainLooper()) r.run(); else sMain.post(r);
+    }
+    /** per controller: can it rumble, its RGB lights, and their open session (Android 12+), found on the main thread */
+    static final class Hw { boolean canRumble; ArrayList<Light> lights = new ArrayList<Light>(); LightsManager.LightsSession session; }
+    static final java.util.concurrent.ConcurrentHashMap<Integer, Hw> sHw = new java.util.concurrent.ConcurrentHashMap<Integer, Hw>();
+    static final java.util.Set<Integer> sHwAsked = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<Integer, Boolean>());
+    /** the controller's rumble and lights, or null while they're being found (on the main thread; it's added on SDL's next look) */
+    static Hw hardwareOf(final int device_id) {
+        if (Build.VERSION.SDK_INT < 31 /* Android 12.0 (S) */) return new Hw();
+        Hw hw = sHw.get(device_id);
+        if (hw != null || Looper.myLooper() == Looper.getMainLooper()) return hw != null ? hw : findHardware(device_id);
+        if (sHwAsked.add(device_id)) sMain.post(() -> { findHardware(device_id); sHwAsked.remove(device_id); });
+        return null;
+    }
+    private static Hw findHardware(int device_id) {
+        Hw hw = new Hw();
+        try {
+            InputDevice d = InputDevice.getDevice(device_id);
+            if (d != null && Build.VERSION.SDK_INT >= 31) {
+                hw.canRumble = d.getVibratorManager().getVibratorIds().length > 0;
+                LightsManager lightsManager = d.getLightsManager();
+                for (Light light : lightsManager.getLights()) {
+                    if (light.hasRgbControl()) hw.lights.add(light);
+                }
+                if (!hw.lights.isEmpty()) hw.session = lightsManager.openSession();
+            }
+        } catch (Exception e) {
+            Log.w("SDL", "controller " + device_id + ": " + e);
+        }
+        sHw.put(device_id, hw);
+        return hw;
     }
 
     // Check if a given device is considered a possible SDL joystick
@@ -223,7 +262,12 @@ class SDLJoystickHandler {
             if (SDLControllerManager.isDeviceSDLJoystick(device_id)) {
                 SDLJoystick joystick = getJoystick(device_id);
                 if (joystick == null) {
+                    // ArmPlay: its rumble and lights are found on the main thread first (SDLControllerManager.hardwareOf); until then
+                    // it's left for SDL's next look
+                    SDLControllerManager.Hw hw = SDLControllerManager.hardwareOf(device_id);
+                    if (hw == null) continue;
                     InputDevice joystickDevice = InputDevice.getDevice(device_id);
+                    if (joystickDevice == null) continue;
                     joystick = new SDLJoystick();
                     joystick.device_id = device_id;
                     joystick.name = joystickDevice.getName();
@@ -244,23 +288,12 @@ class SDLJoystickHandler {
                         }
                     }
 
-                    boolean can_rumble = false;
+                    boolean can_rumble = hw.canRumble;
                     boolean has_rgb_led = false;
                     if (Build.VERSION.SDK_INT >= 31 /* Android 12.0 (S) */) {
-                        VibratorManager vibratorManager = joystickDevice.getVibratorManager();
-                        int[] vibrators = vibratorManager.getVibratorIds();
-                        if (vibrators.length > 0) {
-                            can_rumble = true;
-                        }
-                        LightsManager lightsManager = joystickDevice.getLightsManager();
-                        List<Light> lights = lightsManager.getLights();
-                        for (Light light : lights) {
-                            if (light.hasRgbControl()) {
-                                joystick.lights.add(light);
-                            }
-                        }
-                        if (!joystick.lights.isEmpty()) {
-                            joystick.lightsSession = lightsManager.openSession();
+                        joystick.lights.addAll(hw.lights);
+                        if (!joystick.lights.isEmpty() && hw.session != null) {
+                            joystick.lightsSession = hw.session;
                             has_rgb_led = true;
                         }
                     }
@@ -291,16 +324,20 @@ class SDLJoystickHandler {
 
         if (removedDevices != null) {
             for (int device_id : removedDevices) {
+                SDLControllerManager.sHw.remove(device_id);          // (ArmPlay: looked up again if it comes back)
                 SDLControllerManager.nativeRemoveJoystick(device_id);
                 for (int i = 0; i < mJoysticks.size(); i++) {
                     if (mJoysticks.get(i).device_id == device_id) {
                         if (Build.VERSION.SDK_INT >= 31 /* Android 12.0 (S) */) {
                             if (mJoysticks.get(i).lightsSession != null) {
-                                try {
-                                    mJoysticks.get(i).lightsSession.close();
-                                } catch (Exception e) {
-                                    // Session may already be unregistered when device disconnects
-                                }
+                                final LightsManager.LightsSession session = mJoysticks.get(i).lightsSession;
+                                SDLControllerManager.onMain(() -> {          // (ArmPlay: on the main thread, see hardwareOf)
+                                    try {
+                                        session.close();
+                                    } catch (Exception e) {
+                                        // Session may already be unregistered when device disconnects
+                                    }
+                                });
                                 mJoysticks.get(i).lightsSession = null;
                             }
                         }
