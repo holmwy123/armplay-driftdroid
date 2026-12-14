@@ -36,6 +36,7 @@
 #include <limits>
 #include <iostream>
 #include <cstring>
+#include <cstdio>
 #include <functional>
 #include <string>
 #include <string_view>
@@ -1540,13 +1541,30 @@ void DrawResolutionSettings() {
     const auto resolutionIt = std::find_if(kResolutions.begin(), kResolutions.end(), [](const ResolutionItem& item) {
         return std::fabs(item.scale - g_resolutionScale) < 0.001f;
     });
-    const char* resolutionLabel = resolutionIt != kResolutions.end() ? TR(resolutionIt->label) : TR("Custom");
+    // ArmPlay: "Auto (window size)" renders at the phone's own resolution; say so, with how many
+    // times the Wii's 480 lines that is (to a tenth), e.g. "Phone resolution (2.5x)".
+    char phoneLabel[64];
+    {
+        u32 surfaceWidth = 0;
+        u32 surfaceHeight = 0;
+        AuroraGetSurfaceSize(&surfaceWidth, &surfaceHeight);
+        const uint32_t lines = std::min(surfaceWidth, surfaceHeight);
+        if (lines > 0) {
+            std::snprintf(phoneLabel, sizeof(phoneLabel), "Phone resolution (%.1fx)", std::round(lines / 48.0) / 10.0);
+        } else {
+            std::snprintf(phoneLabel, sizeof(phoneLabel), "Phone resolution");
+        }
+    }
+    auto label = [&](const ResolutionItem& item) -> const char* {
+        return item.scale == 0.0f ? phoneLabel : TR(item.label);
+    };
+    const char* resolutionLabel = resolutionIt != kResolutions.end() ? label(*resolutionIt) : TR("Custom");
     if (ui::BeginCombo("Resolution", resolutionLabel)) {
         for (const auto& resolution : kResolutions) {
             const bool selected = std::fabs(resolution.scale - g_resolutionScale) < 0.001f;
             const bool disabled = IsHighFrameRateMode() && IsHighResolutionScale(resolution.scale);
             ImGui::BeginDisabled(disabled);
-            const bool clicked = ImGui::Selectable(TR(resolution.label), selected);
+            const bool clicked = ImGui::Selectable(label(resolution), selected);
             ImGui::EndDisabled();
             if (clicked) {
                 SetResolutionScale(resolution.scale);

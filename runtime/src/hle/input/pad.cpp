@@ -91,6 +91,83 @@ static bool PlayerIsDriving()
     return true;
 }
 
+#if defined(__ANDROID__)
+// ArmPlay's Mario Kart setup on a real controller (as its Dolphin does it): R (drift and hop) also
+// does a trick, tapping the D-pad a moment after R the way the left stick points (left / right a
+// side trick, pulled back the backward one, centred or forward the flip), and a flick of the right
+// stick taps the D-pad that way (up on a bike on the ground is a wheelie). Only when ArmPlay starts
+// the game (DRIFTDROID_ARMPLAY_TRICKS=1) and never for the touch controls, which have their own.
+namespace {
+struct TrickState {
+    bool rWasDown = false;
+    bool flicked = false;
+    long long tapAt = -1;     // ms: when the next tap starts (-1: none waiting)
+    long long tapUntil = -1;  // ms: the tap in progress ends
+    uint16_t tapButtons = 0;
+};
+TrickState g_tricks[PAD_CHANMAX];
+
+long long NowMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+uint16_t StickDirection(int x, int y) {
+    if (x * x + y * y < 38 * 38) {
+        return PAD_BUTTON_UP;
+    }
+    if (std::abs(x) >= std::abs(y)) {
+        return x > 0 ? PAD_BUTTON_RIGHT : PAD_BUTTON_LEFT;
+    }
+    return y < 0 ? PAD_BUTTON_DOWN : PAD_BUTTON_UP;
+}
+
+void ApplyArmPlayTricks(PADStatus* statuses) {
+    static const bool enabled = [] {
+        const char* v = std::getenv("DRIFTDROID_ARMPLAY_TRICKS");
+        return v != nullptr && v[0] == '1';
+    }();
+    if (!enabled) {
+        return;
+    }
+    const long long now = NowMs();
+    constexpr uint16_t kDpad = PAD_BUTTON_UP | PAD_BUTTON_DOWN | PAD_BUTTON_LEFT | PAD_BUTTON_RIGHT;
+    for (uint32_t chan = 0; chan < PAD_CHANMAX; ++chan) {
+        PADStatus& pad = statuses[chan];
+        TrickState& t = g_tricks[chan];
+        const char* name = PADGetName(chan);
+        if (pad.err != PAD_ERR_NONE || name == nullptr || std::strcmp(name, "WiiCompiled Touch Controls") == 0) {
+            t = TrickState{};
+            continue;
+        }
+        const bool rDown = (pad.button & PAD_TRIGGER_R) != 0;
+        if (rDown && !t.rWasDown) {
+            t.tapAt = now + 70;  // while the hop is in the air
+        }
+        t.rWasDown = rDown;
+        const int rx = pad.substickX;
+        const int ry = pad.substickY;
+        const int far = std::max(std::abs(rx), std::abs(ry));
+        if (far > 76 && !t.flicked) {
+            t.flicked = true;
+            t.tapButtons = std::abs(rx) > std::abs(ry) ? (rx > 0 ? PAD_BUTTON_RIGHT : PAD_BUTTON_LEFT)
+                                                       : (ry > 0 ? PAD_BUTTON_UP : PAD_BUTTON_DOWN);
+            t.tapUntil = now + 110;
+        } else if (far < 38) {
+            t.flicked = false;
+        }
+        if (t.tapAt >= 0 && now >= t.tapAt) {
+            t.tapButtons = StickDirection(pad.stickX, pad.stickY);
+            t.tapUntil = now + 110;
+            t.tapAt = -1;
+        }
+        if (now < t.tapUntil) {
+            pad.button = static_cast<u16>((pad.button & ~kDpad) | t.tapButtons);
+        }
+    }
+}
+} // namespace
+#endif
+
 extern "C" uint32_t PAD__Read_HLE(uint32_t statusPtr)
 {
     if (statusPtr == 0) {
@@ -111,6 +188,9 @@ extern "C" uint32_t PAD__Read_HLE(uint32_t statusPtr)
             statuses[0].stickX = static_cast<s8>(std::clamp(tilt * 127.0f, -127.0f, 127.0f));
         }
     }
+#endif
+#if defined(__ANDROID__)
+    ApplyArmPlayTricks(statuses);
 #endif
 #if !defined(__SWITCH__) && !defined(__ANDROID__)
     // TEMP-WHEEL: MKW_TEST_PAD_PROBE=1 prints player 1's race buttons whenever they change
