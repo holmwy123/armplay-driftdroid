@@ -27,7 +27,7 @@
 #include <vector>
 
 #if defined(__ANDROID__)
-extern "C" void ArmPlayKeepFastCores() noexcept;  // main.cpp
+extern "C" int ArmPlayKeepFastCores() noexcept;  // main.cpp
 #include <sched.h>
 #include <time.h>
 #include <android/log.h>
@@ -66,6 +66,7 @@ std::atomic_bool g_auroraFrameActive{false};
 std::atomic_bool g_auroraFrameHadWork{false};
 
 #if defined(__ANDROID__)
+int g_armplayRepinned = 0;  // ArmPlay (TEMP-FPS): threads put back on the fastest cores this second
 namespace {
 // Wall time this thread spent in VI pacing sleeps; the hint subtracts it to get the frame's work.
 thread_local int64_t t_paceSleepNanos = 0;
@@ -98,6 +99,13 @@ void ReportGameThreadFrameWork(uint64_t intervalNanos) {
     static PerformanceHintApi api;
     if (!api.attempted) {
         api.attempted = true;
+        // ArmPlay (TEMP-FPS test): no hint session while WiiCompiled/armplay_nohint exists, to see whether the session is what
+        // keeps taking the game's threads off the fastest cores
+        if (FILE* off = std::fopen((RuntimeConfigFile::ApplicationDataDirectory() / "armplay_nohint").string().c_str(), "r")) {
+            std::fclose(off);
+            __android_log_print(ANDROID_LOG_INFO, "DriftDroidPerfHint", "frame hint session off (armplay_nohint)");
+            return;
+        }
         if (void* library = dlopen("libandroid.so", RTLD_NOW | RTLD_LOCAL)) {
             api.getManager = reinterpret_cast<PerformanceHintApi::GetManager>(
                 dlsym(library, "APerformanceHint_getManager"));
@@ -809,8 +817,8 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
         // doesn't hold when ArmPlay starts the game (measured 2026-12-14: allowed on every core, the game thread 85% busy against
         // about 60% on the fastest ones), as ArmPlay's own emulators also move theirs a little after they start
         static uint32_t pinFrames = 0;
-        if ((pinFrames++ % 120) == 30) {
-            ArmPlayKeepFastCores();
+        if ((pinFrames++ % 30) == 10) {
+            g_armplayRepinned += ArmPlayKeepFastCores();  // (TEMP-FPS: how often they were off them, in the frame log)
         }
     }
     {
@@ -858,8 +866,8 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
                         cpu_set_t allowed;
                         CPU_ZERO(&allowed);
                         sched_getaffinity(0, sizeof(allowed), &allowed);
-                        std::fprintf(f, "%s %d frames, longest gap %.0f ms%s, allowed on %d cores\n", when, frames, longest, worst,
-                                     CPU_COUNT(&allowed));
+                        std::fprintf(f, "%s %d frames, longest gap %.0f ms%s, allowed on %d cores, put back on the fast ones %d times\n", when,
+                                     frames, longest, worst, CPU_COUNT(&allowed), g_armplayRepinned);
                     }
                     if (seconds % 60 == 0) {
                         std::fprintf(f, "%s -- %d of %d seconds with every frame on time\n", when, fullSeconds, seconds);
@@ -870,6 +878,7 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
             frames = 0;
             longest = 0.0;
             secondStart = now;
+            g_armplayRepinned = 0;
         }
     }
 #endif

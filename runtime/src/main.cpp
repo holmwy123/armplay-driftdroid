@@ -2369,7 +2369,7 @@ void PinCallingThreadToFastestCores() {
 // against 74% in DriftDroid, with frames dropped). Looked at again every couple of seconds from the
 // game's frame loop: the game, graphics and presenting threads go to the fastest cores whenever they
 // aren't there (also after Android moves the process between cpusets).
-extern "C" void ArmPlayKeepFastCores() noexcept {
+extern "C" int ArmPlayKeepFastCores() noexcept {
     static cpu_set_t fast;
     static int state = 0;  // 0 not worked out yet, 1 a fast set, -1 nothing to do (one tier of cores)
     if (state == 0) {
@@ -2397,12 +2397,13 @@ extern "C" void ArmPlayKeepFastCores() noexcept {
         state = (best > slowest && CPU_COUNT(&fast) > 0) ? 1 : -1;
     }
     if (state < 0) {
-        return;
+        return 0;
     }
     DIR* dir = opendir("/proc/self/task");
     if (dir == nullptr) {
-        return;
+        return 0;
     }
+    int moved = 0;
     static int logged = 0;
     while (dirent* entry = readdir(dir)) {
         const int tid = std::atoi(entry->d_name);
@@ -2428,6 +2429,7 @@ extern "C" void ArmPlayKeepFastCores() noexcept {
             continue;
         }
         const int rc = sched_setaffinity(tid, sizeof(fast), &fast);
+        moved += rc == 0 ? 1 : 0;
         if (logged < 12) {
             ++logged;
             RT_LOG(RT_TAG_RUNTIME) << "ArmPlayKeepFastCores: thread " << tid << " (" << name << ") to the fastest cores: "
@@ -2435,6 +2437,7 @@ extern "C" void ArmPlayKeepFastCores() noexcept {
         }
     }
     closedir(dir);
+    return moved;
 }
 namespace {
 #endif
