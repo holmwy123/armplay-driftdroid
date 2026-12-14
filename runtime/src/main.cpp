@@ -60,7 +60,6 @@ void SwitchReleaseForHandoff() noexcept;
 #else
 #include <cerrno>
 #include <sched.h>
-#include <climits>
 #include <dirent.h>
 #include <signal.h>
 #include <ucontext.h>
@@ -2370,89 +2369,32 @@ void PinCallingThreadToFastestCores() {
 // game's frame loop: the game, graphics and presenting threads go to the fastest cores whenever they
 // aren't there (also after Android moves the process between cpusets).
 } // namespace (called from hle/vi.cpp, so outside it)
-namespace {
-// Each core's top speed: cpufreq's cpuinfo_max_freq, else the scheduler's cpu_capacity, else measured
-// (a short fixed loop on each core in turn: the fastest finish first). Apps may be refused the sysfs files.
-std::vector<std::pair<int, long>> ArmPlayCoreSpeeds(const char** how) {
-    std::vector<std::pair<int, long>> out;
-    for (const char* file : {"cpufreq/cpuinfo_max_freq", "cpu_capacity"}) {
-        out.clear();
-        for (int cpu = 0; cpu < 32; ++cpu) {
-            char path[128];
-            std::snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/%s", cpu, file);
-            if (FILE* f = std::fopen(path, "r")) {
-                long v = 0;
-                if (std::fscanf(f, "%ld", &v) == 1 && v > 0) {
-                    out.emplace_back(cpu, v);
-                }
-                std::fclose(f);
-            }
-        }
-        if (out.size() >= 2) {
-            *how = file;
-            return out;
-        }
-    }
-    // measured: this thread visits each core it may use
-    cpu_set_t original;
-    CPU_ZERO(&original);
-    if (sched_getaffinity(0, sizeof(original), &original) != 0) {
-        *how = "nothing (affinity unreadable)";
-        return {};
-    }
-    out.clear();
-    for (int cpu = 0; cpu < CPU_SETSIZE && cpu < 32; ++cpu) {
-        if (!CPU_ISSET(cpu, &original)) {
-            continue;
-        }
-        cpu_set_t one;
-        CPU_ZERO(&one);
-        CPU_SET(cpu, &one);
-        if (sched_setaffinity(0, sizeof(one), &one) != 0) {
-            continue;
-        }
-        long best = LONG_MAX;
-        for (int round = 0; round < 4; ++round) {
-            const auto t0 = std::chrono::steady_clock::now();
-            volatile uint64_t x = 1;
-            for (int i = 0; i < 3000000; ++i) {
-                x = x * 6364136223846793005ull + 1442695040888963407ull;
-            }
-            const long ns = static_cast<long>(
-                std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
-            best = std::min(best, ns);
-        }
-        out.emplace_back(cpu, best > 0 ? 1000000000000L / best : 0);  // (speed: bigger is faster)
-    }
-    sched_setaffinity(0, sizeof(original), &original);
-    *how = "measured";
-    return out;
-}
-} // namespace
-
 extern "C" void ArmPlayKeepFastCores() noexcept {
     static cpu_set_t fast;
     static int state = 0;  // 0 not worked out yet, 1 a fast set, -1 nothing to do (one tier of cores)
-    static int reports = 0;
     if (state == 0) {
-        const char* how = "";
-        const auto speeds = ArmPlayCoreSpeeds(&how);
-        long best = 0;
-        for (const auto& [cpu, v] : speeds) {
-            best = std::max(best, v);
-        }
-        // the fastest tier: cores within 8% of the fastest (measured speeds wobble a little)
-        CPU_ZERO(&fast);
-        std::string list;
-        for (const auto& [cpu, v] : speeds) {
-            if (v * 100 >= best * 92) {
-                CPU_SET(cpu, &fast);
-                list += std::to_string(cpu) + " ";
+        long best = 0, slowest = 0;
+        std::vector<std::pair<int, long>> freqs;
+        for (int cpu = 0; cpu < 32; ++cpu) {
+            char path[128];
+            std::snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", cpu);
+            if (FILE* file = std::fopen(path, "r")) {
+                long freq = 0;
+                if (std::fscanf(file, "%ld", &freq) == 1 && freq > 0) {
+                    freqs.emplace_back(cpu, freq);
+                    best = std::max(best, freq);
+                    slowest = slowest == 0 ? freq : std::min(slowest, freq);
+                }
+                std::fclose(file);
             }
         }
-        state = (CPU_COUNT(&fast) > 0 && CPU_COUNT(&fast) < static_cast<int>(speeds.size())) ? 1 : -1;
-        RT_LOG(RT_TAG_RUNTIME) << "ArmPlayKeepFastCores: core speeds from " << how << " (" << speeds.size()
-                               << " cores), fastest: " << list << (state > 0 ? "" : "(no faster tier: nothing to do)") << std::endl;
+        CPU_ZERO(&fast);
+        for (const auto& [cpu, freq] : freqs) {
+            if (freq > slowest) {
+                CPU_SET(cpu, &fast);
+            }
+        }
+        state = (best > slowest && CPU_COUNT(&fast) > 0) ? 1 : -1;
     }
     if (state < 0) {
         return;
@@ -2462,7 +2404,6 @@ extern "C" void ArmPlayKeepFastCores() noexcept {
         return;
     }
     static int logged = 0;
-    int seen = 0, moved = 0;
     while (dirent* entry = readdir(dir)) {
         const int tid = std::atoi(entry->d_name);
         if (tid <= 0) {
@@ -2481,16 +2422,12 @@ extern "C" void ArmPlayKeepFastCores() noexcept {
             std::strncmp(name, "Presenter", 9) != 0) {
             continue;
         }
-        ++seen;
         cpu_set_t now;
         CPU_ZERO(&now);
         if (sched_getaffinity(tid, sizeof(now), &now) == 0 && CPU_EQUAL(&now, &fast)) {
             continue;
         }
         const int rc = sched_setaffinity(tid, sizeof(fast), &fast);
-        if (rc == 0) {
-            ++moved;
-        }
         if (logged < 12) {
             ++logged;
             RT_LOG(RT_TAG_RUNTIME) << "ArmPlayKeepFastCores: thread " << tid << " (" << name << ") to the fastest cores: "
@@ -2498,10 +2435,6 @@ extern "C" void ArmPlayKeepFastCores() noexcept {
         }
     }
     closedir(dir);
-    if (reports < 3) {
-        ++reports;
-        RT_LOG(RT_TAG_RUNTIME) << "ArmPlayKeepFastCores: " << seen << " game threads, " << moved << " moved" << std::endl;
-    }
 }
 namespace {
 #endif
