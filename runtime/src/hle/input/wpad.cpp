@@ -106,7 +106,7 @@ PPC_NATIVE_OVERRIDE(801C0B54, WPADGetDataFormat_HLE, int32_t, (uint32_t chan), (
 
 extern "C" int32_t WPADSetDataFormat_HLE(uint32_t chan, int32_t format)
 {
-    if (chan == 0 && WiiRemoteInput::Active() && g_state.contract.IsInitialized()) {
+    if (WiiRemoteInput::RemoteConnected(chan) && g_state.contract.IsInitialized()) {
         return kStatusOk;
     }
     return g_state.contract.SetDataFormat(chan, format);
@@ -121,9 +121,9 @@ extern "C" int32_t WPADProbe_HLE(uint32_t chan, uint32_t typePtr)
 
     if (typePtr != 0) {
         // (ArmPlay: a Classic Controller on the remote, WPAD_DEV_CLASSIC)
-        Memory::Write32(typePtr, chan == 0 && WiiRemoteInput::Classic() ? 2 : WpadContract::kExtensionCore);
+        Memory::Write32(typePtr, WiiRemoteInput::Classic() && WiiRemoteInput::RemoteConnected(chan) ? 2 : WpadContract::kExtensionCore);
     }
-    if (chan == 0 && WiiRemoteInput::Active()) {
+    if (WiiRemoteInput::RemoteConnected(chan)) {
         return kStatusOk;
     }
     return WpadContract::kErrorNoController;
@@ -134,8 +134,8 @@ extern "C" void WPADControlMotor_HLE(uint32_t chan, uint32_t command)
 {
     // The emulated Wii Wheel rumbles the player's real controller (WPAD_MOTOR_STOP/RUMBLE are
     // PAD_MOTOR_STOP/RUMBLE).
-    if (chan == 0 && WiiRemoteInput::Active()) {
-        PADControlMotor(0, command != 0 ? PAD_MOTOR_RUMBLE : PAD_MOTOR_STOP);
+    if (WiiRemoteInput::RemoteConnected(chan)) {
+        PADControlMotor(chan, command != 0 ? PAD_MOTOR_RUMBLE : PAD_MOTOR_STOP);          // (ArmPlay: each Classic Controller player's own)
     }
 }
 PPC_NATIVE_OVERRIDE(801C0EC4, WPADControlMotor_HLE, void, (uint32_t chan, uint32_t command), (chan, command));
@@ -146,7 +146,7 @@ extern "C" int32_t WPADGetInfoAsync_HLE(uint32_t chan, uint32_t infoPtr, uint32_
         return CompleteWpadRequest(chan, callback, WpadContract::kErrorBadChannel);
     }
 
-    if (chan == 0 && WiiRemoteInput::Active()) {
+    if (WiiRemoteInput::RemoteConnected(chan)) {
         if (infoPtr != 0) {
             // WPADInfo: dpd, speaker, attach, lowBat, nearempty (BOOL each), then battery, led,
             // protocol, firmware (u8 each). A full battery and nothing else.
@@ -169,7 +169,7 @@ extern "C" int32_t WPADControlLed_HLE(uint32_t chan, uint32_t ledMask, uint32_t 
         return CompleteWpadRequest(chan, callback, WpadContract::kErrorBadChannel);
     }
     (void)ledMask;
-    if (chan == 0 && WiiRemoteInput::Active()) {
+    if (WiiRemoteInput::RemoteConnected(chan)) {
         return CompleteWpadRequest(chan, callback, kStatusOk);
     }
     return CompleteWpadRequest(chan, callback, WpadContract::kErrorNoController);

@@ -22,7 +22,8 @@ namespace {
 std::atomic<bool> g_active{false};
 std::atomic<bool> g_classic{false};
 std::mutex g_classicMutex;
-ClassicSample g_classicSample{};
+ClassicSample g_classicSample[4]{};
+std::atomic<bool> g_classicConnected[4]{};
 std::atomic<bool> g_stickSteering{false};
 std::once_flag g_settingOnce;
 std::mutex g_sampleMutex;
@@ -221,9 +222,24 @@ bool Classic()
     return g_classic.load(std::memory_order_relaxed);
 }
 
-void PublishClassic(uint16_t buttons, uint8_t triggerL, uint8_t triggerR, int8_t stickX, int8_t stickY, int8_t substickX,
-                    int8_t substickY)
+bool RemoteConnected(uint32_t chan)
 {
+    if (chan >= 4 || !Active()) {
+        return false;
+    }
+    if (!Classic()) {
+        return chan == 0;
+    }
+    return chan == 0 || g_classicConnected[chan].load(std::memory_order_relaxed);
+}
+
+void PublishClassic(uint32_t chan, bool connected, uint16_t buttons, uint8_t triggerL, uint8_t triggerR, int8_t stickX,
+                    int8_t stickY, int8_t substickX, int8_t substickY)
+{
+    if (chan >= 4) {
+        return;
+    }
+    g_classicConnected[chan].store(chan == 0 || connected, std::memory_order_relaxed);
     // The GameCube layout's buttons where the Classic Controller has them: A, B, X, Y, L (items), R (drift),
     // Z on ZL (items too), Start on +, the D-pad as it is.
     struct Map {
@@ -252,13 +268,13 @@ void PublishClassic(uint16_t buttons, uint8_t triggerL, uint8_t triggerR, int8_t
     sample.triggerL = (buttons & kPadTriggerL) != 0 ? 1.0f : static_cast<float>(triggerL) / 255.0f;
     sample.triggerR = (buttons & kPadTriggerR) != 0 ? 1.0f : static_cast<float>(triggerR) / 255.0f;
     std::lock_guard lock(g_classicMutex);
-    g_classicSample = sample;
+    g_classicSample[chan] = sample;
 }
 
-ClassicSample ReadClassic()
+ClassicSample ReadClassic(uint32_t chan)
 {
     std::lock_guard lock(g_classicMutex);
-    return g_classicSample;
+    return chan < 4 ? g_classicSample[chan] : ClassicSample{};
 }
 
 void SetActive(bool active)

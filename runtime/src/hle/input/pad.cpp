@@ -213,6 +213,20 @@ extern "C" uint32_t PAD__Read_HLE(uint32_t statusPtr)
         // Wii Wheel mode: player 1's buttons drive the remote, and player 1's pad is reported
         // unplugged so the game hands that player to the remote. Players 2-4 stay normal pads
         // (unplugging all four left local multiplayer with one player, 2026-10-26).
+        if (WiiRemoteInput::Classic()) {
+            // Classic Controllers: every player with a controller (player 1 always) is a remote with one plugged
+            // in, and their pads are reported unplugged so the game hands them to the remotes.
+            for (uint32_t chan = 0; chan < PAD_CHANMAX; ++chan) {
+                const PADStatus& p = statuses[chan];
+                const bool connected = p.err == PAD_ERR_NONE;
+                WiiRemoteInput::PublishClassic(chan, connected, connected ? p.button : 0, p.triggerL, p.triggerR, p.stickX,
+                                               p.stickY, p.substickX, p.substickY);
+                statuses[chan] = PADStatus{};
+                statuses[chan].err = PAD_ERR_NO_CONTROLLER;
+            }
+            rumbleMask = 0;
+            goto write;
+        }
         const PADStatus& player = statuses[0];
 #if !defined(__SWITCH__) && !defined(__ANDROID__)
         // TEMP-WHEEL: MKW_TEST_RACE_STATE=1 prints when "driving" changes.
@@ -233,18 +247,14 @@ extern "C" uint32_t PAD__Read_HLE(uint32_t statusPtr)
             }
         }
 #endif
-        if (WiiRemoteInput::Classic()) {
-            WiiRemoteInput::PublishClassic(player.button, player.triggerL, player.triggerR, player.stickX, player.stickY,
-                                           player.substickX, player.substickY);
-        } else {
-            WiiRemoteInput::PublishGameCubeButtons(player.button, player.triggerL, player.triggerR, player.stickX,
-                                                   player.stickY, driving);
-        }
+        WiiRemoteInput::PublishGameCubeButtons(player.button, player.triggerL, player.triggerR, player.stickX,
+                                               player.stickY, driving);
         statuses[0] = PADStatus{};
         statuses[0].err = PAD_ERR_NO_CONTROLLER;
         rumbleMask &= ~PAD_CHAN0_BIT;
     }
 
+write:
     try {
         for (uint32_t i = 0; i < PAD_CHANMAX; ++i) {
             WritePadStatus(statusPtr + static_cast<uint32_t>(i * PadStatusContract::kGuestStatusSize),

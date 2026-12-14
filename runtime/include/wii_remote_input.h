@@ -48,12 +48,17 @@ void PublishGameCubeButtons(uint16_t buttons, uint8_t triggerL, uint8_t triggerR
 // One sample per call; a desktop test source (MKW_TEST_WHEEL) replaces the published one.
 Sample Read();
 
-// ArmPlay: player 1 plays as a Classic Controller (the game shows its buttons, as ArmPlay's Dolphin
+// ArmPlay: every player plays as a Classic Controller (the game shows its buttons, as ArmPlay's Dolphin
 // does) instead of a GameCube controller. On when ArmPlay starts the game (DRIFTDROID_ARMPLAY_TRICKS=1)
 // unless WiiCompiled/armplay_controller.cfg says "gamecube", and never with the Wii Wheel. Active() is
-// true then too: the WPAD/KPAD natives report a connected remote with a Classic Controller on it, fed
-// from player 1's buttons (their GameCube layout, as everywhere else), and player 1's pad is unplugged.
+// true then too: the WPAD/KPAD natives report a remote with a Classic Controller on it for player 1
+// always and for players 2-4 while they have a controller, fed from that player's buttons (their
+// GameCube layout, as everywhere else), and those players' pads are reported unplugged. The remote's
+// rumble (the game rumbles the Wii Remote the Classic Controller is plugged into) goes to the player's
+// controller as the GameCube controller's does.
 bool Classic();
+// A remote is connected on this channel (the Wii Wheel's or a Classic Controller's).
+bool RemoteConnected(uint32_t chan);
 
 // WPAD_CL_BUTTON_* (KPADEXStatus.cl.hold).
 inline constexpr uint32_t kClassicUp = 0x0001;
@@ -80,8 +85,9 @@ struct ClassicSample {
     float triggerR = 0.0f;
 };
 // Player 1's GameCube-layout state, as the Classic Controller's.
-void PublishClassic(uint16_t buttons, uint8_t triggerL, uint8_t triggerR, int8_t stickX, int8_t stickY, int8_t substickX,
-                    int8_t substickY);
-ClassicSample ReadClassic();
+// connected false: that player has no controller now (players 2-4).
+void PublishClassic(uint32_t chan, bool connected, uint16_t buttons, uint8_t triggerL, uint8_t triggerR, int8_t stickX,
+                    int8_t stickY, int8_t substickX, int8_t substickY);
+ClassicSample ReadClassic(uint32_t chan);
 
 } // namespace WiiRemoteInput

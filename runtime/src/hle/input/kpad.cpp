@@ -35,6 +35,7 @@ constexpr float kWpadAccCountsPerG = 100.0f;
 // trigger/release edges and its own acceleration delta.
 struct ReaderHistory {
     uint32_t statusPtr = 0;
+    uint32_t chan = 0;
     uint32_t hold = 0;
     float acc[3] = {0.0f, 0.0f, 0.0f};
 };
@@ -67,15 +68,15 @@ constexpr uint8_t kDevClassic = 2;     // WPAD_DEV_CLASSIC
 constexpr uint8_t kFormatClassic = 6;  // WPAD_FMT_CLASSIC
 
 // ArmPlay: a remote held still with a Classic Controller on it (WiiRemoteInput::Classic()).
-std::array<ReaderHistory, 4> g_classicReaders{};
+std::array<ReaderHistory, 16> g_classicReaders{};
 uint32_t g_nextClassicReader = 0;
 
-int32_t ReadClassic(uint32_t statusPtr)
+int32_t ReadClassic(uint32_t chan, uint32_t statusPtr)
 {
-    const WiiRemoteInput::ClassicSample sample = WiiRemoteInput::ReadClassic();
+    const WiiRemoteInput::ClassicSample sample = WiiRemoteInput::ReadClassic(chan);
     ReaderHistory* reader = nullptr;
     for (auto& r : g_classicReaders) {
-        if (r.statusPtr == statusPtr) {
+        if (r.statusPtr == statusPtr && r.chan == chan) {
             reader = &r;
         }
     }
@@ -84,6 +85,7 @@ int32_t ReadClassic(uint32_t statusPtr)
         g_nextClassicReader = (g_nextClassicReader + 1) % g_classicReaders.size();
         *reader = ReaderHistory{};
         reader->statusPtr = statusPtr;
+        reader->chan = chan;
     }
     uint8_t* status = Memory::GetPointer(statusPtr, kKpadStatusSize);
     std::memset(status, 0, kKpadStatusSize);
@@ -111,12 +113,12 @@ int32_t ReadClassic(uint32_t statusPtr)
 
 extern "C" int32_t KPAD__Read_HLE(uint32_t chan, uint32_t statusPtr, uint32_t count)
 {
-    if (chan != 0 || statusPtr == 0 || count == 0 || !WiiRemoteInput::Active()) {
+    if (statusPtr == 0 || count == 0 || !WiiRemoteInput::RemoteConnected(chan)) {
         return 0;
     }
 
     if (WiiRemoteInput::Classic()) {
-        return ReadClassic(statusPtr);
+        return ReadClassic(chan, statusPtr);
     }
     const WiiRemoteInput::Sample sample = WiiRemoteInput::Read();
     ReaderHistory& reader = ReaderFor(statusPtr);
@@ -176,14 +178,14 @@ PPC_NATIVE_OVERRIDE(80197380, KPAD__Read_HLE, int32_t, (uint32_t chan, uint32_t 
 
 extern "C" int32_t KPAD__GetUnifiedWpadStatus_HLE(uint32_t chan, uint32_t statusPtr, uint32_t count)
 {
-    if (chan != 0 || statusPtr == 0 || count == 0 || !WiiRemoteInput::Active()) {
+    if (statusPtr == 0 || count == 0 || !WiiRemoteInput::RemoteConnected(chan)) {
         return 0;
     }
 
     if (WiiRemoteInput::Classic()) {
         // WPADCLStatus: the core status, then the Classic Controller's buttons, sticks (6 bits left,
         // 5 bits right, centred) and triggers (5 bits). The unified buffer has room for the largest kind.
-        const WiiRemoteInput::ClassicSample cl = WiiRemoteInput::ReadClassic();
+        const WiiRemoteInput::ClassicSample cl = WiiRemoteInput::ReadClassic(chan);
         uint8_t* status = Memory::GetPointer(statusPtr, 0x36);
         std::memset(status, 0, 0x36);
         Memory::Write16(statusPtr + 6, static_cast<uint16_t>(static_cast<int16_t>(-kWpadAccCountsPerG)));
