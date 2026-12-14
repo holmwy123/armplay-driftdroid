@@ -120,7 +120,8 @@ extern "C" int32_t WPADProbe_HLE(uint32_t chan, uint32_t typePtr)
     }
 
     if (typePtr != 0) {
-        Memory::Write32(typePtr, WpadContract::kExtensionCore);
+        // (ArmPlay: a Classic Controller on the remote, WPAD_DEV_CLASSIC)
+        Memory::Write32(typePtr, chan == 0 && WiiRemoteInput::Classic() ? 2 : WpadContract::kExtensionCore);
     }
     if (chan == 0 && WiiRemoteInput::Active()) {
         return kStatusOk;

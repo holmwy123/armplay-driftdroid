@@ -96,7 +96,7 @@ static bool PlayerIsDriving()
 // does a trick, tapping the D-pad a moment after R the way the left stick points (left / right a
 // side trick, pulled back the backward one, centred or forward the flip), and a flick of the right
 // stick taps the D-pad that way (up on a bike on the ground is a wheelie). Only when ArmPlay starts
-// the game (DRIFTDROID_ARMPLAY_TRICKS=1) and never for the touch controls, which have their own.
+// the game (DRIFTDROID_ARMPLAY_TRICKS=1); ArmPlay's touch controls get the R trick too.
 namespace {
 struct TrickState {
     bool rWasDown = false;
@@ -134,8 +134,8 @@ void ApplyArmPlayTricks(PADStatus* statuses) {
     for (uint32_t chan = 0; chan < PAD_CHANMAX; ++chan) {
         PADStatus& pad = statuses[chan];
         TrickState& t = g_tricks[chan];
-        const char* name = PADGetName(chan);
-        if (pad.err != PAD_ERR_NONE || name == nullptr || std::strcmp(name, "WiiCompiled Touch Controls") == 0) {
+        // (ArmPlay's own touch controls too: they have no trick button of their own)
+        if (pad.err != PAD_ERR_NONE) {
             t = TrickState{};
             continue;
         }
@@ -233,8 +233,13 @@ extern "C" uint32_t PAD__Read_HLE(uint32_t statusPtr)
             }
         }
 #endif
-        WiiRemoteInput::PublishGameCubeButtons(player.button, player.triggerL, player.triggerR, player.stickX,
-                                               player.stickY, driving);
+        if (WiiRemoteInput::Classic()) {
+            WiiRemoteInput::PublishClassic(player.button, player.triggerL, player.triggerR, player.stickX, player.stickY,
+                                           player.substickX, player.substickY);
+        } else {
+            WiiRemoteInput::PublishGameCubeButtons(player.button, player.triggerL, player.triggerR, player.stickX,
+                                                   player.stickY, driving);
+        }
         statuses[0] = PADStatus{};
         statuses[0].err = PAD_ERR_NO_CONTROLLER;
         rumbleMask &= ~PAD_CHAN0_BIT;

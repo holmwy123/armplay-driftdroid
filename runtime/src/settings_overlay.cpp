@@ -3224,6 +3224,13 @@ void ApplyArmPlaySetting(const std::string& id, const std::string& v) {
         SaveRumbleSetting();
     } else if (id == "language") {
         i18n::SaveChoice(v);
+    } else if (id == "controllerType") {
+        // "classic" or "gamecube": what the game sees player 1 as, from the next start (it picks its
+        // controller in the menus, so it isn't switched mid-game)
+        if (FILE* file = std::fopen((RuntimeConfigFile::ApplicationDataDirectory() / "armplay_controller.cfg").string().c_str(), "wb")) {
+            std::fprintf(file, "%s\n", v == "gamecube" ? "gamecube" : "classic");
+            std::fclose(file);
+        }
     }
 }
 
@@ -3281,6 +3288,17 @@ std::string ArmPlaySettingsJson() {
     flag("quietForMedia", g_attenuateMusicWhenMediaPlays);
     flag("vibration", PADGetRumbleEnabled() != FALSE);
     num("vibrationStrength", PADGetRumbleStrength());
+    {
+        std::string kind = "classic";
+        if (FILE* file = std::fopen((RuntimeConfigFile::ApplicationDataDirectory() / "armplay_controller.cfg").string().c_str(), "rb")) {
+            char buf2[16] = {};
+            if (std::fscanf(file, "%15s", buf2) == 1 && std::strcmp(buf2, "gamecube") == 0) kind = "gamecube";
+            std::fclose(file);
+        }
+        j += "\"controllerType\":\"" + kind + "\",";
+        flag("classicNow", WiiRemoteInput::Classic());
+        flag("wiiWheel", WiiRemoteInput::Active() && !WiiRemoteInput::Classic());
+    }
     j += "\"language\":" + ArmJsonString(i18n::SavedChoice()) + ",";
     j += "\"languageNow\":" + ArmJsonString(i18n::Language()) + ",";
     j += "\"languages\":[";

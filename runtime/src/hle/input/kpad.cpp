@@ -55,6 +55,58 @@ ReaderHistory& ReaderFor(uint32_t statusPtr)
     return reader;
 }
 
+// KPADEXStatus.cl, in the union after the core fields.
+constexpr uint32_t kKpadClHold = 0x60;
+constexpr uint32_t kKpadClTrig = 0x64;
+constexpr uint32_t kKpadClRelease = 0x68;
+constexpr uint32_t kKpadClLeftStick = 0x6C;
+constexpr uint32_t kKpadClRightStick = 0x74;
+constexpr uint32_t kKpadClTriggerL = 0x7C;
+constexpr uint32_t kKpadClTriggerR = 0x80;
+constexpr uint8_t kDevClassic = 2;     // WPAD_DEV_CLASSIC
+constexpr uint8_t kFormatClassic = 6;  // WPAD_FMT_CLASSIC
+
+// ArmPlay: a remote held still with a Classic Controller on it (WiiRemoteInput::Classic()).
+std::array<ReaderHistory, 4> g_classicReaders{};
+uint32_t g_nextClassicReader = 0;
+
+int32_t ReadClassic(uint32_t statusPtr)
+{
+    const WiiRemoteInput::ClassicSample sample = WiiRemoteInput::ReadClassic();
+    ReaderHistory* reader = nullptr;
+    for (auto& r : g_classicReaders) {
+        if (r.statusPtr == statusPtr) {
+            reader = &r;
+        }
+    }
+    if (reader == nullptr) {
+        reader = &g_classicReaders[g_nextClassicReader];
+        g_nextClassicReader = (g_nextClassicReader + 1) % g_classicReaders.size();
+        *reader = ReaderHistory{};
+        reader->statusPtr = statusPtr;
+    }
+    uint8_t* status = Memory::GetPointer(statusPtr, kKpadStatusSize);
+    std::memset(status, 0, kKpadStatusSize);
+    // The remote itself lies flat and still (1 g down its Z axis) with no buttons of its own pressed.
+    Memory::WriteFloat32(statusPtr + kKpadAcc + 8, -1.0f);
+    Memory::WriteFloat32(statusPtr + kKpadAccValue, 1.0f);
+    Memory::WriteFloat32(statusPtr + kKpadAccVertical, 1.0f);
+    Memory::Write8(statusPtr + kKpadDevType, kDevClassic);
+    Memory::Write8(statusPtr + kKpadWpadErr, 0);
+    Memory::Write8(statusPtr + kKpadDataFormat, kFormatClassic);
+    Memory::Write32(statusPtr + kKpadClHold, sample.buttons);
+    Memory::Write32(statusPtr + kKpadClTrig, sample.buttons & ~reader->hold);
+    Memory::Write32(statusPtr + kKpadClRelease, reader->hold & ~sample.buttons);
+    Memory::WriteFloat32(statusPtr + kKpadClLeftStick, sample.leftStick[0]);
+    Memory::WriteFloat32(statusPtr + kKpadClLeftStick + 4, sample.leftStick[1]);
+    Memory::WriteFloat32(statusPtr + kKpadClRightStick, sample.rightStick[0]);
+    Memory::WriteFloat32(statusPtr + kKpadClRightStick + 4, sample.rightStick[1]);
+    Memory::WriteFloat32(statusPtr + kKpadClTriggerL, sample.triggerL);
+    Memory::WriteFloat32(statusPtr + kKpadClTriggerR, sample.triggerR);
+    reader->hold = sample.buttons;
+    return 1;
+}
+
 } // namespace
 
 extern "C" int32_t KPAD__Read_HLE(uint32_t chan, uint32_t statusPtr, uint32_t count)
@@ -63,6 +115,9 @@ extern "C" int32_t KPAD__Read_HLE(uint32_t chan, uint32_t statusPtr, uint32_t co
         return 0;
     }
 
+    if (WiiRemoteInput::Classic()) {
+        return ReadClassic(statusPtr);
+    }
     const WiiRemoteInput::Sample sample = WiiRemoteInput::Read();
     ReaderHistory& reader = ReaderFor(statusPtr);
 
@@ -125,6 +180,25 @@ extern "C" int32_t KPAD__GetUnifiedWpadStatus_HLE(uint32_t chan, uint32_t status
         return 0;
     }
 
+    if (WiiRemoteInput::Classic()) {
+        // WPADCLStatus: the core status, then the Classic Controller's buttons, sticks (6 bits left,
+        // 5 bits right, centred) and triggers (5 bits). The unified buffer has room for the largest kind.
+        const WiiRemoteInput::ClassicSample cl = WiiRemoteInput::ReadClassic();
+        uint8_t* status = Memory::GetPointer(statusPtr, 0x36);
+        std::memset(status, 0, 0x36);
+        Memory::Write16(statusPtr + 6, static_cast<uint16_t>(static_cast<int16_t>(-kWpadAccCountsPerG)));
+        Memory::Write8(statusPtr + kWpadStatusDev, kDevClassic);
+        Memory::Write8(statusPtr + kWpadStatusErr, 0);
+        Memory::Write16(statusPtr + 0x2A, static_cast<uint16_t>(cl.buttons));
+        const auto s = [](float v, int centre, int half) { return static_cast<uint16_t>(static_cast<int16_t>(std::lround(centre + v * half))); };
+        Memory::Write16(statusPtr + 0x2C, s(cl.leftStick[0], 32, 31));
+        Memory::Write16(statusPtr + 0x2E, s(cl.leftStick[1], 32, 31));
+        Memory::Write16(statusPtr + 0x30, s(cl.rightStick[0], 16, 15));
+        Memory::Write16(statusPtr + 0x32, s(cl.rightStick[1], 16, 15));
+        Memory::Write8(statusPtr + 0x34, static_cast<uint8_t>(std::lround(cl.triggerL * 31.0f)));
+        Memory::Write8(statusPtr + 0x35, static_cast<uint8_t>(std::lround(cl.triggerR * 31.0f)));
+        return 1;
+    }
     const WiiRemoteInput::Sample sample = WiiRemoteInput::Read();
     uint8_t* status = Memory::GetPointer(statusPtr, kWpadStatusSize);
     std::memset(status, 0, kWpadStatusSize);

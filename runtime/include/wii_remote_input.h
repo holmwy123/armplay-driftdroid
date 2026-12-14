@@ -48,4 +48,40 @@ void PublishGameCubeButtons(uint16_t buttons, uint8_t triggerL, uint8_t triggerR
 // One sample per call; a desktop test source (MKW_TEST_WHEEL) replaces the published one.
 Sample Read();
 
+// ArmPlay: player 1 plays as a Classic Controller (the game shows its buttons, as ArmPlay's Dolphin
+// does) instead of a GameCube controller. On when ArmPlay starts the game (DRIFTDROID_ARMPLAY_TRICKS=1)
+// unless WiiCompiled/armplay_controller.cfg says "gamecube", and never with the Wii Wheel. Active() is
+// true then too: the WPAD/KPAD natives report a connected remote with a Classic Controller on it, fed
+// from player 1's buttons (their GameCube layout, as everywhere else), and player 1's pad is unplugged.
+bool Classic();
+
+// WPAD_CL_BUTTON_* (KPADEXStatus.cl.hold).
+inline constexpr uint32_t kClassicUp = 0x0001;
+inline constexpr uint32_t kClassicLeft = 0x0002;
+inline constexpr uint32_t kClassicZR = 0x0004;
+inline constexpr uint32_t kClassicX = 0x0008;
+inline constexpr uint32_t kClassicA = 0x0010;
+inline constexpr uint32_t kClassicY = 0x0020;
+inline constexpr uint32_t kClassicB = 0x0040;
+inline constexpr uint32_t kClassicZL = 0x0080;
+inline constexpr uint32_t kClassicR = 0x0200;
+inline constexpr uint32_t kClassicPlus = 0x0400;
+inline constexpr uint32_t kClassicHome = 0x0800;
+inline constexpr uint32_t kClassicMinus = 0x1000;
+inline constexpr uint32_t kClassicL = 0x2000;
+inline constexpr uint32_t kClassicDown = 0x4000;
+inline constexpr uint32_t kClassicRight = 0x8000;
+
+struct ClassicSample {
+    uint32_t buttons = 0;
+    float leftStick[2] = {0.0f, 0.0f};   // -1..1, up is +y
+    float rightStick[2] = {0.0f, 0.0f};
+    float triggerL = 0.0f;                // 0..1
+    float triggerR = 0.0f;
+};
+// Player 1's GameCube-layout state, as the Classic Controller's.
+void PublishClassic(uint16_t buttons, uint8_t triggerL, uint8_t triggerR, int8_t stickX, int8_t stickY, int8_t substickX,
+                    int8_t substickY);
+ClassicSample ReadClassic();
+
 } // namespace WiiRemoteInput

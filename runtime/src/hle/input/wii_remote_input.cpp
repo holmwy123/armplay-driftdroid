@@ -20,6 +20,9 @@ namespace WiiRemoteInput {
 namespace {
 
 std::atomic<bool> g_active{false};
+std::atomic<bool> g_classic{false};
+std::mutex g_classicMutex;
+ClassicSample g_classicSample{};
 std::atomic<bool> g_stickSteering{false};
 std::once_flag g_settingOnce;
 std::mutex g_sampleMutex;
@@ -78,7 +81,20 @@ void LoadSetting()
     if (file >> value && (value == "1" || value == "2")) {
         g_active.store(true, std::memory_order_relaxed);
         g_stickSteering.store(value == "2", std::memory_order_relaxed);
+        return;
     }
+#if defined(__ANDROID__)
+    // ArmPlay: a Classic Controller for player 1 (see Classic() in the header).
+    const char* armplay = std::getenv("DRIFTDROID_ARMPLAY_TRICKS");
+    if (armplay != nullptr && armplay[0] == '1') {
+        std::ifstream choice(RuntimeConfigFile::ApplicationDataDirectory() / "armplay_controller.cfg");
+        std::string kind;
+        if (!(choice >> kind) || kind != "gamecube") {
+            g_classic.store(true, std::memory_order_relaxed);
+            g_active.store(true, std::memory_order_relaxed);
+        }
+    }
+#endif
 }
 
 #if !defined(__SWITCH__) && !defined(__ANDROID__)
@@ -197,6 +213,52 @@ bool Active()
 {
     std::call_once(g_settingOnce, LoadSetting);
     return g_active.load(std::memory_order_relaxed);
+}
+
+bool Classic()
+{
+    std::call_once(g_settingOnce, LoadSetting);
+    return g_classic.load(std::memory_order_relaxed);
+}
+
+void PublishClassic(uint16_t buttons, uint8_t triggerL, uint8_t triggerR, int8_t stickX, int8_t stickY, int8_t substickX,
+                    int8_t substickY)
+{
+    // The GameCube layout's buttons where the Classic Controller has them: A, B, X, Y, L (items), R (drift),
+    // Z on ZL (items too), Start on +, the D-pad as it is.
+    struct Map {
+        uint16_t pad;
+        uint32_t classic;
+    };
+    static constexpr Map kMap[] = {
+        {kPadA, kClassicA}, {kPadB, kClassicB}, {kPadX, kClassicX}, {kPadY, kClassicY},
+        {kPadTriggerL, kClassicL}, {kPadTriggerR, kClassicR}, {0x0010, kClassicZL}, {kPadStart, kClassicPlus},
+        {kPadUp, kClassicUp}, {kPadDown, kClassicDown}, {kPadLeft, kClassicLeft}, {kPadRight, kClassicRight},
+    };
+    ClassicSample sample{};
+    for (const Map& m : kMap) {
+        if ((buttons & m.pad) != 0) {
+            sample.buttons |= m.classic;
+        }
+    }
+    const auto axis = [](int8_t v) {
+        const float f = static_cast<float>(v) / kStickFull;
+        return f > 1.0f ? 1.0f : (f < -1.0f ? -1.0f : f);
+    };
+    sample.leftStick[0] = axis(stickX);
+    sample.leftStick[1] = axis(stickY);
+    sample.rightStick[0] = axis(substickX);
+    sample.rightStick[1] = axis(substickY);
+    sample.triggerL = (buttons & kPadTriggerL) != 0 ? 1.0f : static_cast<float>(triggerL) / 255.0f;
+    sample.triggerR = (buttons & kPadTriggerR) != 0 ? 1.0f : static_cast<float>(triggerR) / 255.0f;
+    std::lock_guard lock(g_classicMutex);
+    g_classicSample = sample;
+}
+
+ClassicSample ReadClassic()
+{
+    std::lock_guard lock(g_classicMutex);
+    return g_classicSample;
 }
 
 void SetActive(bool active)
