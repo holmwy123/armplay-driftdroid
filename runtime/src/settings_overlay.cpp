@@ -3317,6 +3317,8 @@ std::string ArmPlaySettingsJson() {
 }
 } // namespace
 
+bool ArmPlayFramesShown() { return g_presentedFrame > 0; }
+
 void ApplyArmPlaySettings() {
     std::vector<std::pair<std::string, std::string>> pending;
     {
@@ -3332,7 +3334,9 @@ void ApplyArmPlaySettings() {
 extern "C" JNIEXPORT jstring JNICALL Java_com_driftdroid_android_ArmPlaySettings_nativeGet(JNIEnv* env, jclass) {
     std::string json;
     try {
-        json = settings_overlay::ArmPlaySettingsJson();
+        // Before the first frame the window isn't up: asking its size then stops the game (aurora::window
+        // "Video subsystem has not been initialized"), so only the start-up state is answered.
+        json = settings_overlay::ArmPlayFramesShown() ? settings_overlay::ArmPlaySettingsJson() : std::string("{\"starting\":true,\"early\":true}");
     } catch (...) {
         json = "{}";
     }
