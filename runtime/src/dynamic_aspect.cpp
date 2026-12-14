@@ -11,9 +11,6 @@
 
 #include <dolphin/vi.h>
 #include <aurora/gfx.h>
-#ifdef __ANDROID__
-#include <android/log.h>
-#endif
 
 
 // Advanced by GXCopyDisp (gx_copy.cpp), defined in gx_utils.cpp. Declared here
@@ -342,14 +339,7 @@ extern "C" void ControlLoader_LoadVariant_HLE_805c33a8(CpuContext* ctx)
     const float expansion = Memory::ReadFloat32(kEggScreenProjScaleY);
     char layout[40];
     const bool named = VariantLayoutName(variant, layout);
-    // The race HUD's controls load while the race scene is being built, before the RaceManager
-    // exists, so the current scene's kind counts too (EGG::Scene id at +0x28: 2 race, 1 menu;
-    // the same check frame_rate_lock.cpp uses).
-    uint32_t scene = 0;
-    uint32_t sceneKind = 0;
-    const bool raceScene = Memory::TryRead32(MKW_GADDR(809BD6F8), scene) && scene != 0 &&
-                           Memory::TryRead32(scene + 0x28u, sceneKind) && sceneKind == 2u;
-    const bool inRace = raceScene || Memory::Read32(kRaceManagerInstance) != 0;
+    const bool inRace = Memory::Read32(kRaceManagerInstance) != 0;
 
     // ArmPlay widescreen: on a screen wider than 16:9 the canvas is wider than 832 units, centred.
     // Worked out from the surface rather than the live canvas record, which the next frame may
@@ -365,15 +355,12 @@ extern "C" void ControlLoader_LoadVariant_HLE_805c33a8(CpuContext* ctx)
     }
     // RaceConfig's race scenario holds the number of screens (HUDs) at +0x29.
     const uint32_t raceConfig = Memory::Read32(MKW_GADDR(809BD728));
-    const uint32_t screens = raceConfig != 0 ? Memory::Read8(raceConfig + 0x29u) : 1u;
+    // The byte has read back as 138 in a 1-player race on the USA disc, so only a plausible count
+    // (1-4) is trusted; anything else is taken as one screen.
+    const uint32_t screensRead = raceConfig != 0 ? Memory::Read8(raceConfig + 0x29u) : 1u;
+    const uint32_t screens = screensRead >= 1u && screensRead <= 4u ? screensRead : 1u;
     const MenuWide menuRule = named ? MenuWideRule(layout) : MenuWide::Keep;
 
-#ifdef __ANDROID__
-    __android_log_print(ANDROID_LOG_INFO, "ArmPlayWide",
-                        "LoadVariant layout=%s x=%.1f y=%.1f wide=%.3f race=%d scene=%08x kind=%u screens=%u cfg=%d",
-                        named ? layout : "?", position[0], position[1], wide, inRace ? 1 : 0, scene, sceneKind,
-                        screens, g_widescreenConfigured ? 1 : 0);
-#endif
     if (wide > 1.02f && menuRule == MenuWide::Stretch) {
         // Black backdrops (fades, pause and message backgrounds): stretched to the full width.
         position[0] *= wide;
