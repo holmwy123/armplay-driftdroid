@@ -61,6 +61,8 @@ void SwitchReleaseForHandoff() noexcept;
 #include <cerrno>
 #include <sched.h>
 #include <dirent.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 #include <signal.h>
 #include <ucontext.h>
 #include <unistd.h>
@@ -2369,6 +2371,37 @@ void PinCallingThreadToFastestCores() {
 // against 74% in DriftDroid, with frames dropped). Looked at again every couple of seconds from the
 // game's frame loop: the game, graphics and presenting threads go to the fastest cores whenever they
 // aren't there (also after Android moves the process between cpusets).
+// ArmPlay (TEMP-FPS test): a floor under how much of a core the frame threads are counted as needing (util clamp), so the
+// scheduler puts them on the fastest cores and raises the clock even where something keeps resetting their core list.
+// Off while WiiCompiled/armplay_nouclamp exists. The result of the last try is in g_armplayUclamp (0 done, else errno).
+int g_armplayUclamp = -1;
+namespace {
+struct ArmPlaySchedAttr {
+    uint32_t size, policy;
+    uint64_t flags;
+    int32_t nice;
+    uint32_t priority;
+    uint64_t runtime, deadline, period;
+    uint32_t utilMin, utilMax;
+};
+void ArmPlayFloorThread(int tid) {
+    static int enabled = -1;
+    if (enabled < 0) {
+        FILE* off = std::fopen((RuntimeConfigFile::ApplicationDataDirectory() / "armplay_nouclamp").string().c_str(), "r");
+        enabled = off == nullptr ? 1 : 0;
+        if (off) std::fclose(off);
+    }
+    if (!enabled) {
+        g_armplayUclamp = -2;
+        return;
+    }
+    ArmPlaySchedAttr attr{};
+    attr.size = sizeof(attr);
+    attr.flags = 0x08 | 0x10 | 0x20;  // keep the policy and its settings, set the util clamp floor
+    attr.utilMin = 820;               // of 1024
+    g_armplayUclamp = syscall(SYS_sched_setattr, tid, &attr, 0) == 0 ? 0 : errno;
+}
+} // namespace
 extern "C" int ArmPlayKeepFastCores() noexcept {
     static cpu_set_t fast;
     static int state = 0;  // 0 not worked out yet, 1 a fast set, -1 nothing to do (one tier of cores)
@@ -2430,6 +2463,7 @@ extern "C" int ArmPlayKeepFastCores() noexcept {
         }
         const int rc = sched_setaffinity(tid, sizeof(fast), &fast);
         moved += rc == 0 ? 1 : 0;
+        ArmPlayFloorThread(tid);
         if (logged < 12) {
             ++logged;
             RT_LOG(RT_TAG_RUNTIME) << "ArmPlayKeepFastCores: thread " << tid << " (" << name << ") to the fastest cores: "

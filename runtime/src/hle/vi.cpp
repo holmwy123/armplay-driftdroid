@@ -28,6 +28,7 @@
 
 #if defined(__ANDROID__)
 extern "C" int ArmPlayKeepFastCores() noexcept;  // main.cpp
+extern int g_armplayUclamp;  // main.cpp
 #include <sched.h>
 #include <time.h>
 #include <android/log.h>
@@ -866,8 +867,8 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
                         cpu_set_t allowed;
                         CPU_ZERO(&allowed);
                         sched_getaffinity(0, sizeof(allowed), &allowed);
-                        std::fprintf(f, "%s %d frames, longest gap %.0f ms%s, allowed on %d cores, put back on the fast ones %d times\n", when,
-                                     frames, longest, worst, CPU_COUNT(&allowed), g_armplayRepinned);
+                        std::fprintf(f, "%s %d frames, longest gap %.0f ms%s, allowed on %d cores, put back on the fast ones %d times, floor %d\n", when,
+                                     frames, longest, worst, CPU_COUNT(&allowed), g_armplayRepinned, g_armplayUclamp);
                     }
                     if (seconds % 60 == 0) {
                         std::fprintf(f, "%s -- %d of %d seconds with every frame on time\n", when, fullSeconds, seconds);
