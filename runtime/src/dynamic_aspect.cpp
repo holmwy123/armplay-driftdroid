@@ -339,7 +339,14 @@ extern "C" void ControlLoader_LoadVariant_HLE_805c33a8(CpuContext* ctx)
     const float expansion = Memory::ReadFloat32(kEggScreenProjScaleY);
     char layout[40];
     const bool named = VariantLayoutName(variant, layout);
-    const bool inRace = Memory::Read32(kRaceManagerInstance) != 0;
+    // The race HUD's controls load while the race scene is being built, before the RaceManager
+    // exists, so the current scene's kind counts too (EGG::Scene id at +0x28: 2 race, 1 menu;
+    // the same check frame_rate_lock.cpp uses).
+    uint32_t scene = 0;
+    uint32_t sceneKind = 0;
+    const bool raceScene = Memory::TryRead32(MKW_GADDR(809BD6F8), scene) && scene != 0 &&
+                           Memory::TryRead32(scene + 0x28u, sceneKind) && sceneKind == 2u;
+    const bool inRace = raceScene || Memory::Read32(kRaceManagerInstance) != 0;
 
     // ArmPlay widescreen: on a screen wider than 16:9 the canvas is wider than 832 units, centred.
     // Worked out from the surface rather than the live canvas record, which the next frame may
