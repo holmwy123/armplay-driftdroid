@@ -3,6 +3,7 @@
 #include "memory.h"
 #include "hle/controller_status_contract.h"
 #include "wii_remote_input.h"
+#include "runtime_log.h"
 
 #include <algorithm>
 #include <atomic>
@@ -226,7 +227,7 @@ extern "C" uint32_t PAD__Read_HLE(uint32_t statusPtr)
                     static int lines = 0;
                     if ((lastErr[chan] != p.err || (connected && lastButtons[chan] != p.button)) && lines < 200) {
                         ++lines;
-                        std::fprintf(stderr, "[classic] pad chan %u err %d buttons %04X name %s\n", chan, p.err, p.button,
+                        RT_LOGF(RT_TAG_HLE, "classic pad chan %u err %d buttons %04X name %s\n", chan, p.err, p.button,
                                      PADGetName(chan) != nullptr ? PADGetName(chan) : "-");
                     }
                     lastErr[chan] = p.err;

@@ -2,6 +2,7 @@
 #include "guest_abi/guest_region.h"
 #include "memory.h"
 #include "wii_remote_input.h"
+#include "runtime_log.h"
 
 #include <array>
 #include <cmath>
@@ -83,7 +84,7 @@ void ClassicTrace(const char* what, uint32_t chan, uint32_t buttons)
     }
     last[k][chan] = buttons;
     ++lines;
-    std::fprintf(stderr, "[classic] %s chan %u buttons %04X\n", what, chan, buttons);
+    RT_LOGF(RT_TAG_HLE, "classic %s chan %u buttons %04X\n", what, chan, buttons);
 }
 
 int32_t ReadClassic(uint32_t chan, uint32_t statusPtr)
@@ -202,8 +203,11 @@ extern "C" int32_t KPAD__GetUnifiedWpadStatus_HLE(uint32_t chan, uint32_t status
         // WPADCLStatus: the core status, then the Classic Controller's buttons, sticks (6 bits left,
         // 5 bits right, centred) and triggers (5 bits). The unified buffer has room for the largest kind.
         const WiiRemoteInput::ClassicSample cl = WiiRemoteInput::ReadClassic(chan);
-        uint8_t* status = Memory::GetPointer(statusPtr, 0x36);
-        std::memset(status, 0, 0x36);
+        uint8_t* status = Memory::GetPointer(statusPtr, 0x38);
+        std::memset(status, 0, 0x38);
+        // The data format after the Classic Controller's fields: the game takes the buttons and sticks only
+        // when it is a Classic Controller format (WPAD_FMT_CLASSIC..CLASSIC_ACC_DPD), else it keeps the last ones.
+        Memory::Write8(statusPtr + 0x36, kFormatClassic);
         Memory::Write16(statusPtr + 6, static_cast<uint16_t>(static_cast<int16_t>(-kWpadAccCountsPerG)));
         Memory::Write8(statusPtr + kWpadStatusDev, kDevClassic);
         Memory::Write8(statusPtr + kWpadStatusErr, 0);

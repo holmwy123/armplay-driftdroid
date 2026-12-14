@@ -2,6 +2,7 @@
 #include "memory.h"
 #include "hle/controller_status_contract.h"
 #include "wii_remote_input.h"
+#include "runtime_log.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -129,7 +130,7 @@ extern "C" int32_t WPADProbe_HLE(uint32_t chan, uint32_t typePtr)
         static int traced[4] = {};
         if (WiiRemoteInput::Classic() && traced[chan] < 3) {
             ++traced[chan];
-            std::fprintf(stderr, "[classic] probe chan %u -> %s\n", chan, WiiRemoteInput::RemoteConnected(chan) ? "classic" : "none");
+            RT_LOGF(RT_TAG_HLE, "classic probe chan %u -> %s\n", chan, WiiRemoteInput::RemoteConnected(chan) ? "classic" : "none");
         }
     }
     if (WiiRemoteInput::RemoteConnected(chan)) {
