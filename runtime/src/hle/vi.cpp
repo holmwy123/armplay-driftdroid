@@ -29,6 +29,8 @@
 #include <android/log.h>
 #include <dirent.h>
 #include <dlfcn.h>
+#include "runtime_config.h"
+#include <fstream>
 #include <unistd.h>
 #endif
 
@@ -97,6 +99,18 @@ void ReportGameThreadFrameWork(uint64_t intervalNanos) {
     static PerformanceHintApi api;
     if (!api.attempted) {
         api.attempted = true;
+        // ArmPlay: no frame hint session there. Started from ArmPlay (an app built for a newer Android than DriftDroid), the
+        // game's threads were taken off the fastest cores every single frame, right after each report (measured 2026-12-13:
+        // moved back every frame for minutes; DriftDroid, with the same session, kept them): ArmPlay holds them on the fastest
+        // cores itself (main.cpp, ArmPlayKeepFastCores). WiiCompiled/armplay_hint.cfg "on" brings the session back.
+        if (const char* armplay = std::getenv("DRIFTDROID_ARMPLAY_TRICKS"); armplay != nullptr && armplay[0] == '1') {
+            std::ifstream choice(RuntimeConfigFile::ApplicationDataDirectory() / "armplay_hint.cfg");
+            std::string v;
+            if (!(choice >> v) || v != "on") {
+                __android_log_print(ANDROID_LOG_INFO, "DriftDroidPerfHint", "frame hint session off (ArmPlay)");
+                return;
+            }
+        }
         if (void* library = dlopen("libandroid.so", RTLD_NOW | RTLD_LOCAL)) {
             api.getManager = reinterpret_cast<PerformanceHintApi::GetManager>(
                 dlsym(library, "APerformanceHint_getManager"));
