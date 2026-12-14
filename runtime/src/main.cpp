@@ -2430,6 +2430,23 @@ std::vector<std::pair<int, long>> ArmPlayCoreSpeeds(const char** how) {
 }
 } // namespace
 
+static cpu_set_t g_armplayFast;
+static bool g_armplayFastKnown = false;
+static uint32_t g_armplayProbeResets[3] = {0, 0, 0};
+// Where the game thread loses the fastest cores (TEMP-CORES 2026-12-14): 1 = between frames (while the game runs), 2 = while the
+// frame is handed to the graphics side (aurora_end_frame). Counted, and put back each time so the next look starts clean.
+extern "C" void ArmPlayCoresProbe(int where) noexcept {
+    if (!g_armplayFastKnown || where < 1 || where > 2) {
+        return;
+    }
+    cpu_set_t now;
+    CPU_ZERO(&now);
+    if (sched_getaffinity(0, sizeof(now), &now) == 0 && !CPU_EQUAL(&now, &g_armplayFast)) {
+        ++g_armplayProbeResets[where];
+        sched_setaffinity(0, sizeof(g_armplayFast), &g_armplayFast);
+    }
+}
+
 extern "C" void ArmPlayKeepFastCores() noexcept {
     static cpu_set_t fast;
     static int state = 0;  // 0 not worked out yet, 1 a fast set, -1 nothing to do (one tier of cores)
@@ -2451,6 +2468,10 @@ extern "C" void ArmPlayKeepFastCores() noexcept {
             }
         }
         state = (CPU_COUNT(&fast) > 0 && CPU_COUNT(&fast) < static_cast<int>(speeds.size())) ? 1 : -1;
+        if (state > 0) {
+            g_armplayFast = fast;
+            g_armplayFastKnown = true;
+        }
         if (FILE* file = std::fopen((RuntimeConfigFile::ApplicationDataDirectory() / "armplay_cores.txt").string().c_str(), "w")) {
             std::fprintf(file, "speeds from %s:", how);
             for (const auto& [cpu, v] : speeds) {
@@ -2540,7 +2561,8 @@ extern "C" void ArmPlayKeepFastCores() noexcept {
     static int written = 0;
     if (calls % 1800 == 1) {          // (about every 30 s: how often the threads had to be moved back)
         if (FILE* file = std::fopen((RuntimeConfigFile::ApplicationDataDirectory() / "armplay_cores.txt").string().c_str(), "a")) {
-            std::fprintf(file, "after %u frames: game thread moved back %u times, other threads %u times\n", calls, selfMoves, sweepMoves);
+            std::fprintf(file, "after %u frames: game thread moved back %u times, other threads %u times; lost while the game ran %u, while handing the frame over %u\n",
+                         calls, selfMoves, sweepMoves, g_armplayProbeResets[1], g_armplayProbeResets[2]);
             std::fclose(file);
         }
     }

@@ -49,6 +49,7 @@
 #endif
 #if defined(__ANDROID__)
 extern "C" void ArmPlayKeepFastCores() noexcept;  // main.cpp
+extern "C" void ArmPlayCoresProbe(int where) noexcept;  // main.cpp: is this thread still on the fastest cores, counted per place
 #endif
 
 // Forward declaration for OSWakeupThread - used to wake threads on VI retrace queue
@@ -794,7 +795,13 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
         aurora_set_present_schedule(0, 0);
     }
 
+#if defined(__ANDROID__)
+    ArmPlayCoresProbe(1);  // (before the frame is handed over: was it reset while the game ran?)
+#endif
     aurora_end_frame();
+#if defined(__ANDROID__)
+    ArmPlayCoresProbe(2);  // (after: reset while handing it over?)
+#endif
     if (paceThisFrame) {
         PaceToRetraceBoundary(paceDeadline);
         std::lock_guard<std::mutex> lock(g_viMutex);
