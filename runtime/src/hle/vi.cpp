@@ -28,6 +28,8 @@
 
 #if defined(__ANDROID__)
 extern "C" void ArmPlayKeepFastCores() noexcept;  // main.cpp
+#include <sched.h>
+#include <time.h>
 #include <android/log.h>
 #include <dirent.h>
 #include <dlfcn.h>
@@ -779,12 +781,25 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
         aurora_set_present_schedule(0, 0);
     }
 
+#if defined(__ANDROID__)
+    // ArmPlay (TEMP-FPS): where each frame's time goes, for the frame log below
+    const auto apT0 = std::chrono::steady_clock::now();
+    timespec apC0{};
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &apC0);
+    const int apCore = sched_getcpu();
+#endif
     aurora_end_frame();
+#if defined(__ANDROID__)
+    const auto apT1 = std::chrono::steady_clock::now();
+#endif
     if (paceThisFrame) {
         PaceToRetraceBoundary(paceDeadline);
         std::lock_guard<std::mutex> lock(g_viMutex);
         s_lastPacedRetraceCount = g_vi.retraceCount;
     }
+#if defined(__ANDROID__)
+    const auto apT2 = std::chrono::steady_clock::now();
+#endif
     settings_overlay::AdvancePresentedFrame();
     // (ArmPlay 2026-12-14: the fastest-cores experiments that ran here are out again: holding the cores every frame and turning
     // the frame hint session off made it worse, down to 30 FPS in the pause menu)
@@ -807,7 +822,22 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
         static int frames = 0, seconds = 0, fullSeconds = 0;
         static double longest = 0.0;
         const auto now = Clock::now();
-        longest = std::max(longest, std::chrono::duration<double, std::milli>(now - last).count());
+        // the frame's breakdown: the game's own work since the last frame (wall time, and how much of it the thread really ran),
+        // handing the frame to the GPU/screen, waiting for the next retrace, and the core it was on
+        static Clock::time_point prevEnd = Clock::now();
+        static timespec prevCpu{};
+        static char worst[160] = "";
+        const auto ms = [](Clock::duration d) { return std::chrono::duration<double, std::milli>(d).count(); };
+        const double workMs = ms(apT0 - prevEnd);
+        const double cpuMs = (apC0.tv_sec - prevCpu.tv_sec) * 1000.0 + (apC0.tv_nsec - prevCpu.tv_nsec) / 1e6;
+        prevEnd = apT2;
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &prevCpu);
+        const double gap = ms(now - last);
+        if (gap > longest) {
+            std::snprintf(worst, sizeof(worst), " (game %.1f ms, of it running %.1f ms, on core %d; present %.1f ms; wait %.1f ms)",
+                          workMs, cpuMs, apCore, ms(apT1 - apT0), ms(apT2 - apT1));
+        }
+        longest = std::max(longest, gap);
         last = now;
         ++frames;
         if (now - secondStart >= std::chrono::seconds(1)) {
@@ -825,7 +855,11 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
                     char when[16];
                     std::strftime(when, sizeof(when), "%H:%M:%S", std::localtime(&t));
                     if (!full) {
-                        std::fprintf(f, "%s %d frames, longest gap %.0f ms\n", when, frames, longest);
+                        cpu_set_t allowed;
+                        CPU_ZERO(&allowed);
+                        sched_getaffinity(0, sizeof(allowed), &allowed);
+                        std::fprintf(f, "%s %d frames, longest gap %.0f ms%s, allowed on %d cores\n", when, frames, longest, worst,
+                                     CPU_COUNT(&allowed));
                     }
                     if (seconds % 60 == 0) {
                         std::fprintf(f, "%s -- %d of %d seconds with every frame on time\n", when, fullSeconds, seconds);
