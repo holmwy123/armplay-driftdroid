@@ -45,9 +45,6 @@
 #endif
 #include <windows.h>
 #endif
-#if defined(__ANDROID__)
-extern "C" void ArmPlayKeepFastCores() noexcept;  // main.cpp
-#endif
 
 // Forward declaration for OSWakeupThread - used to wake threads on VI retrace queue
 extern "C" void OSWakeupThread_HLE_801aaaa4(CpuContext* ctx);
@@ -787,15 +784,6 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
         s_lastPacedRetraceCount = g_vi.retraceCount;
     }
     settings_overlay::AdvancePresentedFrame();
-#if defined(__ANDROID__)
-    {
-        // ArmPlay: keep the game's threads on the fastest cores (main.cpp, ArmPlayKeepFastCores), every 2 s or so
-        static uint32_t frames = 0;
-        if ((frames++ % 120) == 30) {
-            ArmPlayKeepFastCores();
-        }
-    }
-#endif
     g_auroraFrameActive.store(false, std::memory_order_release);
     g_auroraFrameHadWork.store(false, std::memory_order_release);
     if (presentedXfb) {
