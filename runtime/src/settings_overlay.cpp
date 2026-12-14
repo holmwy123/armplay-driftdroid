@@ -3112,7 +3112,9 @@ int ArmPlayWholeFps() noexcept {
     const double fps = gaps.size() * 1000.0 / span;
     std::sort(gaps.begin(), gaps.end());
     const double middle = gaps[gaps.size() / 2];
-    const int steady = middle > 0.0 ? static_cast<int>(std::lround(1000.0 / middle)) : 0;
+    // the game's own rate: 60 (59.94, NTSC) or 50 (PAL). Not worked out from the middle frame time: frames paced to the screen come
+    // a little early or late in turn, and that read 61 now and then
+    const int steady = middle > 18.3 ? 50 : 60;
     return std::max(0, std::min(static_cast<int>(std::floor(fps + 0.8)), steady));
 }
 
