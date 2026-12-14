@@ -2451,11 +2451,29 @@ extern "C" void ArmPlayKeepFastCores() noexcept {
             }
         }
         state = (CPU_COUNT(&fast) > 0 && CPU_COUNT(&fast) < static_cast<int>(speeds.size())) ? 1 : -1;
+        if (FILE* file = std::fopen((RuntimeConfigFile::ApplicationDataDirectory() / "armplay_cores.txt").string().c_str(), "w")) {
+            std::fprintf(file, "speeds from %s:", how);
+            for (const auto& [cpu, v] : speeds) {
+                std::fprintf(file, " cpu%d=%ld", cpu, v);
+            }
+            std::fprintf(file, "\nfastest: %s%s\n", list.c_str(), state > 0 ? "" : "(no faster tier: nothing to do)");
+            std::fclose(file);
+        }
         RT_LOG(RT_TAG_RUNTIME) << "ArmPlayKeepFastCores: core speeds from " << how << " (" << speeds.size()
                                << " cores), fastest: " << list << (state > 0 ? "" : "(no faster tier: nothing to do)") << std::endl;
     }
     if (state < 0) {
         return;
+    }
+    // the thread this runs on (the game's own frame loop) moves itself first, as the start-up pin does
+    std::string report;
+    {
+        cpu_set_t now;
+        CPU_ZERO(&now);
+        if (!(sched_getaffinity(0, sizeof(now), &now) == 0 && CPU_EQUAL(&now, &fast))) {
+            const int rc = sched_setaffinity(0, sizeof(fast), &fast);
+            report += std::string("self ") + std::to_string(gettid()) + ": " + (rc == 0 ? "moved" : std::strerror(errno)) + "\n";
+        }
     }
     DIR* dir = opendir("/proc/self/task");
     if (dir == nullptr) {
@@ -2491,6 +2509,7 @@ extern "C" void ArmPlayKeepFastCores() noexcept {
         if (rc == 0) {
             ++moved;
         }
+        report += std::string(name).substr(0, std::strcspn(name, "\n")) + " " + std::to_string(tid) + ": " + (rc == 0 ? "moved" : std::strerror(errno)) + "\n";
         if (logged < 12) {
             ++logged;
             RT_LOG(RT_TAG_RUNTIME) << "ArmPlayKeepFastCores: thread " << tid << " (" << name << ") to the fastest cores: "
@@ -2498,6 +2517,21 @@ extern "C" void ArmPlayKeepFastCores() noexcept {
         }
     }
     closedir(dir);
+    // what happened, in a file that can be read while the game runs (the console log is written later): WiiCompiled/armplay_cores.txt
+    static int written = 0;
+    if (written < 40 && (!report.empty() || written == 0)) {
+        ++written;
+        std::string fastList;
+        for (int cpu = 0; cpu < 32; ++cpu) {
+            if (CPU_ISSET(cpu, &fast)) {
+                fastList += std::to_string(cpu) + " ";
+            }
+        }
+        if (FILE* file = std::fopen((RuntimeConfigFile::ApplicationDataDirectory() / "armplay_cores.txt").string().c_str(), "a")) {
+            std::fprintf(file, "fastest: %s(%d game threads seen)\n%s", fastList.c_str(), seen, report.c_str());
+            std::fclose(file);
+        }
+    }
     if (reports < 3) {
         ++reports;
         RT_LOG(RT_TAG_RUNTIME) << "ArmPlayKeepFastCores: " << seen << " game threads, " << moved << " moved" << std::endl;
