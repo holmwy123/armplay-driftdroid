@@ -192,7 +192,7 @@ bool g_threadedGx = RuntimeConfigFile::ThreadedGx(true);
 bool g_threadedGx = RuntimeConfigFile::ThreadedGx(false);
 #endif
 bool g_thermalAutoQuality = RuntimeConfigFile::ThermalAutoQuality(false);
-bool g_showFps = RuntimeConfigFile::ShowFps(true);
+bool g_showFps = RuntimeConfigFile::ShowFps(false);
 bool g_showShaderCompilation = RuntimeConfigFile::ShowShaderCompilation(true);
 bool g_hideSettingsButton = RuntimeConfigFile::HideSettingsButton(false);
 bool g_widescreen = RuntimeConfigFile::WidescreenEnabled(true);
@@ -2893,7 +2893,7 @@ void InitializeRuntimeSettings() noexcept {
     }
     g_threadedGx = RuntimeConfigFile::ThreadedGx(false);
     g_thermalAutoQuality = RuntimeConfigFile::ThermalAutoQuality(false);
-    g_showFps = RuntimeConfigFile::ShowFps(true);
+    g_showFps = RuntimeConfigFile::ShowFps(false);
     g_showShaderCompilation = RuntimeConfigFile::ShowShaderCompilation(true);
     g_hideSettingsButton = RuntimeConfigFile::HideSettingsButton(false);
     g_disabledPostProcessingPaths = RuntimeConfigFile::DisabledPostProcessingPaths(0);
