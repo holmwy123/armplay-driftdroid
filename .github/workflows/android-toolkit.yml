@@ -132,6 +132,17 @@ jobs:
                   f.write_text(n); print('patched', f)
           PY
           grep -rn "HOST_SYSTEM_NAME" $NDK/build/cmake | head -20
+          # CMake's own Android modules treat an Android host as a native Termux build (versioned
+          # sonames like libpng16.so.16, RUNPATHs, no NDK flags). Builds here always use the NDK
+          # toolchain file, so behave as on a Linux PC whenever a toolchain file is given.
+          python3 .github/scripts/cmake_android_host.py $(ls -d $L/share/cmake-*/Modules/Platform)
+          grep -rn 'HOST_SYSTEM_NAME STREQUAL "Android"' $L/share/cmake-*/Modules/Platform
+          # The tools' own libraries (libz.so.1, libbz2.so.1.0, libLLVM...) go to hostlib/, outside
+          # every folder CMake searches, or the game library links against Termux's copies, which
+          # the phone does not have (set LD_LIBRARY_PATH to hostlib when running the tools).
+          mkdir -p $L/hostlib
+          find $L/lib -maxdepth 1 \( -type f -o -type l \) -name '*.so*' -exec mv {} $L/hostlib/ \;
+          ls $L/hostlib | head -60; ls $L/lib
           find $L/lib/clang -name '*builtins*' -o -name 'libunwind.a' | head
           ls $L/bin | grep -E '^(clang|clang\+\+|clang-[0-9]+|ld\.lld|lld|llvm-ar|llvm-ranlib|llvm-strip|llvm-objcopy|cmake|ninja)$'
           du -sh out
