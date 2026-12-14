@@ -3391,6 +3391,12 @@ extern "C" JNIEXPORT void JNICALL Java_com_driftdroid_android_ArmPlaySettings_na
     }
 }
 
+uint32_t ArmPlayRumbleBits() noexcept;  // hle/input/wpad.cpp
+// the game's rumble per player (bit 0 = player 1), for ArmPlay to buzz the phone when the controller has no motor
+extern "C" JNIEXPORT jint JNICALL Java_com_driftdroid_android_ArmPlaySettings_nativeRumble(JNIEnv*, jclass) {
+    return static_cast<jint>(ArmPlayRumbleBits());
+}
+
 extern "C" JNIEXPORT jint JNICALL Java_com_driftdroid_android_ArmPlaySettings_nativeFps(JNIEnv*, jclass) {
     const int game = settings_overlay::ArmPlayWholeFps();
     // Race frame interpolation (120 / 180): the frames shown on the screen, the in-between ones included, in whole frames up to the

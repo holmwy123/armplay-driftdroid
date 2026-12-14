@@ -1,3 +1,4 @@
+#include <atomic>
 #if defined(__ANDROID__)
 #include <android/log.h>
 #endif
@@ -143,8 +144,18 @@ extern "C" int32_t WPADProbe_HLE(uint32_t chan, uint32_t typePtr)
 }
 PPC_NATIVE_OVERRIDE(801C0990, WPADProbe_HLE, int32_t, (uint32_t chan, uint32_t typePtr), (chan, typePtr));
 
+// ArmPlay: each player's rumble, on or off (bit per player), read by ArmPlay (ArmPlaySettings.nativeRumble) to buzz the phone
+// when that player's controller has no motor of its own (the touch controls, or a controller without rumble)
+static std::atomic<uint32_t> g_armplayRumbleBits{0};
+uint32_t ArmPlayRumbleBits() noexcept { return g_armplayRumbleBits.load(std::memory_order_relaxed); }
+
 extern "C" void WPADControlMotor_HLE(uint32_t chan, uint32_t command)
 {
+    if (chan < 4) {
+        const uint32_t bit = 1u << chan;
+        if (command != 0) g_armplayRumbleBits.fetch_or(bit, std::memory_order_relaxed);
+        else g_armplayRumbleBits.fetch_and(~bit, std::memory_order_relaxed);
+    }
     // The emulated Wii Wheel rumbles the player's real controller (WPAD_MOTOR_STOP/RUMBLE are
     // PAD_MOTOR_STOP/RUMBLE).
 #if defined(__ANDROID__)
