@@ -3262,6 +3262,7 @@ std::string ArmPlaySettingsJson() {
     num("res", g_resolutionScale);
     num("screenLines", std::min(w, h));
     flag("highFrameRate", IsHighFrameRateMode());
+    flag("starting", StartupScreenVisible());  // the game's own start-up cover is still up (ArmPlay's loading screen waits for it)
     flag("widescreen", g_widescreen);
     num("brightness", g_picture.brightnessPercent);
     num("contrast", g_picture.contrastPercent);

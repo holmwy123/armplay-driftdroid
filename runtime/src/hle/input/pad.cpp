@@ -219,6 +219,19 @@ extern "C" uint32_t PAD__Read_HLE(uint32_t statusPtr)
             for (uint32_t chan = 0; chan < PAD_CHANMAX; ++chan) {
                 const PADStatus& p = statuses[chan];
                 const bool connected = p.err == PAD_ERR_NONE;
+                {
+                    // TEMP-CLASSIC: which controllers are there, and their buttons, into the game's console log
+                    static int lastErr[PAD_CHANMAX] = {99, 99, 99, 99};
+                    static uint16_t lastButtons[PAD_CHANMAX] = {0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF};
+                    static int lines = 0;
+                    if ((lastErr[chan] != p.err || (connected && lastButtons[chan] != p.button)) && lines < 200) {
+                        ++lines;
+                        std::fprintf(stderr, "[classic] pad chan %u err %d buttons %04X name %s\n", chan, p.err, p.button,
+                                     PADGetName(chan) != nullptr ? PADGetName(chan) : "-");
+                    }
+                    lastErr[chan] = p.err;
+                    lastButtons[chan] = p.button;
+                }
                 WiiRemoteInput::PublishClassic(chan, connected, connected ? p.button : 0, p.triggerL, p.triggerR, p.stickX,
                                                p.stickY, p.substickX, p.substickY);
                 statuses[chan] = PADStatus{};

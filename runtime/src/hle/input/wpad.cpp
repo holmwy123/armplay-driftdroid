@@ -4,6 +4,7 @@
 #include "wii_remote_input.h"
 
 #include <cstdint>
+#include <cstdio>
 
 #include <dolphin/pad.h>
 
@@ -122,6 +123,14 @@ extern "C" int32_t WPADProbe_HLE(uint32_t chan, uint32_t typePtr)
     if (typePtr != 0) {
         // (ArmPlay: a Classic Controller on the remote, WPAD_DEV_CLASSIC)
         Memory::Write32(typePtr, WiiRemoteInput::Classic() && WiiRemoteInput::RemoteConnected(chan) ? 2 : WpadContract::kExtensionCore);
+    }
+    {
+        // TEMP-CLASSIC: the first answers per channel, into the game's console log
+        static int traced[4] = {};
+        if (WiiRemoteInput::Classic() && traced[chan] < 3) {
+            ++traced[chan];
+            std::fprintf(stderr, "[classic] probe chan %u -> %s\n", chan, WiiRemoteInput::RemoteConnected(chan) ? "classic" : "none");
+        }
     }
     if (WiiRemoteInput::RemoteConnected(chan)) {
         return kStatusOk;

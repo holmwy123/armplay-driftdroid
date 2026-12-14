@@ -71,6 +71,21 @@ constexpr uint8_t kFormatClassic = 6;  // WPAD_FMT_CLASSIC
 std::array<ReaderHistory, 16> g_classicReaders{};
 uint32_t g_nextClassicReader = 0;
 
+// TEMP-CLASSIC: what the game asks for in Classic Controller mode, into the game's console log (a line
+// when a channel's buttons change, at most 200 lines a session).
+void ClassicTrace(const char* what, uint32_t chan, uint32_t buttons)
+{
+    static uint32_t last[2][4] = {{0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu}, {0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu}};
+    static int lines = 0;
+    const int k = what[0] == 'u' ? 1 : 0;
+    if (chan >= 4 || last[k][chan] == buttons || lines >= 200) {
+        return;
+    }
+    last[k][chan] = buttons;
+    ++lines;
+    std::fprintf(stderr, "[classic] %s chan %u buttons %04X\n", what, chan, buttons);
+}
+
 int32_t ReadClassic(uint32_t chan, uint32_t statusPtr)
 {
     const WiiRemoteInput::ClassicSample sample = WiiRemoteInput::ReadClassic(chan);
@@ -97,6 +112,7 @@ int32_t ReadClassic(uint32_t chan, uint32_t statusPtr)
     Memory::Write8(statusPtr + kKpadWpadErr, 0);
     Memory::Write8(statusPtr + kKpadDataFormat, kFormatClassic);
     Memory::Write32(statusPtr + kKpadClHold, sample.buttons);
+    ClassicTrace("kpad", chan, sample.buttons);
     Memory::Write32(statusPtr + kKpadClTrig, sample.buttons & ~reader->hold);
     Memory::Write32(statusPtr + kKpadClRelease, reader->hold & ~sample.buttons);
     Memory::WriteFloat32(statusPtr + kKpadClLeftStick, sample.leftStick[0]);
@@ -192,13 +208,16 @@ extern "C" int32_t KPAD__GetUnifiedWpadStatus_HLE(uint32_t chan, uint32_t status
         Memory::Write8(statusPtr + kWpadStatusDev, kDevClassic);
         Memory::Write8(statusPtr + kWpadStatusErr, 0);
         Memory::Write16(statusPtr + 0x2A, static_cast<uint16_t>(cl.buttons));
-        const auto s = [](float v, int centre, int half) { return static_cast<uint16_t>(static_cast<int16_t>(std::lround(centre + v * half))); };
-        Memory::Write16(statusPtr + 0x2C, s(cl.leftStick[0], 32, 31));
-        Memory::Write16(statusPtr + 0x2E, s(cl.leftStick[1], 32, 31));
-        Memory::Write16(statusPtr + 0x30, s(cl.rightStick[0], 16, 15));
-        Memory::Write16(statusPtr + 0x32, s(cl.rightStick[1], 16, 15));
-        Memory::Write8(statusPtr + 0x34, static_cast<uint8_t>(std::lround(cl.triggerL * 31.0f)));
-        Memory::Write8(statusPtr + 0x35, static_cast<uint8_t>(std::lround(cl.triggerR * 31.0f)));
+        // Sticks centred and signed: the game (Input::WiiController::UpdateStatesClassic) clamps them to
+        // +-254 and scales that to its 0..14; triggers 0..255 (it counts 150 and up as pressed).
+        const auto s = [](float v) { return static_cast<uint16_t>(static_cast<int16_t>(std::lround(v * 254.0f))); };
+        Memory::Write16(statusPtr + 0x2C, s(cl.leftStick[0]));
+        Memory::Write16(statusPtr + 0x2E, s(cl.leftStick[1]));
+        Memory::Write16(statusPtr + 0x30, s(cl.rightStick[0]));
+        Memory::Write16(statusPtr + 0x32, s(cl.rightStick[1]));
+        Memory::Write8(statusPtr + 0x34, static_cast<uint8_t>(std::lround(cl.triggerL * 255.0f)));
+        Memory::Write8(statusPtr + 0x35, static_cast<uint8_t>(std::lround(cl.triggerR * 255.0f)));
+        ClassicTrace("unified", chan, cl.buttons);
         return 1;
     }
     const WiiRemoteInput::Sample sample = WiiRemoteInput::Read();
