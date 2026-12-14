@@ -50,6 +50,8 @@ void CallVoidMethodOnActivity(const char* methodName, bool value) {
             env->CallVoidMethod(activity, method, value ? JNI_TRUE : JNI_FALSE);
         }
         env->DeleteLocalRef(activityClass);
+        env->DeleteLocalRef(activity);  // (SDL_GetAndroidActivity hands out a new local reference each time: on this long-lived
+                                        // thread they piled up until ART stopped the game, seen with the rumble calls)
     });
 }
 
@@ -66,6 +68,8 @@ void CallVoidMethodOnActivity(const char* methodName) {
             env->CallVoidMethod(activity, method);
         }
         env->DeleteLocalRef(activityClass);
+        env->DeleteLocalRef(activity);  // (SDL_GetAndroidActivity hands out a new local reference each time: on this long-lived
+                                        // thread they piled up until ART stopped the game, seen with the rumble calls)
     });
 }
 
@@ -82,6 +86,8 @@ void CallIntMethodOnActivity(const char* methodName, int value) {
             env->CallVoidMethod(activity, method, static_cast<jint>(value));
         }
         env->DeleteLocalRef(activityClass);
+        env->DeleteLocalRef(activity);  // (SDL_GetAndroidActivity hands out a new local reference each time: on this long-lived
+                                        // thread they piled up until ART stopped the game, seen with the rumble calls)
     });
 }
 

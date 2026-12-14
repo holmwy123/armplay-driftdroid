@@ -145,7 +145,13 @@ extern "C" void WPADControlMotor_HLE(uint32_t chan, uint32_t command)
     // The emulated Wii Wheel rumbles the player's real controller (WPAD_MOTOR_STOP/RUMBLE are
     // PAD_MOTOR_STOP/RUMBLE).
     if (WiiRemoteInput::RemoteConnected(chan)) {
-        PADControlMotor(chan, command != 0 ? PAD_MOTOR_RUMBLE : PAD_MOTOR_STOP);          // (ArmPlay: each Classic Controller player's own)
+        // (ArmPlay: each Classic Controller player's own; only when it changes: the game repeats the same command every frame)
+        static uint32_t last[4] = {2, 2, 2, 2};
+        const uint32_t on = command != 0 ? 1u : 0u;
+        if (chan < 4 && last[chan] != on) {
+            last[chan] = on;
+            PADControlMotor(chan, on != 0 ? PAD_MOTOR_RUMBLE : PAD_MOTOR_STOP);
+        }
     }
 }
 PPC_NATIVE_OVERRIDE(801C0EC4, WPADControlMotor_HLE, void, (uint32_t chan, uint32_t command), (chan, command));
