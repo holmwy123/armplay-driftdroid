@@ -827,6 +827,35 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
         // ArmPlay: the game's threads back on the fastest cores every 2 s or so (main.cpp, ArmPlayKeepFastCores): the start-up pin
         // doesn't hold when ArmPlay starts the game (measured 2026-12-14: allowed on every core, the game thread 85% busy against
         // about 60% on the fastest ones), as ArmPlay's own emulators also move theirs a little after they start
+        // ArmPlay's party online: text ArmPlay puts into the game's memory once it's running (ARMPLAY_GUEST_STRINGS,
+        // "ADDRESS=text|ADDRESS=text", hex addresses): Mario Kart Wii's sign-in addresses become the party host's own server
+        // (http://<host>:28080/ac and /pr), as ArmPlay's Dolphin patch does, so the recompiled game and Dolphin meet in the same rooms.
+        // The server names it looks up go to the host through WIICOMPILED_PRIVATE_WFC_HOST (network_deferred.cpp)
+        static bool stringsDone = false;
+        static uint32_t stringsLooks = 0;
+        if (!stringsDone && ++stringsLooks <= 600) {          // (looked for over the first 10 s: ArmPlay sets it as the game's screen opens)
+            if (const char* spec = std::getenv("ARMPLAY_GUEST_STRINGS"); spec != nullptr && *spec != 0) {
+                stringsDone = true;
+                std::string all(spec);
+                size_t start = 0;
+                while (start < all.size()) {
+                    size_t end = all.find('|', start);
+                    if (end == std::string::npos) end = all.size();
+                    const std::string item = all.substr(start, end - start);
+                    const size_t eq = item.find('=');
+                    if (eq != std::string::npos) {
+                        const uint32_t addr = static_cast<uint32_t>(std::strtoul(item.substr(0, eq).c_str(), nullptr, 16));
+                        const std::string text = item.substr(eq + 1);
+                        if (addr >= 0x80000000u && addr < 0x81800000u && text.size() < 120) {
+                            for (size_t i = 0; i < text.size(); ++i) Memory::Write8(addr + static_cast<uint32_t>(i), static_cast<uint8_t>(text[i]));
+                            Memory::Write8(addr + static_cast<uint32_t>(text.size()), 0);
+                            __android_log_print(ANDROID_LOG_INFO, "WiiCompiled", "party online: %08X = %s", addr, text.c_str());
+                        }
+                    }
+                    start = end + 1;
+                }
+            }
+        }
         static uint32_t pinFrames = 0;
         if ((pinFrames++ % 30) == 10) {
             g_armplayRepinned += ArmPlayKeepFastCores();  // (TEMP-FPS: how often they were off them, in the frame log)
