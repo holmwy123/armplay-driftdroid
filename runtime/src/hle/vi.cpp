@@ -789,8 +789,11 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
     settings_overlay::AdvancePresentedFrame();
 #if defined(__ANDROID__)
     {
-        // ArmPlay: keep the game's threads on the fastest cores (main.cpp, ArmPlayKeepFastCores)
-        ArmPlayKeepFastCores();          // (every frame: it checks the game thread itself each time, the others every 15 frames)
+        // ArmPlay: keep the game's threads on the fastest cores (main.cpp, ArmPlayKeepFastCores), every 2 s or so
+        static uint32_t frames = 0;
+        if ((frames++ % 120) == 30) {
+            ArmPlayKeepFastCores();
+        }
     }
 #endif
     g_auroraFrameActive.store(false, std::memory_order_release);

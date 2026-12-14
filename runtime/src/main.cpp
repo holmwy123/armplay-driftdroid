@@ -2465,24 +2465,6 @@ extern "C" void ArmPlayKeepFastCores() noexcept {
     if (state < 0) {
         return;
     }
-    // Called every frame. Something keeps resetting the threads to every core a few times a second (seen on a Xiaomi: each
-    // move held for under 2 s, ArmPlay's own process events are the likely cause, as Android re-files the game's process),
-    // so the game thread checks itself each frame (one cheap call) and every thread is looked at every 15 frames
-    static uint32_t calls = 0;
-    static uint32_t selfMoves = 0, sweepMoves = 0;
-    ++calls;
-    {
-        cpu_set_t now;
-        CPU_ZERO(&now);
-        if (!(sched_getaffinity(0, sizeof(now), &now) == 0 && CPU_EQUAL(&now, &fast))) {
-            if (sched_setaffinity(0, sizeof(fast), &fast) == 0) {
-                ++selfMoves;
-            }
-        }
-    }
-    if (calls % 15 != 1) {
-        return;
-    }
     // the thread this runs on (the game's own frame loop) moves itself first, as the start-up pin does
     std::string report;
     {
@@ -2526,7 +2508,6 @@ extern "C" void ArmPlayKeepFastCores() noexcept {
         const int rc = sched_setaffinity(tid, sizeof(fast), &fast);
         if (rc == 0) {
             ++moved;
-            ++sweepMoves;
         }
         report += std::string(name).substr(0, std::strcspn(name, "\n")) + " " + std::to_string(tid) + ": " + (rc == 0 ? "moved" : std::strerror(errno)) + "\n";
         if (logged < 12) {
@@ -2538,13 +2519,7 @@ extern "C" void ArmPlayKeepFastCores() noexcept {
     closedir(dir);
     // what happened, in a file that can be read while the game runs (the console log is written later): WiiCompiled/armplay_cores.txt
     static int written = 0;
-    if (calls % 1800 == 1) {          // (about every 30 s: how often the threads had to be moved back)
-        if (FILE* file = std::fopen((RuntimeConfigFile::ApplicationDataDirectory() / "armplay_cores.txt").string().c_str(), "a")) {
-            std::fprintf(file, "after %u frames: game thread moved back %u times, other threads %u times\n", calls, selfMoves, sweepMoves);
-            std::fclose(file);
-        }
-    }
-    if (written < 6 && (!report.empty() || written == 0)) {
+    if (written < 40 && (!report.empty() || written == 0)) {
         ++written;
         std::string fastList;
         for (int cpu = 0; cpu < 32; ++cpu) {
