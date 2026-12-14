@@ -11,6 +11,9 @@
 
 #include <dolphin/vi.h>
 #include <aurora/gfx.h>
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
 
 
 // Advanced by GXCopyDisp (gx_copy.cpp), defined in gx_utils.cpp. Declared here
@@ -365,6 +368,12 @@ extern "C" void ControlLoader_LoadVariant_HLE_805c33a8(CpuContext* ctx)
     const uint32_t screens = raceConfig != 0 ? Memory::Read8(raceConfig + 0x29u) : 1u;
     const MenuWide menuRule = named ? MenuWideRule(layout) : MenuWide::Keep;
 
+#ifdef __ANDROID__
+    __android_log_print(ANDROID_LOG_INFO, "ArmPlayWide",
+                        "LoadVariant layout=%s x=%.1f y=%.1f wide=%.3f race=%d scene=%08x kind=%u screens=%u cfg=%d",
+                        named ? layout : "?", position[0], position[1], wide, inRace ? 1 : 0, scene, sceneKind,
+                        screens, g_widescreenConfigured ? 1 : 0);
+#endif
     if (wide > 1.02f && menuRule == MenuWide::Stretch) {
         // Black backdrops (fades, pause and message backgrounds): stretched to the full width.
         position[0] *= wide;
