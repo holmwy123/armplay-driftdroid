@@ -22,6 +22,8 @@ public:
     // Applied to the final host output, covering both AX and direct AI DMA.
     void SetMasterVolume(float volume);
     void SetMuted(bool muted);
+    // ArmPlay: the game held while ArmPlay's menu is open: the output stops (what was queued is dropped) and starts again after.
+    void SetHeld(bool held);
 
 private:
     AudioBackend() = default;

@@ -504,7 +504,7 @@ bool AdvanceDueRetraces(CpuContext* ctx, int maxToProcess, bool serviceAurora)
 {
     bool advancedAny = false;
 
-    if (g_guestPausedForBackground.load(std::memory_order_acquire)) {
+    if (GuestHeld()) {          // (in the background, or ArmPlay's menu open)
         {
             // Hold the clock at "now" so resuming neither replays missed retraces nor jumps the
             // game forward.
@@ -645,8 +645,13 @@ void ProcessRetracesDeferred(int maxToProcess, bool flushReschedule) {
 }
 } // namespace
 
+// ArmPlay's in-game menu opening and closing (ArmPlaySettings.nativePause, settings_overlay.cpp)
+bool ArmPlaySetMenuPaused(bool held) noexcept {
+    return g_armplayMenuPaused.exchange(held, std::memory_order_acq_rel) != held;
+}
+
 void VI_HLE_WaitForNextRetracePoll() {
-    if (g_guestPausedForBackground.load(std::memory_order_acquire)) {
+    if (GuestHeld()) {          // (in the background, or ArmPlay's menu open)
         // Backgrounded: nothing to pace against, so idle in short slices while still pumping
         // window events, which is what eventually clears this.
         UpdateAuroraAndProcessEvents();

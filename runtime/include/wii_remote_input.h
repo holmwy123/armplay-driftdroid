@@ -86,8 +86,9 @@ struct ClassicSample {
 };
 // Player 1's GameCube-layout state, as the Classic Controller's.
 // connected false: that player has no controller now (players 2-4).
+// extButtons: the pad's extra buttons (PADStatus.extButton): Back / Select is the Classic Controller's minus.
 void PublishClassic(uint32_t chan, bool connected, uint16_t buttons, uint8_t triggerL, uint8_t triggerR, int8_t stickX,
-                    int8_t stickY, int8_t substickX, int8_t substickY);
+                    int8_t stickY, int8_t substickX, int8_t substickY, uint32_t extButtons = 0);
 ClassicSample ReadClassic(uint32_t chan);
 
 } // namespace WiiRemoteInput

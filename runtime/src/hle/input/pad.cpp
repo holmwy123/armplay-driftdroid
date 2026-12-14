@@ -233,8 +233,13 @@ extern "C" uint32_t PAD__Read_HLE(uint32_t statusPtr)
                     lastErr[chan] = p.err;
                     lastButtons[chan] = p.button;
                 }
+#ifdef TARGET_PC
+                const uint32_t ext = connected ? p.extButton : 0;
+#else
+                const uint32_t ext = 0;
+#endif
                 WiiRemoteInput::PublishClassic(chan, connected, connected ? p.button : 0, p.triggerL, p.triggerR, p.stickX,
-                                               p.stickY, p.substickX, p.substickY);
+                                               p.stickY, p.substickX, p.substickY, ext);
                 statuses[chan] = PADStatus{};
                 statuses[chan].err = PAD_ERR_NO_CONTROLLER;
             }

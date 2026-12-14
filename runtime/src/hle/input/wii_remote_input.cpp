@@ -234,7 +234,7 @@ bool RemoteConnected(uint32_t chan)
 }
 
 void PublishClassic(uint32_t chan, bool connected, uint16_t buttons, uint8_t triggerL, uint8_t triggerR, int8_t stickX,
-                    int8_t stickY, int8_t substickX, int8_t substickY)
+                    int8_t stickY, int8_t substickX, int8_t substickY, uint32_t extButtons)
 {
     if (chan >= 4) {
         return;
@@ -256,6 +256,11 @@ void PublishClassic(uint32_t chan, bool connected, uint16_t buttons, uint8_t tri
         if ((buttons & m.pad) != 0) {
             sample.buttons |= m.classic;
         }
+    }
+    // ArmPlay: the gamepad's Back / Select (aurora's PAD_BUTTON_BACK, an extra button the GameCube layout has no place for) is
+    // the Classic Controller's minus: ArmPlay's touch minus and a real controller's Select / Back / Minus
+    if ((extButtons & 0x0002000u) != 0) {
+        sample.buttons |= kClassicMinus;
     }
     const auto axis = [](int8_t v) {
         const float f = static_cast<float>(v) / kStickFull;

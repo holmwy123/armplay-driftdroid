@@ -116,6 +116,19 @@ bool AudioBackend::Init(uint32_t sampleRate, uint32_t channels) {
     return EnsureInitializedLocked(sampleRate, channels);
 }
 
+void AudioBackend::SetHeld(bool held) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (!m_stream) {
+        return;
+    }
+    if (held) {
+        SDL_PauseAudioStreamDevice(m_stream);
+        SDL_ClearAudioStream(m_stream);
+    } else {
+        SDL_ResumeAudioStreamDevice(m_stream);
+    }
+}
+
 void AudioBackend::Shutdown() {
     std::lock_guard<std::mutex> lock(m_mutex);
     if (m_stream) {

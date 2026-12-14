@@ -3078,7 +3078,43 @@ void NotifyBootSceneExited() noexcept {
     }
 }
 
-void AdvancePresentedFrame() noexcept { ++g_presentedFrame; }
+// ArmPlay's own FPS counter (ArmPlaySettings.nativeFps): when each of the last 256 game frames was handed to the screen
+std::array<std::atomic<int64_t>, 256> g_armplayFrameAt{};
+std::atomic<uint32_t> g_armplayFrameCount{0};
+
+void AdvancePresentedFrame() noexcept {
+    ++g_presentedFrame;
+    const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const uint32_t n = g_armplayFrameCount.load(std::memory_order_relaxed);
+    g_armplayFrameAt[n % g_armplayFrameAt.size()].store(now, std::memory_order_relaxed);
+    g_armplayFrameCount.store(n + 1, std::memory_order_release);
+}
+
+// The frame rate over the last second as a whole number that only goes below the game's steady rate when whole frames were
+// lost: the average frame time over the second (a frame half a refresh late whose next one catches up doesn't move it), plus
+// 0.8 rounded down (one frame lost in a second reads 59, the wobble around 60 still reads 60), never above the steady rate (the
+// middle frame time). -1 while there's nothing to measure (paused, loading).
+int ArmPlayWholeFps() noexcept {
+    const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const uint32_t n = g_armplayFrameCount.load(std::memory_order_acquire);
+    std::vector<int64_t> at;
+    for (uint32_t k = 0; k < g_armplayFrameAt.size() && k < n; ++k) {
+        const int64_t t = g_armplayFrameAt[(n - 1 - k) % g_armplayFrameAt.size()].load(std::memory_order_relaxed);
+        if (now - t > 1'000'000'000LL) break;
+        at.push_back(t);
+    }
+    if (at.empty()) return -1;                                       // no frames in the last second
+    if (now - at.front() > 250'000'000LL) return 0;                  // stopped for a quarter of a second
+    if (at.size() < 3) return static_cast<int>(at.size());
+    std::vector<double> gaps;
+    for (size_t k = 0; k + 1 < at.size(); ++k) gaps.push_back((at[k] - at[k + 1]) / 1e6);
+    const double span = (at.front() - at.back()) / 1e6;
+    const double fps = gaps.size() * 1000.0 / span;
+    std::sort(gaps.begin(), gaps.end());
+    const double middle = gaps[gaps.size() / 2];
+    const int steady = middle > 0.0 ? static_cast<int>(std::lround(1000.0 / middle)) : 0;
+    return std::max(0, std::min(static_cast<int>(std::floor(fps + 0.8)), steady));
+}
 
 void NotifyBackendFallback(const char* requested, const char* actual) noexcept {
     const auto pretty = [](const char* name) -> std::string {
@@ -3341,6 +3377,19 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_driftdroid_android_ArmPlaySettings
         json = "{}";
     }
     return env->NewStringUTF(json.c_str());
+}
+
+bool ArmPlaySetMenuPaused(bool held) noexcept;  // hle/vi.cpp: true when that changed it
+// ArmPlay's in-game menu: the game holds still while it's open (as in the background) and its sound stops
+extern "C" JNIEXPORT void JNICALL Java_com_driftdroid_android_ArmPlaySettings_nativePause(JNIEnv*, jclass, jboolean on) {
+    const bool held = on == JNI_TRUE;
+    if (ArmPlaySetMenuPaused(held)) {
+        AudioBackend::Instance().SetHeld(held);
+    }
+}
+
+extern "C" JNIEXPORT jint JNICALL Java_com_driftdroid_android_ArmPlaySettings_nativeFps(JNIEnv*, jclass) {
+    return settings_overlay::ArmPlayWholeFps();
 }
 
 extern "C" JNIEXPORT void JNICALL Java_com_driftdroid_android_ArmPlaySettings_nativeSet(JNIEnv* env, jclass, jstring id,

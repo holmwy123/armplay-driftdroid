@@ -32,6 +32,11 @@ inline std::atomic_bool g_mkwDynamicAspectSurfacePending{false};
 // playing on without the player - confirmed needed on device: a race carried on through a screen
 // sleep and the player came back in last place.
 inline std::atomic_bool g_guestPausedForBackground{false};
+// ArmPlay: set while ArmPlay's in-game menu is open over the game (ArmPlaySettings.nativePause): held the same way.
+inline std::atomic_bool g_armplayMenuPaused{false};
+inline bool GuestHeld() noexcept {
+    return g_guestPausedForBackground.load(std::memory_order_acquire) || g_armplayMenuPaused.load(std::memory_order_acquire);
+}
 
 namespace WindowPlacementPersistence {
 inline bool sizeDirty = false;
