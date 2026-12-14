@@ -418,6 +418,14 @@ extern "C" int g_armplayProjOrtho;
 namespace {
 
 struct EdgeWiden {
+    // ArmPlay: a bar that runs on past the 16:9 frame (the text bars at the bottom, "obi"): its picture past the frame was never seen on
+    // a 16:9 TV and can lack what it shows inside (a thin black line under the text bar stopped at the frame). Then the picture is drawn
+    // up to the frame as it is, and from there out to the screen's edge the column of the picture just inside the frame is carried on
+    // (up to 3 quads: [left part] main [right part]). Only for a picture that doesn't repeat (clamped), so patterns still carry on.
+    struct Quad { float x, width; float u[2][4]; };
+    int quadCount = 0;
+    Quad quads[3] = {};
+    float savedX = 0.0f;
     bool active = false;
     float savedWidth = 0.0f;
     uint32_t texCoords = 0;
@@ -524,6 +532,52 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
 
     widen.active = true;
     widen.savedWidth = width;
+    widen.savedX = baseX;
+    {
+        // a clamped picture running on past the frame on a side being widened: the column just inside the frame carries on there
+        const uint32_t material = Memory::Read32(pic + 0x28);
+        const uint32_t texInfo = material != 0 ? Memory::Read32(material + 0x40) : 0;
+        const bool clamped = texInfo != 0 && ((Memory::Read32(texInfo + 0x18) >> 25) & 3u) == 0;
+        const bool colLeft = clamped && extraLeft > 0.0f && left < -frameHalf - 1.0f;
+        const bool colRight = clamped && extraRight > 0.0f && right > frameHalf + 1.0f;
+        const uint32_t sets = texCoords != 0 ? std::min<uint32_t>(texCoordNum, 2u) : 0u;
+        if ((colLeft || colRight) && sets > 0) {
+            const float L = baseX;
+            const float R = baseX + width;
+            const float mainL = colLeft ? (-frameHalf - transX) / scaleX : L - extraLeft;
+            const float mainR = colRight ? (frameHalf - transX) / scaleX : R + extraRight;
+            const float inward = 6.0f / scaleX;          // (a few units inside the frame: what was really drawn there)
+            float savedU[2][4] = {};
+            for (uint32_t set = 0; set < sets; ++set) {
+                for (uint32_t k = 0; k < 4; ++k) savedU[set][k] = Memory::ReadFloat32(texCoords + set * 0x20u + (k / 2) * 0x10u + (k % 2) * 8u);
+            }
+            const auto uAt = [&](uint32_t set, uint32_t row, float x) {
+                const float u0 = savedU[set][row * 2];
+                const float u1 = savedU[set][row * 2 + 1];
+                return u0 + (x - L) / width * (u1 - u0);
+            };
+            const auto add = [&](float x0, float x1, float ua, float ub, bool column) {
+                EdgeWiden::Quad& q = widen.quads[widen.quadCount++];
+                q.x = x0;
+                q.width = x1 - x0;
+                for (uint32_t set = 0; set < sets; ++set) {
+                    for (uint32_t row = 0; row < 2; ++row) {
+                        q.u[set][row * 2] = column ? uAt(set, row, ua) : uAt(set, row, x0);
+                        q.u[set][row * 2 + 1] = column ? uAt(set, row, ub) : uAt(set, row, x1);
+                    }
+                }
+            };
+            if (colLeft) add(L - extraLeft, mainL, mainL + inward, mainL + inward, true);
+            add(mainL, mainR, 0.0f, 0.0f, false);
+            if (colRight) add(mainR, R + extraRight, mainR - inward, mainR - inward, true);
+            widen.texCoords = texCoords;
+            widen.texSets = sets;
+            for (uint32_t set = 0; set < sets; ++set) {
+                for (uint32_t k = 0; k < 4; ++k) widen.savedU[set][k] = savedU[set][k];
+            }
+            return widen;
+        }
+    }
     Memory::WriteFloat32(basePt, baseX - extraLeft);
     Memory::WriteFloat32(pic + 0x4C, width + extraLeft + extraRight);
 
@@ -620,14 +674,30 @@ extern "C" void Picture_DrawSelf_HLE_8007b220(CpuContext* ctx)
 
     const EdgeWiden widen = WidenPictureToScreenEdges(pic, drawInfo, basePt, texCoordNum, texCoords);
 
-    // detail::DrawQuad(basePt, size, texCoordNum, texCoords, vtxColors, alpha)
-    ctx->gpr[3] = basePt;
-    ctx->gpr[4] = pic + 0x4Cu;
-    ctx->gpr[5] = texCoordNum;
-    ctx->gpr[6] = texCoords;
-    ctx->gpr[7] = vtxColors;
-    ctx->gpr[8] = Memory::Read8(pic + 0xB9);
-    InvokeIndirectCpu(MKW_GADDR(80084D20), ctx);
+    // detail::DrawQuad(basePt, size, texCoordNum, texCoords, vtxColors, alpha): once, or once per part (EdgeWiden::quads)
+    const auto drawQuad = [&]() {
+        ctx->gpr[3] = basePt;
+        ctx->gpr[4] = pic + 0x4Cu;
+        ctx->gpr[5] = texCoordNum;
+        ctx->gpr[6] = texCoords;
+        ctx->gpr[7] = vtxColors;
+        ctx->gpr[8] = Memory::Read8(pic + 0xB9);
+        InvokeIndirectCpu(MKW_GADDR(80084D20), ctx);
+    };
+    if (widen.active && widen.quadCount > 0) {
+        for (int i = 0; i < widen.quadCount; ++i) {
+            const EdgeWiden::Quad& q = widen.quads[i];
+            Memory::WriteFloat32(basePt, q.x);
+            Memory::WriteFloat32(pic + 0x4C, q.width);
+            for (uint32_t set = 0; set < widen.texSets; ++set) {
+                for (uint32_t k = 0; k < 4; ++k) Memory::WriteFloat32(texCoords + set * 0x20u + (k / 2) * 0x10u + (k % 2) * 8u, q.u[set][k]);
+            }
+            drawQuad();
+        }
+        Memory::WriteFloat32(basePt, widen.savedX);
+    } else {
+        drawQuad();
+    }
 
     PutPictureBack(pic, widen);
     ctx->gpr[1] = callerSp;

@@ -34,8 +34,12 @@ inline std::atomic_bool g_mkwDynamicAspectSurfacePending{false};
 inline std::atomic_bool g_guestPausedForBackground{false};
 // ArmPlay: set while ArmPlay's in-game menu is open over the game (ArmPlaySettings.nativePause): held the same way.
 inline std::atomic_bool g_armplayMenuPaused{false};
+// frames the game may still draw while ArmPlay's menu holds it: a setting changed from the menu (Show FPS...) is applied at the start of
+// a frame and seen on the next one, so a change lets two frames through (ArmPlaySettings.nativeSet)
+inline std::atomic_int g_armplayMenuStepFrames{0};
 inline bool GuestHeld() noexcept {
-    return g_guestPausedForBackground.load(std::memory_order_acquire) || g_armplayMenuPaused.load(std::memory_order_acquire);
+    return g_guestPausedForBackground.load(std::memory_order_acquire) ||
+           (g_armplayMenuPaused.load(std::memory_order_acquire) && g_armplayMenuStepFrames.load(std::memory_order_acquire) <= 0);
 }
 
 namespace WindowPlacementPersistence {

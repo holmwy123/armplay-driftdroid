@@ -3380,6 +3380,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_driftdroid_android_ArmPlaySettings
 }
 
 bool ArmPlaySetMenuPaused(bool held) noexcept;  // hle/vi.cpp: true when that changed it
+void ArmPlayMenuStepFrames() noexcept;          // hle/vi.cpp
 // ArmPlay's in-game menu: the game holds still while it's open (as in the background) and its sound stops
 extern "C" JNIEXPORT void JNICALL Java_com_driftdroid_android_ArmPlaySettings_nativePause(JNIEnv*, jclass, jboolean on) {
     const bool held = on == JNI_TRUE;
@@ -3401,6 +3402,7 @@ extern "C" JNIEXPORT void JNICALL Java_com_driftdroid_android_ArmPlaySettings_na
         settings_overlay::g_armplayPending.emplace_back(i != nullptr ? i : "", v != nullptr ? v : "");
     } catch (...) {
     }
+    ArmPlayMenuStepFrames();          // (ArmPlay's menu open, the game held: two frames through, so the change shows at once)
     if (i != nullptr) env->ReleaseStringUTFChars(id, i);
     if (v != nullptr) env->ReleaseStringUTFChars(value, v);
 }

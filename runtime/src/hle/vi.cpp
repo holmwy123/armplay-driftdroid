@@ -649,6 +649,10 @@ void ProcessRetracesDeferred(int maxToProcess, bool flushReschedule) {
 bool ArmPlaySetMenuPaused(bool held) noexcept {
     return g_armplayMenuPaused.exchange(held, std::memory_order_acq_rel) != held;
 }
+// a setting changed while ArmPlay's menu holds the game: two frames through, so it's applied and shown
+void ArmPlayMenuStepFrames() noexcept {
+    if (g_armplayMenuPaused.load(std::memory_order_acquire)) g_armplayMenuStepFrames.store(2, std::memory_order_release);
+}
 
 void VI_HLE_WaitForNextRetracePoll() {
     if (GuestHeld()) {          // (in the background, or ArmPlay's menu open)
@@ -815,6 +819,7 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
     const auto apT2 = std::chrono::steady_clock::now();
 #endif
     settings_overlay::AdvancePresentedFrame();
+    if (g_armplayMenuStepFrames.load(std::memory_order_relaxed) > 0) g_armplayMenuStepFrames.fetch_sub(1, std::memory_order_acq_rel);
     // (ArmPlay 2026-12-14: the fastest-cores experiments that ran here are out again: holding the cores every frame and turning
     // the frame hint session off made it worse, down to 30 FPS in the pause menu)
 #if defined(__ANDROID__)
