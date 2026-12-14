@@ -76,8 +76,12 @@ public class SDLControllerManager
      * This method is called by SDL using JNI.
      */
     static void pollInputDevices() {
-        mJoystickHandler.pollInputDevices();
+        // ArmPlay: on the main thread (see onMain): adding a controller passes its name back into SDL (nativeAddJoystick), and from the
+        // game's thread that was refused too. Asked at most once at a time
+        if (sPollQueued.compareAndSet(false, true)) onMain(() -> { sPollQueued.set(false); mJoystickHandler.pollInputDevices(); });
     }
+    private static final java.util.concurrent.atomic.AtomicBoolean sPollQueued = new java.util.concurrent.atomic.AtomicBoolean(false);
+    private static final java.util.concurrent.atomic.AtomicBoolean sHapticPollQueued = new java.util.concurrent.atomic.AtomicBoolean(false);
 
     /**
      * This method is called by SDL using JNI.
@@ -90,7 +94,7 @@ public class SDLControllerManager
      * This method is called by SDL using JNI.
      */
     static void pollHapticDevices() {
-        mHapticHandler.pollHapticDevices();
+        if (sHapticPollQueued.compareAndSet(false, true)) onMain(() -> { sHapticPollQueued.set(false); mHapticHandler.pollHapticDevices(); });          // (ArmPlay: as pollInputDevices)
     }
 
     /**
