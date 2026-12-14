@@ -104,7 +104,7 @@ def main():
                         dest = os.path.join(out, rel)
                         if os.path.lexists(dest) and not os.path.isdir(dest):
                             os.remove(dest)
-                        tar.extract(info, out, set_attrs=False, filter="fully_trusted")
+                        tar.extract(info, out, set_attrs=True, numeric_owner=True, filter="fully_trusted")
 
 
 if __name__ == "__main__":
