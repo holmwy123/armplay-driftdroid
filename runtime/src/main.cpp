@@ -60,6 +60,7 @@ void SwitchReleaseForHandoff() noexcept;
 #else
 #include <cerrno>
 #include <sched.h>
+#include <dirent.h>
 #include <signal.h>
 #include <ucontext.h>
 #include <unistd.h>
@@ -2360,6 +2361,82 @@ void PinCallingThreadToFastestCores() {
                                 << std::strerror(errno) << std::endl;
     }
 }
+
+// ArmPlay: the pin above can fail at start (ArmPlay starts the game from its own screen, and Android
+// doesn't count the game's process as the app in front yet, so its cpuset leaves the fastest cores out:
+// the threads then ran on any core for the whole session, measured 2026-12-13 as 85% of a slower core
+// against 74% in DriftDroid, with frames dropped). Looked at again every couple of seconds from the
+// game's frame loop: the game, graphics and presenting threads go to the fastest cores whenever they
+// aren't there (also after Android moves the process between cpusets).
+} // namespace (called from hle/vi.cpp, so outside it)
+extern "C" void ArmPlayKeepFastCores() noexcept {
+    static cpu_set_t fast;
+    static int state = 0;  // 0 not worked out yet, 1 a fast set, -1 nothing to do (one tier of cores)
+    if (state == 0) {
+        long best = 0, slowest = 0;
+        std::vector<std::pair<int, long>> freqs;
+        for (int cpu = 0; cpu < 32; ++cpu) {
+            char path[128];
+            std::snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", cpu);
+            if (FILE* file = std::fopen(path, "r")) {
+                long freq = 0;
+                if (std::fscanf(file, "%ld", &freq) == 1 && freq > 0) {
+                    freqs.emplace_back(cpu, freq);
+                    best = std::max(best, freq);
+                    slowest = slowest == 0 ? freq : std::min(slowest, freq);
+                }
+                std::fclose(file);
+            }
+        }
+        CPU_ZERO(&fast);
+        for (const auto& [cpu, freq] : freqs) {
+            if (freq > slowest) {
+                CPU_SET(cpu, &fast);
+            }
+        }
+        state = (best > slowest && CPU_COUNT(&fast) > 0) ? 1 : -1;
+    }
+    if (state < 0) {
+        return;
+    }
+    DIR* dir = opendir("/proc/self/task");
+    if (dir == nullptr) {
+        return;
+    }
+    static int logged = 0;
+    while (dirent* entry = readdir(dir)) {
+        const int tid = std::atoi(entry->d_name);
+        if (tid <= 0) {
+            continue;
+        }
+        char path[64];
+        std::snprintf(path, sizeof(path), "/proc/self/task/%d/comm", tid);
+        char name[32] = {};
+        if (FILE* file = std::fopen(path, "r")) {
+            if (std::fgets(name, sizeof(name), file) == nullptr) {
+                name[0] = 0;
+            }
+            std::fclose(file);
+        }
+        if (std::strncmp(name, "SDLThread", 9) != 0 && std::strncmp(name, "FrameWorker", 11) != 0 &&
+            std::strncmp(name, "Presenter", 9) != 0) {
+            continue;
+        }
+        cpu_set_t now;
+        CPU_ZERO(&now);
+        if (sched_getaffinity(tid, sizeof(now), &now) == 0 && CPU_EQUAL(&now, &fast)) {
+            continue;
+        }
+        const int rc = sched_setaffinity(tid, sizeof(fast), &fast);
+        if (logged < 12) {
+            ++logged;
+            RT_LOG(RT_TAG_RUNTIME) << "ArmPlayKeepFastCores: thread " << tid << " (" << name << ") to the fastest cores: "
+                                   << (rc == 0 ? "done" : std::strerror(errno)) << std::endl;
+        }
+    }
+    closedir(dir);
+}
+namespace {
 #endif
 #endif
 
