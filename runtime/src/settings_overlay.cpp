@@ -41,6 +41,11 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <mutex>
+#include <vector>
+#if defined(__ANDROID__)
+#include <jni.h>
+#endif
 
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
@@ -87,11 +92,20 @@ const char* GraphicsApiDisplayName() {
 }
 
 bool g_topBarVisible = false;
+#if defined(__ANDROID__)
+// ArmPlay's in-game menu asks for a page of this drawer (ArmPlaySettings.nativeSet("page", ...)).
+int g_armplayDrawerTab = -1;
+#endif
 // The quick panel (2026-10-27): the everyday switches in a strip at the top, without the full menu.
 bool g_quickPanelVisible = false;
 bool g_quickPanelWasVisible = false;
 int g_controllerPort = 0;
+// ArmPlay: with nothing saved, the phone's own resolution (Auto) on Android
+#if defined(__ANDROID__)
+float g_resolutionScale = RuntimeConfigFile::ResolutionMultiplier(0.0f);
+#else
 float g_resolutionScale = RuntimeConfigFile::ResolutionMultiplier(1.0f);
+#endif
 int g_audioVolumePercent = static_cast<int>(std::lround(RuntimeConfigFile::AudioVolume(1.0f) * 100.0f));
 int g_musicVolumePercent = static_cast<int>(std::lround(RuntimeConfigFile::MusicVolume(1.0f) * 100.0f));
 int g_soundEffectsVolumePercent =
@@ -1560,7 +1574,15 @@ void DrawResolutionSettings() {
     };
     const char* resolutionLabel = resolutionIt != kResolutions.end() ? label(*resolutionIt) : TR("Custom");
     if (ui::BeginCombo("Resolution", resolutionLabel)) {
-        for (const auto& resolution : kResolutions) {
+        // ArmPlay: the phone's own resolution sits in the list where its size falls (after 2x when it is 2.5x)
+        u32 phoneW = 0, phoneH = 0;
+        AuroraGetSurfaceSize(&phoneW, &phoneH);
+        const float phoneScale = std::min(phoneW, phoneH) / 480.0f;
+        std::array<ResolutionItem, kResolutions.size()> ordered = kResolutions;
+        std::stable_sort(ordered.begin(), ordered.end(), [&](const ResolutionItem& a, const ResolutionItem& b) {
+            return (a.scale == 0.0f ? phoneScale : a.scale) < (b.scale == 0.0f ? phoneScale : b.scale);
+        });
+        for (const auto& resolution : ordered) {
             const bool selected = std::fabs(resolution.scale - g_resolutionScale) < 0.001f;
             const bool disabled = IsHighFrameRateMode() && IsHighResolutionScale(resolution.scale);
             ImGui::BeginDisabled(disabled);
@@ -2184,6 +2206,13 @@ void DrawSettingsDrawer() {
     }
     static int tab = 0;
     static bool focusContent = false;
+#if defined(__ANDROID__)
+    if (g_armplayDrawerTab >= 0 && g_armplayDrawerTab < kDrawerTabCount) {  // ArmPlay's menu opened a page
+        tab = g_armplayDrawerTab;
+        focusContent = true;
+    }
+    g_armplayDrawerTab = -1;
+#endif
     const ImGuiIO& io = ImGui::GetIO();
 #if defined(__SWITCH__)
     // See ForwardGamepadToImGui: slow frames while the menu is open.
@@ -2813,7 +2842,7 @@ void InitializeRuntimeSettings() noexcept {
     // default (this is why persisted settings like display mode "didn't save": they were never
     // actually being read back, on any launch). SetAndroidFilesDir() has definitely run by the
     // time SDL_main calls this function, so re-read everything from the real config now.
-    g_resolutionScale = RuntimeConfigFile::ResolutionMultiplier(1.0f);
+    g_resolutionScale = RuntimeConfigFile::ResolutionMultiplier(0.0f);  // ArmPlay: the phone's own resolution when nothing is saved
     if (g_resolutionScale > 0.0f && g_resolutionScale < 1.0f) {
         g_resolutionScale = 1.0f;
     }
@@ -2969,10 +2998,17 @@ void HandleEvents(const AuroraEvent* events) noexcept {
     }
 }
 
+#if defined(__ANDROID__)
+void ApplyArmPlaySettings();  // ArmPlay's menu's changes (the end of this file)
+#endif
+
 void Draw() noexcept {
     // Wait for the frame worker's DONE phase: it has replayed the previous frame's ImGui draw lists
     // and started the next ImGui frame, so all overlay callers can now safely issue ImGui commands.
     aurora_wait_for_frame_worker();
+#if defined(__ANDROID__)
+    ApplyArmPlaySettings();  // ArmPlay's menu's changes (the end of this file)
+#endif
     ApplyConfiguredMappings();
     PersistDisplayModeIfChanged();
     UpdateCursorAutoHide();
@@ -3058,3 +3094,242 @@ void NotifyBackendFallback(const char* requested, const char* actual) noexcept {
     }
 }
 } // namespace settings_overlay
+
+#if defined(__ANDROID__)
+// ---------------------------------------------------------------------------------------------
+// ArmPlay: its in-game menu shows these settings with its own rows (com.driftdroid.android.ArmPlaySettings).
+// nativeGet reads them as JSON; nativeSet queues a change, made at the start of the next Draw() on the game's
+// own thread, the way the drawer's widget for it makes it (applied, then saved).
+namespace settings_overlay {
+namespace {
+std::mutex g_armplayMutex;
+std::vector<std::pair<std::string, std::string>> g_armplayPending;
+
+bool ArmBool(const std::string& v) { return v == "1" || v == "true"; }
+int ArmInt(const std::string& v, int lo, int hi) {
+    const long n = std::strtol(v.c_str(), nullptr, 10);
+    return static_cast<int>(std::clamp<long>(n, lo, hi));
+}
+
+void ApplyArmPlaySetting(const std::string& id, const std::string& v) {
+    if (id == "page") {
+        g_armplayDrawerTab = ArmInt(v, 0, kDrawerTabCount - 1);
+        SetTopBarVisible(true);
+    } else if (id == "res") {
+        const float scale = static_cast<float>(std::strtod(v.c_str(), nullptr));
+        for (const auto& item : kResolutions) {
+            if (std::fabs(item.scale - scale) < 0.001f && !(IsHighFrameRateMode() && IsHighResolutionScale(scale))) {
+                SetResolutionScale(item.scale);
+            }
+        }
+    } else if (id == "widescreen") {
+        g_widescreen = ArmBool(v);
+        RuntimeConfigFile::SetWidescreen(g_widescreen);
+        RequestMkwAspectMode(g_widescreen);
+    } else if (id == "brightness" || id == "contrast" || id == "saturation") {
+        LoadPictureSettings();
+        if (id == "brightness") g_picture.brightnessPercent = ArmInt(v, 25, 200);
+        if (id == "contrast") g_picture.contrastPercent = ArmInt(v, 25, 200);
+        if (id == "saturation") g_picture.saturationPercent = ArmInt(v, 0, 200);
+        ApplyPictureSettings(true);
+    } else if (id == "bloomOff") {
+        if (ArmBool(v)) g_disabledPostProcessingPaths |= 0x10u; else g_disabledPostProcessingPaths &= ~0x10u;
+        RuntimeGameGraphicsOptions::SetDisabledPostProcessingPaths(g_disabledPostProcessingPaths);
+        RuntimeConfigFile::SetDisabledPostProcessingPaths(g_disabledPostProcessingPaths);
+    } else if (id == "simpleKarts") {
+        g_lowDetailComputerKarts = ArmBool(v);
+        RuntimeSetLowDetailComputerKarts(g_lowDetailComputerKarts);
+        RuntimeConfigFile::SetLowDetailComputerKarts(g_lowDetailComputerKarts);
+    } else if (id == "fps30") {
+        g_thirtyFpsRaces = ArmBool(v);
+        RuntimeSetThirtyFpsRaces(g_thirtyFpsRaces);
+        RuntimeConfigFile::SetThirtyFpsRaces(g_thirtyFpsRaces);
+    } else if (id == "thermal") {
+        g_thermalAutoQuality = ArmBool(v);
+        ThermalQuality::SetEnabled(g_thermalAutoQuality);
+        RuntimeConfigFile::SetThermalAutoQuality(g_thermalAutoQuality);
+    } else if (id == "showFps") {
+        g_showFps = ArmBool(v);
+        RuntimeConfigFile::SetShowFps(g_showFps);
+    } else if (id == "interp") {
+        g_frameInterpolationMode = ArmInt(v, 0, static_cast<int>(kFrameInterpolationTargetFps.size()) - 1);
+        const uint32_t targetFps = kFrameInterpolationTargetFps[static_cast<size_t>(g_frameInterpolationMode)];
+        aurora_set_frame_interpolation_fps(targetFps);
+        RuntimeConfigFile::SetFrameInterpolationFps(targetFps);
+        LimitResolutionForFrameRate();
+    } else if (id == "copyFilterOff") {
+        g_disableCopyFilter = ArmBool(v);
+        aurora_set_disable_copy_filter(g_disableCopyFilter);
+        RuntimeConfigFile::SetDisableCopyFilter(g_disableCopyFilter);
+    } else if (id == "threadedGx") {
+        g_threadedGx = ArmBool(v);
+        AuroraSetThreadedGx(g_threadedGx);
+        RuntimeConfigFile::SetThreadedGx(g_threadedGx);
+    } else if (id == "fixCharacters") {
+        g_constantMatrixIndexing = ArmBool(v);
+        AuroraSetConstantMatrixIndexing(g_constantMatrixIndexing);
+        RuntimeConfigFile::SetConstantMatrixIndexing(g_constantMatrixIndexing);
+    } else if (id == "fixStretched") {
+        g_vertexRepackChoice = ArmInt(v, 0, static_cast<int>(kVertexRepackConfigValues.size()) - 1);
+        RuntimeConfigFile::SetVertexRepack(kVertexRepackConfigValues[static_cast<size_t>(g_vertexRepackChoice)]);
+    } else if (id == "skipUnready") {
+        g_skipUnreadyPipelines = ArmBool(v);
+        aurora_set_skip_unready_pipelines(g_skipUnreadyPipelines);
+        RuntimeConfigFile::SetSkipUnreadyPipelines(g_skipUnreadyPipelines);
+    } else if (id == "shaderMessage") {
+        g_showShaderCompilation = ArmBool(v);
+        RuntimeConfigFile::SetShowShaderCompilation(g_showShaderCompilation);
+    } else if (id == "mixWorker") {
+        g_audioMixWorker = ArmBool(v);
+        AxDspHle::SetMixWorkerEnabled(g_audioMixWorker);
+        RuntimeConfigFile::SetAudioMixWorker(g_audioMixWorker);
+    } else if (id == "volume") {
+        g_audioVolumePercent = ArmInt(v, 0, 100);
+        const float volume = g_audioVolumePercent / 100.0f;
+        AudioBackend::Instance().SetMasterVolume(volume);
+        RuntimeConfigFile::SetAudioVolume(volume);
+    } else if (id == "music") {
+        g_musicVolumePercent = ArmInt(v, 0, 100);
+        const float volume = g_musicVolumePercent / 100.0f;
+        MusicAttenuation::SetMusicVolume(volume);
+        RuntimeConfigFile::SetMusicVolume(volume);
+    } else if (id == "effects") {
+        g_soundEffectsVolumePercent = ArmInt(v, 0, 100);
+        const float volume = g_soundEffectsVolumePercent / 100.0f;
+        MusicAttenuation::SetSoundEffectsVolume(volume);
+        RuntimeConfigFile::SetSoundEffectsVolume(volume);
+    } else if (id == "uiVolume") {
+        g_uiVolumePercent = ArmInt(v, 0, 100);
+        const float volume = g_uiVolumePercent / 100.0f;
+        MusicAttenuation::SetUiVolume(volume);
+        RuntimeConfigFile::SetUiVolume(volume);
+    } else if (id == "voices") {
+        g_voicesVolumePercent = ArmInt(v, 0, 100);
+        const float volume = g_voicesVolumePercent / 100.0f;
+        MusicAttenuation::SetVoicesVolume(volume);
+        RuntimeConfigFile::SetVoicesVolume(volume);
+    } else if (id == "mute") {
+        g_audioMuted = ArmBool(v);
+        AudioBackend::Instance().SetMuted(g_audioMuted);
+        RuntimeConfigFile::SetAudioMuted(g_audioMuted);
+    } else if (id == "quietForMedia") {
+        g_attenuateMusicWhenMediaPlays = ArmBool(v);
+        MusicAttenuation::SetEnabled(g_attenuateMusicWhenMediaPlays);
+        RuntimeConfigFile::SetAttenuateMusicWhenMediaPlays(g_attenuateMusicWhenMediaPlays);
+    } else if (id == "vibration") {
+        PADSetRumbleEnabled(ArmBool(v) ? TRUE : FALSE);
+        SaveRumbleSetting();
+    } else if (id == "vibrationStrength") {
+        PADSetRumbleStrength(static_cast<u32>(ArmInt(v, 0, 200)));
+        SaveRumbleSetting();
+    } else if (id == "language") {
+        i18n::SaveChoice(v);
+    }
+}
+
+std::string ArmJsonString(const std::string& v) {
+    std::string out = "\"";
+    for (const char c : v) {
+        if (c == '"' || c == '\\') {
+            out += '\\';
+            out += c;
+        } else if (static_cast<unsigned char>(c) < 0x20) {
+            char b[8];
+            std::snprintf(b, sizeof(b), "\\u%04x", c);
+            out += b;
+        } else {
+            out += c;
+        }
+    }
+    return out + "\"";
+}
+
+std::string ArmPlaySettingsJson() {
+    LoadPictureSettings();
+    u32 w = 0, h = 0;
+    AuroraGetSurfaceSize(&w, &h);
+    std::string j = "{";
+    char buf[96];
+    auto num = [&](const char* k, double v) { std::snprintf(buf, sizeof(buf), "\"%s\":%g,", k, v); j += buf; };
+    auto flag = [&](const char* k, bool v) { j += "\""; j += k; j += v ? "\":true," : "\":false,"; };
+    num("res", g_resolutionScale);
+    num("screenLines", std::min(w, h));
+    flag("highFrameRate", IsHighFrameRateMode());
+    flag("widescreen", g_widescreen);
+    num("brightness", g_picture.brightnessPercent);
+    num("contrast", g_picture.contrastPercent);
+    num("saturation", g_picture.saturationPercent);
+    flag("bloomOff", (g_disabledPostProcessingPaths & 0x10u) != 0);
+    flag("simpleKarts", g_lowDetailComputerKarts);
+    flag("fps30", g_thirtyFpsRaces);
+    flag("thermal", g_thermalAutoQuality);
+    flag("showFps", g_showFps);
+    num("interp", g_frameInterpolationMode);
+    flag("copyFilterOff", g_disableCopyFilter);
+    flag("threadedGx", g_threadedGx);
+    flag("fixCharacters", g_constantMatrixIndexing);
+    num("fixStretched", g_vertexRepackChoice);
+    flag("skipUnready", g_skipUnreadyPipelines);
+    flag("shaderMessage", g_showShaderCompilation);
+    flag("mixWorker", g_audioMixWorker);
+    num("volume", g_audioVolumePercent);
+    num("music", g_musicVolumePercent);
+    num("effects", g_soundEffectsVolumePercent);
+    num("uiVolume", g_uiVolumePercent);
+    num("voices", g_voicesVolumePercent);
+    flag("mute", g_audioMuted);
+    flag("quietForMedia", g_attenuateMusicWhenMediaPlays);
+    flag("vibration", PADGetRumbleEnabled() != FALSE);
+    num("vibrationStrength", PADGetRumbleStrength());
+    j += "\"language\":" + ArmJsonString(i18n::SavedChoice()) + ",";
+    j += "\"languageNow\":" + ArmJsonString(i18n::Language()) + ",";
+    j += "\"languages\":[";
+    bool first = true;
+    for (const i18n::LanguageInfo& language : i18n::Languages()) {
+        if (!first) j += ",";
+        first = false;
+        j += "[" + ArmJsonString(language.code) + "," + ArmJsonString(language.nativeName) + "]";
+    }
+    j += "],";
+    j += "\"api\":" + ArmJsonString(GraphicsApiDisplayName()) + ",";
+    const char* adapter = aurora_get_adapter_name();
+    j += "\"gpu\":" + ArmJsonString(adapter != nullptr ? adapter : "") + "}";
+    return j;
+}
+} // namespace
+
+void ApplyArmPlaySettings() {
+    std::vector<std::pair<std::string, std::string>> pending;
+    {
+        std::lock_guard<std::mutex> lock(g_armplayMutex);
+        pending.swap(g_armplayPending);
+    }
+    for (const auto& [id, value] : pending) {
+        ApplyArmPlaySetting(id, value);
+    }
+}
+} // namespace settings_overlay
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_driftdroid_android_ArmPlaySettings_nativeGet(JNIEnv* env, jclass) {
+    std::string json;
+    try {
+        json = settings_overlay::ArmPlaySettingsJson();
+    } catch (...) {
+        json = "{}";
+    }
+    return env->NewStringUTF(json.c_str());
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_driftdroid_android_ArmPlaySettings_nativeSet(JNIEnv* env, jclass, jstring id,
+                                                                                         jstring value) {
+    const char* i = env->GetStringUTFChars(id, nullptr);
+    const char* v = env->GetStringUTFChars(value, nullptr);
+    try {
+        std::lock_guard<std::mutex> lock(settings_overlay::g_armplayMutex);
+        settings_overlay::g_armplayPending.emplace_back(i != nullptr ? i : "", v != nullptr ? v : "");
+    } catch (...) {
+    }
+    if (i != nullptr) env->ReleaseStringUTFChars(id, i);
+    if (v != nullptr) env->ReleaseStringUTFChars(value, v);
+}
+#endif
