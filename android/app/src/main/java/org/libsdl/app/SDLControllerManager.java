@@ -124,12 +124,16 @@ public class SDLControllerManager
         if (Looper.myLooper() == Looper.getMainLooper()) r.run(); else sMain.post(r);
     }
     /** per controller: can it rumble, its RGB lights, and their open session (Android 12+), found on the main thread */
-    static final class Hw { boolean canRumble; ArrayList<Light> lights = new ArrayList<Light>(); LightsManager.LightsSession session; }
+    static final class Hw {
+        boolean found; String name = ""; String desc = ""; int vendor; int product; int buttonMask;
+        ArrayList<InputDevice.MotionRange> axes = new ArrayList<InputDevice.MotionRange>();
+        ArrayList<InputDevice.MotionRange> hats = new ArrayList<InputDevice.MotionRange>();
+        boolean canRumble; ArrayList<Light> lights = new ArrayList<Light>(); LightsManager.LightsSession session;
+    }
     static final java.util.concurrent.ConcurrentHashMap<Integer, Hw> sHw = new java.util.concurrent.ConcurrentHashMap<Integer, Hw>();
     static final java.util.Set<Integer> sHwAsked = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<Integer, Boolean>());
     /** the controller's rumble and lights, or null while they're being found (on the main thread; it's added on SDL's next look) */
     static Hw hardwareOf(final int device_id) {
-        if (Build.VERSION.SDK_INT < 31 /* Android 12.0 (S) */) return new Hw();
         Hw hw = sHw.get(device_id);
         if (hw != null || Looper.myLooper() == Looper.getMainLooper()) return hw != null ? hw : findHardware(device_id);
         if (sHwAsked.add(device_id)) sMain.post(() -> { findHardware(device_id); sHwAsked.remove(device_id); });
@@ -139,6 +143,22 @@ public class SDLControllerManager
         Hw hw = new Hw();
         try {
             InputDevice d = InputDevice.getDevice(device_id);
+            if (d != null) {
+                hw.name = d.getName();
+                hw.desc = mJoystickHandler.getJoystickDescriptor(d);
+                hw.vendor = mJoystickHandler.getVendorId(d);
+                hw.product = mJoystickHandler.getProductId(d);
+                hw.buttonMask = mJoystickHandler.getButtonMask(d);
+                List<InputDevice.MotionRange> ranges = d.getMotionRanges();
+                Collections.sort(ranges, new SDLJoystickHandler.RangeComparator());
+                for (InputDevice.MotionRange range : ranges) {
+                    if ((range.getSource() & InputDevice.SOURCE_CLASS_JOYSTICK) != 0) {
+                        if (range.getAxis() == MotionEvent.AXIS_HAT_X || range.getAxis() == MotionEvent.AXIS_HAT_Y) hw.hats.add(range);
+                        else hw.axes.add(range);
+                    }
+                }
+                hw.found = true;
+            }
             if (d != null && Build.VERSION.SDK_INT >= 31) {
                 hw.canRumble = d.getVibratorManager().getVibratorIds().length > 0;
                 LightsManager lightsManager = d.getLightsManager();
@@ -150,7 +170,7 @@ public class SDLControllerManager
         } catch (Exception e) {
             Log.w("SDL", "controller " + device_id + ": " + e);
         }
-        sHw.put(device_id, hw);
+        if (hw.found) sHw.put(device_id, hw);          // (not found yet: asked again on SDL's next look)
         return hw;
     }
 
@@ -262,46 +282,27 @@ class SDLJoystickHandler {
             if (SDLControllerManager.isDeviceSDLJoystick(device_id)) {
                 SDLJoystick joystick = getJoystick(device_id);
                 if (joystick == null) {
-                    // ArmPlay: its rumble and lights are found on the main thread first (SDLControllerManager.hardwareOf); until then
-                    // it's left for SDL's next look
+                    // ArmPlay: everything about it is found on the main thread first (SDLControllerManager.hardwareOf: its buttons and
+                    // its rumble and lights are each a Binder call); until then it's left for SDL's next look
                     SDLControllerManager.Hw hw = SDLControllerManager.hardwareOf(device_id);
-                    if (hw == null) continue;
-                    InputDevice joystickDevice = InputDevice.getDevice(device_id);
-                    if (joystickDevice == null) continue;
+                    if (hw == null || !hw.found) continue;
                     joystick = new SDLJoystick();
                     joystick.device_id = device_id;
-                    joystick.name = joystickDevice.getName();
-                    joystick.desc = getJoystickDescriptor(joystickDevice);
-                    joystick.axes = new ArrayList<InputDevice.MotionRange>();
-                    joystick.hats = new ArrayList<InputDevice.MotionRange>();
-                    joystick.lights = new ArrayList<Light>();
-
-                    List<InputDevice.MotionRange> ranges = joystickDevice.getMotionRanges();
-                    Collections.sort(ranges, new RangeComparator());
-                    for (InputDevice.MotionRange range : ranges) {
-                        if ((range.getSource() & InputDevice.SOURCE_CLASS_JOYSTICK) != 0) {
-                            if (range.getAxis() == MotionEvent.AXIS_HAT_X || range.getAxis() == MotionEvent.AXIS_HAT_Y) {
-                                joystick.hats.add(range);
-                            } else {
-                                joystick.axes.add(range);
-                            }
-                        }
-                    }
-
-                    boolean can_rumble = hw.canRumble;
+                    joystick.name = hw.name;
+                    joystick.desc = hw.desc;
+                    joystick.axes = new ArrayList<InputDevice.MotionRange>(hw.axes);
+                    joystick.hats = new ArrayList<InputDevice.MotionRange>(hw.hats);
+                    joystick.lights = new ArrayList<Light>(hw.lights);
                     boolean has_rgb_led = false;
-                    if (Build.VERSION.SDK_INT >= 31 /* Android 12.0 (S) */) {
-                        joystick.lights.addAll(hw.lights);
-                        if (!joystick.lights.isEmpty() && hw.session != null) {
-                            joystick.lightsSession = hw.session;
-                            has_rgb_led = true;
-                        }
+                    if (!joystick.lights.isEmpty() && hw.session != null) {
+                        joystick.lightsSession = hw.session;
+                        has_rgb_led = true;
                     }
 
                     mJoysticks.add(joystick);
                     SDLControllerManager.nativeAddJoystick(joystick.device_id, joystick.name, joystick.desc,
-                            getVendorId(joystickDevice), getProductId(joystickDevice),
-                            getButtonMask(joystickDevice), joystick.axes.size(), getAxisMask(joystick.axes), joystick.hats.size()/2, can_rumble, has_rgb_led);
+                            hw.vendor, hw.product, hw.buttonMask, joystick.axes.size(), getAxisMask(joystick.axes), joystick.hats.size()/2,
+                            hw.canRumble, has_rgb_led);
                 }
             }
         }

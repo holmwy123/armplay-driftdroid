@@ -1,3 +1,6 @@
+#if defined(__ANDROID__)
+#include <android/log.h>
+#endif
 #include "hle_stubs.h"
 #include "memory.h"
 #include "hle/controller_status_contract.h"
@@ -144,12 +147,22 @@ extern "C" void WPADControlMotor_HLE(uint32_t chan, uint32_t command)
 {
     // The emulated Wii Wheel rumbles the player's real controller (WPAD_MOTOR_STOP/RUMBLE are
     // PAD_MOTOR_STOP/RUMBLE).
+#if defined(__ANDROID__)
+    {
+        static int seen = 0;
+        if (seen < 6) { ++seen; __android_log_print(ANDROID_LOG_INFO, "WiiCompiled", "rumble: game asks player %u motor %u (connected %d)", chan + 1, command,
+                                                     WiiRemoteInput::RemoteConnected(chan) ? 1 : 0); }          // (TEMP: rumble check)
+    }
+#endif
     if (WiiRemoteInput::RemoteConnected(chan)) {
         // (ArmPlay: each Classic Controller player's own; only when it changes: the game repeats the same command every frame)
         static uint32_t last[4] = {2, 2, 2, 2};
         const uint32_t on = command != 0 ? 1u : 0u;
         if (chan < 4 && last[chan] != on) {
             last[chan] = on;
+#if defined(__ANDROID__)
+            __android_log_print(ANDROID_LOG_INFO, "WiiCompiled", "rumble: player %u %s", chan + 1, on != 0 ? "on" : "off");          // (TEMP: rumble check)
+#endif
             PADControlMotor(chan, on != 0 ? PAD_MOTOR_RUMBLE : PAD_MOTOR_STOP);
         }
     }
