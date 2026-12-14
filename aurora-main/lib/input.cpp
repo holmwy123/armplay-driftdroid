@@ -405,6 +405,39 @@ void ensure_player_index(GameController& controller) noexcept {
     claim(false);
   }
 }
+#if defined(__ANDROID__)
+// ArmPlay: the on-screen touch controls (a virtual gamepad, WiiCompiled Touch Controls) are player one only while no real
+// controller is there. A controller connected after the touch controls were used took player two (the touch controls kept one),
+// and it didn't move the player's kart. Now a real controller takes player one when it's free or held by the touch controls,
+// and the touch controls are player one again once no real controller has it. They never take another port.
+bool is_touch_controls(const GameController& controller) {
+  const char* name = SDL_GetGamepadName(controller.m_controller);
+  return name != nullptr && std::string_view(name) == "WiiCompiled Touch Controls";
+}
+void place_touch_controls() noexcept {
+  GameController* touch = nullptr;
+  GameController* realOnOne = nullptr;
+  GameController* firstReal = nullptr;          // (the real controller with the lowest port, an unassigned one last)
+  const auto rank = [](const GameController& c) {
+    const int32_t p = effective_player_index(c);
+    return p >= 0 ? p : PAD_MAX_CONTROLLERS;
+  };
+  for (auto& [instance, controller] : g_GameControllers) {
+    if (is_touch_controls(controller)) {
+      touch = &controller;
+      continue;
+    }
+    if (effective_player_index(controller) == 0) realOnOne = &controller;
+    if (firstReal == nullptr || rank(controller) < rank(*firstReal)) firstReal = &controller;
+  }
+  if (realOnOne == nullptr && firstReal != nullptr) {
+    if (touch != nullptr) assign_player_index(*touch, -1);
+    assign_player_index(*firstReal, 0);
+    realOnOne = firstReal;
+  }
+  if (touch != nullptr) assign_player_index(*touch, realOnOne != nullptr ? -1 : 0);
+}
+#endif
 } // namespace
 
 GameController* get_controller_for_player(uint32_t player) noexcept {
@@ -470,6 +503,9 @@ SDL_JoystickID add_controller(SDL_JoystickID which) noexcept {
     g_GameControllers[instance] = controller;
     ensure_player_index(g_GameControllers[instance]);
     apply_port_preferences();
+#if defined(__ANDROID__)
+    place_touch_controls();
+#endif
 #if defined(SDL_PLATFORM_MACOS)
     // First-use convenience only: never override a saved assignment or None.
     if (g_portPreferences[0].state == PortPreferenceState::Unset) {
@@ -517,6 +553,9 @@ void remove_controller(Uint32 instance) noexcept {
     SDL_CloseGamepad(it->second.m_controller);
     g_GameControllers.erase(it);
     apply_port_preferences();
+#if defined(__ANDROID__)
+    place_touch_controls();
+#endif
   }
 }
 
