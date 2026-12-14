@@ -257,6 +257,13 @@ jobs:
           for d in deps/*-src; do cp -a "$d" pack/src/deps/; done
           find pack/src -name .git -prune -exec rm -rf {} +
           git rev-parse HEAD > pack/src/SOURCE_COMMIT
+          # DriftDroid's own Android profile (from its released builder, the one its builds are made with): the phone builds with it
+          # and with the hot-functions-first layout (runtime/tools/symbol_order.txt), as DriftDroid's releases are. Counters and
+          # function names only, no game code.
+          curl -sSL -o /tmp/ddb.zip https://github.com/dorPXP/driftdroid/releases/download/v1.4.1/DriftDroid-Builder-1.4.1-linux.zip
+          unzip -p /tmp/ddb.zip DriftDroidBuilder/toolkit/pgo/android-2026-10-01.profdata > pack/src/runtime/tools/android-pgo.profdata
+          ls -la pack/src/runtime/tools/android-pgo.profdata runtime/tools/symbol_order.txt
+          rm -f /tmp/ddb.zip
           du -sh pack/src pack/src/deps/* | sort -h | tail -15
           tar -C pack -czf wii-engine-sources.tar.gz src
           ls -la wii-engine-sources.tar.gz
