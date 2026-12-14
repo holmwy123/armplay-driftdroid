@@ -467,10 +467,33 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
     }
     const float frameHalf = screenHalf * (MkwDynamicAspect::kEggRecordWidth169 / canvas);
     const float reach = screenHalf + 2.0f;
-    const float edge = frameHalf - 1.0f;
+    // ArmPlay: a pane counts as reaching the 16:9 edge within 3 units (was 1): thin lines under the menus' text bars stop a hair short
+    const float edge = frameHalf - 3.0f;
 
     const float left = scaleX * baseX + transX;
     const float right = scaleX * (baseX + width) + transX;
+#if defined(__ANDROID__)
+    // ArmPlay (TEMP-WIDEN): panes near a 16:9 edge that aren't widened, into WiiCompiled/armplay_widen.txt (each name once), to find the
+    // ones that stop short (a thin black line under the "karts only" text bar, 2026-12-14)
+    const auto widenNote = [&](const char* why) {
+        static int lines = 0;
+        if (lines >= 300) return;
+        char name[17] = {};
+        for (int i = 0; i < 16; ++i) name[i] = static_cast<char>(Memory::Read8(pic + 0xBC + i));
+        static std::vector<std::string> seen;
+        const std::string tag = std::string(name) + ":" + why;
+        if (std::find(seen.begin(), seen.end(), tag) != seen.end()) return;
+        seen.push_back(tag);
+        ++lines;
+        static const std::string path = (RuntimeConfigFile::ApplicationDataDirectory() / "armplay_widen.txt").string();
+        if (FILE* f = std::fopen(path.c_str(), lines == 1 ? "w" : "a")) {
+            std::fprintf(f, "%-16s %-10s left %.1f right %.1f frame %.1f scale %.3f h %.1f\n", name, why, left, right, frameHalf, scaleX,
+                         Memory::ReadFloat32(pic + 0x50));
+            std::fclose(f);
+        }
+    };
+    if ((right < edge && right > edge - 14.0f) || (left > -edge && left < -edge + 14.0f)) widenNote("short");
+#endif
     float extraLeft = 0.0f;
     float extraRight = 0.0f;
     if (left <= -edge && left + reach >= 0.0f) {
@@ -493,6 +516,9 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
     const uint8_t previous = Memory::Read8(pic + 0xD7);
     Memory::Write8(pic + 0xD7, key);
     if (key != previous) {
+#if defined(__ANDROID__)
+        widenNote("moving");
+#endif
         return widen;
     }
 
