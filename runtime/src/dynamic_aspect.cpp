@@ -482,6 +482,12 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
     if (!(extraLeft + extraRight > 0.0f)) {
         return widen;
     }
+    // During a race the HUD on the sides is moved out to the screen edges (ControlLoader_LoadVariant
+    // above), so its small pictures (the item box's frame and shine) now reach past the 16:9 frame
+    // and would be smeared out to the edge. Only wide pictures (bars, backdrops) are widened then.
+    if (Memory::Read32(MKW_GADDR(809BD730)) != 0 && right - left < frameHalf) {
+        return widen;
+    }
     // Only a pane that stood at the same place last frame.
     const uint8_t key = static_cast<uint8_t>(static_cast<int32_t>(left + right + left) & 0xFF);
     const uint8_t previous = Memory::Read8(pic + 0xD7);

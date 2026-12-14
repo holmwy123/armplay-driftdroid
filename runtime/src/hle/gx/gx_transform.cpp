@@ -92,26 +92,7 @@ PPC_NATIVE_OVERRIDE_VOID(801734e0, GX__SetScissorBoxOffset_801734e0, (int32_t xo
 // Scissor
 // ============================================================================
 
-#ifdef __ANDROID__
-#include <android/log.h>
-#endif
 extern "C" void GX__SetScissor_80173430(uint32_t l, uint32_t t, uint32_t w, uint32_t h) {
-#ifdef __ANDROID__
-    {   // ArmPlay temporary: distinct scissor boxes and who sets them.
-        static uint32_t seen[64][5];
-        static int count = 0;
-        const CpuContext* c = TryGetCpuContext();
-        const uint32_t lr = c ? c->lr : 0u;
-        bool found = false;
-        for (int i = 0; i < count; ++i) {
-            if (seen[i][0] == l && seen[i][1] == t && seen[i][2] == w && seen[i][3] == h && seen[i][4] == lr) { found = true; break; }
-        }
-        if (!found && count < 64) {
-            seen[count][0] = l; seen[count][1] = t; seen[count][2] = w; seen[count][3] = h; seen[count][4] = lr; ++count;
-            __android_log_print(ANDROID_LOG_INFO, "ArmPlayScissor", "scissor %u %u %u %u lr=%08x", l, t, w, h, lr);
-        }
-    }
-#endif
     g_scissorLeft=(int32_t)l; g_scissorTop=(int32_t)t; g_scissorWidth=(int32_t)w; g_scissorHeight=(int32_t)h;
     try { uint32_t gd=Memory::Read32(kGXDataPtrAddr); if(gd){
         uint32_t r148=Memory::Read32(gd+0x148), r14c=Memory::Read32(gd+0x14c);
