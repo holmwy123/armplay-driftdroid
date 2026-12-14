@@ -27,6 +27,7 @@
 #include <vector>
 
 #if defined(__ANDROID__)
+extern "C" void ArmPlayKeepFastCores() noexcept;  // main.cpp
 #include <android/log.h>
 #include <dirent.h>
 #include <dlfcn.h>
@@ -788,6 +789,15 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
     // (ArmPlay 2026-12-14: the fastest-cores experiments that ran here are out again: holding the cores every frame and turning
     // the frame hint session off made it worse, down to 30 FPS in the pause menu)
 #if defined(__ANDROID__)
+    {
+        // ArmPlay: the game's threads back on the fastest cores every 2 s or so (main.cpp, ArmPlayKeepFastCores): the start-up pin
+        // doesn't hold when ArmPlay starts the game (measured 2026-12-14: allowed on every core, the game thread 85% busy against
+        // about 60% on the fastest ones), as ArmPlay's own emulators also move theirs a little after they start
+        static uint32_t pinFrames = 0;
+        if ((pinFrames++ % 120) == 30) {
+            ArmPlayKeepFastCores();
+        }
+    }
     {
         // ArmPlay (TEMP-FPS 2026-12-14): every second with a dropped frame goes to WiiCompiled/armplay_fps.txt (time, frames in that
         // second, the longest gap between two frames), and a line a minute says how many seconds had all 60, for checking whether
