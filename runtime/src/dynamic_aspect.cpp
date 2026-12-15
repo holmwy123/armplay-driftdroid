@@ -813,15 +813,39 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
                 }
                 return true;
             };
+            // A bar that stops at the frame carries on with its plain part: the nearest column inside the frame where the bar is the same
+            // across (its stripes alone), not the column at the frame, which can run through the end of a pattern (the faded checker in
+            // the top bar's corner) or the bar's end marks (the dark bits under the top bar), and smeared out those made lines
+            const auto plainColumn = [&](float edgeX, float inwardSign) {
+                if (texel > 0.0f && texW > 0 && texH > 0) {
+                    const float available = std::fabs(edgeX - (inwardSign > 0 ? R : L)) / texel;
+                    for (int k = 2; static_cast<float>(k + 8) < available && k < 320; ++k) {
+                        bool plain = true;
+                        for (int r = 0; r < 12 && plain; ++r) {
+                            const float vr = (static_cast<float>(r) + 0.5f) / 12.0f;
+                            uint8_t a[4];
+                            if (!texelAtX(edgeX + inwardSign * (static_cast<float>(k) + 0.5f) * texel, vr, a)) { plain = false; break; }
+                            for (int i = 1; i < 6 && plain; ++i) {
+                                uint8_t b[4];
+                                if (!texelAtX(edgeX + inwardSign * (static_cast<float>(k + i) + 0.5f) * texel, vr, b)) { plain = false; break; }
+                                for (int c = 0; c < 4; ++c) if (std::abs(static_cast<int>(a[c]) - static_cast<int>(b[c])) > 12) { plain = false; break; }
+                            }
+                        }
+                        if (plain) return edgeX + inwardSign * (static_cast<float>(k) + 3.0f) * texel;
+                    }
+                }
+                return edgeX + inwardSign * inward;          // (no plain part found: a little inside, as before)
+            };
+            (void)repeatOut;          // (a repeating piece: kept for later, not used: a plain carry-on looked right, 2026-12-14 mockup)
             add(mainL, mainR, 0.0f, 0.0f, false);
-            // (past a picture's own edge: its last texel column, no overlap; from the frame: a column from a little inside, over the seam)
-            if (colLeft && (ownL || !repeatOut(mainL, -1.0f, L - extraLeft))) {
+            // (past a picture's own edge: its last texel column, no overlap; from the frame: its plain column, over the last few units)
+            if (colLeft) {
                 if (ownL) add(L - extraLeft, mainL, mainL + 0.5f * texelU, mainL + 0.5f * texelU, true);
-                else add(L - extraLeft, mainL + overlap, mainL + inward, mainL + inward, true);
+                else { const float c = plainColumn(mainL, 1.0f); add(L - extraLeft, mainL + overlap, c, c, true); }
             }
-            if (colRight && (ownR || !repeatOut(mainR, 1.0f, R + extraRight))) {
+            if (colRight) {
                 if (ownR) add(mainR, R + extraRight, mainR - 0.5f * texelU, mainR - 0.5f * texelU, true);
-                else add(mainR - overlap, R + extraRight, mainR - inward, mainR - inward, true);
+                else { const float c = plainColumn(mainR, -1.0f); add(mainR - overlap, R + extraRight, c, c, true); }
             }
             widen.texCoords = texCoords;
             widen.texSets = sets;
