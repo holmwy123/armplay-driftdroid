@@ -3392,6 +3392,30 @@ extern "C" JNIEXPORT void JNICALL Java_com_driftdroid_android_ArmPlaySettings_na
     }
 }
 
+// ArmPlay: bytes of the game's memory, for ArmPlay's game details (GameWatch: Discord lines, the race board, party challenges),
+// as its emulators give them: regions (Wii addresses and lengths) one after another. Only MEM1 / MEM2; anything else reads as 0.
+// A copy taken now, a few hundred bytes, read while the game runs (as Dolphin's watch does)
+extern "C" JNIEXPORT jbyteArray JNICALL Java_com_driftdroid_android_ArmPlaySettings_nativeRead(JNIEnv* env, jclass, jintArray addrs, jintArray lens) {
+    if (addrs == nullptr || lens == nullptr) return nullptr;
+    const jsize n = std::min(env->GetArrayLength(addrs), env->GetArrayLength(lens));
+    std::vector<jint> a(static_cast<size_t>(n)), l(static_cast<size_t>(n));
+    env->GetIntArrayRegion(addrs, 0, n, a.data());
+    env->GetIntArrayRegion(lens, 0, n, l.data());
+    std::vector<jbyte> out;
+    for (jsize i = 0; i < n; ++i) {
+        const uint32_t base = static_cast<uint32_t>(a[static_cast<size_t>(i)]);
+        const uint32_t len = static_cast<uint32_t>(std::clamp<jint>(l[static_cast<size_t>(i)], 0, 4096));
+        for (uint32_t k = 0; k < len && out.size() < 65536; ++k) {
+            const uint32_t at = base + k;
+            const bool ok = (at >= 0x80000000u && at < 0x81800000u) || (at >= 0x90000000u && at < 0x94000000u);
+            out.push_back(ok ? static_cast<jbyte>(Memory::Read8(at)) : 0);
+        }
+    }
+    jbyteArray arr = env->NewByteArray(static_cast<jsize>(out.size()));
+    if (arr != nullptr && !out.empty()) env->SetByteArrayRegion(arr, 0, static_cast<jsize>(out.size()), out.data());
+    return arr;
+}
+
 uint32_t ArmPlayRumbleBits() noexcept;  // hle/input/wpad.cpp
 // the game's rumble per player (bit 0 = player 1), for ArmPlay to buzz the phone when the controller has no motor
 extern "C" JNIEXPORT jint JNICALL Java_com_driftdroid_android_ArmPlaySettings_nativeRumble(JNIEnv*, jclass) {

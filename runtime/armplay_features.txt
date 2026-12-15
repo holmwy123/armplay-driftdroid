@@ -43,3 +43,4 @@ trickDown
 awardSlide
 lHoldLog
 trickShortTap
+gameRead
