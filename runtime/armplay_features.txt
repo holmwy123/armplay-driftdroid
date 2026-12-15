@@ -49,3 +49,4 @@ awardOffScreen
 itemHoldSteady
 itemHoldInstant
 slideLog
+awardShownOnly

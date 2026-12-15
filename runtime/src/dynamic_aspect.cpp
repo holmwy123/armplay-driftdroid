@@ -1060,9 +1060,15 @@ static void ArmPlayLoadPaneMtx(CpuContext* ctx, bool textBox) {
             static uint32_t seenGen = 0;
             if (seenGen != g_armplayAwardGen) { seen.clear(); seenGen = g_armplayAwardGen; }
             const float rel = m[0][3] - x;
-            auto it = seen.try_emplace(root, Seen{rel, -1e9f}).first;
-            it->second.minRel = std::min(it->second.minRel, rel);
-            const float u = x + it->second.minRel;
+            // only pieces that show count for where the layout starts: the cup award's rows keep pieces at alpha 0 (a separator line
+            // and the character icon, far left of the row) until the row has slid in, and counting them kept the rows' leftmost inside
+            // the frame, so nothing moved (2026-12-15 log: "line" 0.93 frame halves left of the row's root)
+            bool shows = true;
+            for (uint32_t q = pane, i = 0; q != 0 && i < 64; q = Memory::Read32(q + 0x0Cu), ++i)
+                if (Memory::Read8(q + 0xB8u) == 0) { shows = false; break; }
+            auto it = seen.try_emplace(root, Seen{1e9f, -1e9f}).first;
+            if (shows) it->second.minRel = std::min(it->second.minRel, rel);
+            const float u = x + (it->second.minRel < 1e8f ? it->second.minRel : rel);
             it->second.maxU = std::max(it->second.maxU, u);
             const float edge = frameHalf;
             const float knee = edge - 0.3f * frameHalf;
@@ -1084,8 +1090,8 @@ static void ArmPlayLoadPaneMtx(CpuContext* ctx, bool textBox) {
                     ++lines;
                     static const std::string path = (RuntimeConfigFile::ApplicationDataDirectory() / "armplay_slide.txt").string();
                     if (FILE* f = std::fopen(path.c_str(), lines == 1 ? "w" : "a")) {
-                        std::fprintf(f, "gen %u root %-16s piece %-16s rootX %.3f pieceX %.3f leftmost %.3f maxLeftmost %.3f screen %.3f add %.3f\n", g_armplayAwardGen, rn, pn,
-                                     x / frameHalf, (m[0][3] - add) / frameHalf, u / frameHalf, it->second.maxU / frameHalf, screenHalf / frameHalf, add / frameHalf);
+                        std::fprintf(f, "gen %u root %-16s piece %-16s rootX %.3f pieceX %.3f leftmost %.3f maxLeftmost %.3f screen %.3f add %.3f shows %d\n", g_armplayAwardGen, rn, pn,
+                                     x / frameHalf, (m[0][3] - add) / frameHalf, u / frameHalf, it->second.maxU / frameHalf, screenHalf / frameHalf, add / frameHalf, shows ? 1 : 0);
                         std::fclose(f);
                     }
                 }
