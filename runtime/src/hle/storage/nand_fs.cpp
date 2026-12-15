@@ -201,6 +201,31 @@ static const RiivolutionSaveRedirect& GetRiivolutionSaveRedirect() {
         g_riivolutionSaveRedirect.hostDirectory = redirect->hostDirectory.string();
         // Riivolution creates the redirect folder if it does not exist.
         CreateDirectoryPath(g_riivolutionSaveRedirect.hostDirectory);
+#if defined(__ANDROID__)
+        // ArmPlay: Retro Rewind keeps a save of its own, apart from Mario Kart Wii's (recompiled and Dolphin): it isn't started from a
+        // copy of the game's save (the pack asks for one, as Dolphin does), so it begins with its own new license. A save that was
+        // copied before this (the game's license showing in Retro Rewind, 2026-12-15) is set aside once, not deleted:
+        // rksys.dat -> rksys.dat.copied-from-mario-kart-wii, so Retro Rewind starts fresh
+        g_riivolutionSaveRedirect.clone = false;
+        {
+            const std::filesystem::path dir(g_riivolutionSaveRedirect.hostDirectory);
+            const std::filesystem::path marker = dir / ".armplay_own_save";
+            std::error_code ec;
+            if (!std::filesystem::exists(marker, ec)) {
+                const std::filesystem::path save = dir / "rksys.dat";
+                if (std::filesystem::exists(save, ec)) {
+                    std::filesystem::path aside = dir / "rksys.dat.copied-from-mario-kart-wii";
+                    for (int n = 2; std::filesystem::exists(aside, ec) && n < 100; ++n)
+                        aside = dir / ("rksys.dat.copied-from-mario-kart-wii." + std::to_string(n));
+                    std::filesystem::rename(save, aside, ec);
+                }
+                if (FILE* f = std::fopen(marker.string().c_str(), "w")) {
+                    std::fputs("Retro Rewind's own save (not a copy of Mario Kart Wii's)\n", f);
+                    std::fclose(f);
+                }
+            }
+        }
+#endif
     });
 
     return g_riivolutionSaveRedirect;
