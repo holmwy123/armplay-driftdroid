@@ -53,3 +53,4 @@ awardShownOnly
 minusIsGame
 slideLog2
 awardStillOff
+edgeLog2
