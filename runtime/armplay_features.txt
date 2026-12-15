@@ -42,3 +42,4 @@ awardCutInside
 trickDown
 awardSlide
 lHoldLog
+trickShortTap

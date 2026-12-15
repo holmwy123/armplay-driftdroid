@@ -115,14 +115,17 @@ long long NowMs() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-// The trick R taps: left / right a side trick, anything else D-pad down. Down, not up, for the stick centred or forward: every
-// D-pad direction is a trick in the air with the same boost, but up on the ground is a bike's wheelie, and an R that landed before
-// its tap (a short hop, holding forward to drift) made the bike wheelie
+// The trick R taps, the way the left stick points: left / right a side trick, pulled back the backward one, centred or forward
+// the forward one (the direction changes how the kart lands, so each is kept). Up on the ground is a bike's wheelie: the tap is
+// short and early (see tapAt), over while the hop is still in the air, so a drift held forward doesn't wheelie
 uint16_t StickDirection(int x, int y) {
-    if (x * x + y * y >= 38 * 38 && std::abs(x) >= std::abs(y)) {
+    if (x * x + y * y < 38 * 38) {
+        return PAD_BUTTON_UP;
+    }
+    if (std::abs(x) >= std::abs(y)) {
         return x > 0 ? PAD_BUTTON_RIGHT : PAD_BUTTON_LEFT;
     }
-    return PAD_BUTTON_DOWN;
+    return y < 0 ? PAD_BUTTON_DOWN : PAD_BUTTON_UP;
 }
 
 void ApplyArmPlayTricks(PADStatus* statuses) {
@@ -145,7 +148,7 @@ void ApplyArmPlayTricks(PADStatus* statuses) {
         }
         const bool rDown = (pad.button & PAD_TRIGGER_R) != 0;
         if (rDown && !t.rWasDown) {
-            t.tapAt = now + 70;  // while the hop is in the air
+            t.tapAt = now + 34;  // (2 frames after R: the hop is in the air; the game takes a trick from one frame of the D-pad)
         }
         t.rWasDown = rDown;
         const int rx = pad.substickX;
@@ -161,7 +164,7 @@ void ApplyArmPlayTricks(PADStatus* statuses) {
         }
         if (t.tapAt >= 0 && now >= t.tapAt) {
             t.tapButtons = StickDirection(pad.stickX, pad.stickY);
-            t.tapUntil = now + 110;
+            t.tapUntil = now + 34;  // (2 frames: over 4 frames after R, before a hop lands; it was 110 ms, and its end on the ground wheelied)
             t.tapAt = -1;
         }
         if (now < t.tapUntil) {
