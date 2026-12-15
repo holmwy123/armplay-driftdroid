@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <limits>
 #include <cstring>
 #include <unordered_map>
 #include "aurora_events.h"
@@ -853,18 +854,45 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
                         if (plain) return edgeX + inwardSign * (static_cast<float>(k) + 3.0f) * texel;
                     }
                 }
-                return edgeX + inwardSign * inward;          // (no plain part found: a little inside, as before)
+                // no plain part: carrying a column on would smear the picture's detail out to the edge (stretched-looking streaks).
+                // The picture is left as the game draws it (user: nothing stretched that distorts the picture, 2026-12-15)
+                return std::numeric_limits<float>::quiet_NaN();
             };
+            // the picture's own last few texels at its edge are alike (a plain end): its last column can be carried on without streaks
+            const auto plainEnd = [&](float edgeX, float inwardSign) {
+                if (!(texel > 0.0f) || texW <= 0 || texH <= 0) return true;          // (not readable: as before)
+                for (int r = 0; r < 12; ++r) {
+                    const float vr = (static_cast<float>(r) + 0.5f) / 12.0f;
+                    uint8_t a[4];
+                    if (!texelAtX(edgeX + inwardSign * 0.5f * texel, vr, a)) return true;
+                    for (int i = 1; i < 6; ++i) {
+                        uint8_t b[4];
+                        if (!texelAtX(edgeX + inwardSign * (static_cast<float>(i) + 0.5f) * texel, vr, b)) break;
+                        for (int c = 0; c < 4; ++c) if (std::abs(static_cast<int>(a[c]) - static_cast<int>(b[c])) > 24) return false;
+                    }
+                }
+                return true;
+            };
+            const float colL = colLeft && !ownL ? plainColumn(mainL, 1.0f) : 0.0f;
+            const float colR = colRight && !ownR ? plainColumn(mainR, -1.0f) : 0.0f;
+            if (std::isnan(colL) || std::isnan(colR) || (colLeft && ownL && !plainEnd(L, 1.0f)) || (colRight && ownR && !plainEnd(R, -1.0f))) {
+#if defined(__ANDROID__)
+                edgeNote("nosmear", colLeft ? 1 : 0, colRight ? 1 : 0);
+#endif
+                EdgeWiden none;
+                none.wholeWidth = widen.wholeWidth;
+                return none;
+            }
             (void)repeatOut;          // (a repeating piece: kept for later, not used: a plain carry-on looked right, 2026-12-14 mockup)
             add(mainL, mainR, 0.0f, 0.0f, false);
             // (past a picture's own edge: its last texel column, no overlap; from the frame: its plain column, over the last few units)
             if (colLeft) {
                 if (ownL) add(L - extraLeft, mainL, mainL + 0.5f * texelU, mainL + 0.5f * texelU, true);
-                else { const float c = plainColumn(mainL, 1.0f); add(L - extraLeft, mainL + overlap, c, c, true); }
+                else add(L - extraLeft, mainL + overlap, colL, colL, true);
             }
             if (colRight) {
                 if (ownR) add(mainR, R + extraRight, mainR - 0.5f * texelU, mainR - 0.5f * texelU, true);
-                else { const float c = plainColumn(mainR, -1.0f); add(mainR - overlap, R + extraRight, c, c, true); }
+                else add(mainR - overlap, R + extraRight, colR, colR, true);
             }
             widen.texCoords = texCoords;
             widen.texSets = sets;
