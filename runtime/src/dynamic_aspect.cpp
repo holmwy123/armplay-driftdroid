@@ -361,6 +361,24 @@ extern "C" void ControlLoader_LoadVariant_HLE_805c33a8(CpuContext* ctx)
     const uint32_t screens = screensRead >= 1u && screensRead <= 4u ? screensRead : 1u;
     const MenuWide menuRule = named ? MenuWideRule(layout) : MenuWide::Keep;
 
+#if defined(__ANDROID__)
+    // ArmPlay (TEMP-AWARD): each layout's controls as they're placed on a screen wider than 16:9, into WiiCompiled/armplay_variants.txt
+    // (each layout and x once, 400 lines), to find the cup award screen's standings that slide in from past the 16:9 frame (2026-12-14)
+    if (wide > 1.02f) {
+        static int lines = 0;
+        static std::vector<std::string> seen;
+        const std::string tag = std::string(named ? layout : "?") + ":" + std::to_string(static_cast<int>(position[0]));
+        if (lines < 400 && std::find(seen.begin(), seen.end(), tag) == seen.end()) {
+            seen.push_back(tag);
+            ++lines;
+            static const std::string path = (RuntimeConfigFile::ApplicationDataDirectory() / "armplay_variants.txt").string();
+            if (FILE* f = std::fopen(path.c_str(), lines == 1 ? "w" : "a")) {
+                std::fprintf(f, "%-28s race %d screens %u x %.1f y %.1f\n", named ? layout : "?", inRace ? 1 : 0, screens, position[0], position[1]);
+                std::fclose(f);
+            }
+        }
+    }
+#endif
     if (wide > 1.02f && menuRule == MenuWide::Stretch) {
         // Black backdrops (fades, pause and message backgrounds): stretched to the full width.
         position[0] *= wide;
