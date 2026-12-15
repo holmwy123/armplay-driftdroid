@@ -1,5 +1,6 @@
 // gx_transform.cpp - Viewport, Projection, and Matrix Functions
 #include <algorithm>
+#include <cmath>
 #include "isa/big_endian.h"
 #include "gx_internal.h"
 
@@ -99,9 +100,13 @@ PPC_NATIVE_OVERRIDE_VOID(801734e0, GX__SetScissorBoxOffset_801734e0, (int32_t xo
 extern bool g_armplayAwardClip;
 float ArmPlayFrameRightFraction();
 extern "C" int g_armplayProjOrtho;
+extern "C" float g_armplayProjOffsetX;
 static bool s_awardCut = false;
 static void ArmPlayAwardScissorApply() {
-    const float f = (g_armplayAwardClip && g_armplayProjOrtho != 0) ? ArmPlayFrameRightFraction() : 1.0f;
+    // (only the menus' own 2D, whose projection is centred on the screen; the game's full-screen effects drawn in 2D (blur, glow,
+    // fades made of several pieces) use a projection from the corner, and cut they left a black box and a bright band on screen)
+    const bool layout2d = g_armplayProjOrtho != 0 && std::fabs(g_armplayProjOffsetX) < 0.001f;
+    const float f = (g_armplayAwardClip && layout2d) ? ArmPlayFrameRightFraction() : 1.0f;
     if (f < 0.999f && g_scissorWidth > 0) {
         const int32_t right = static_cast<int32_t>(static_cast<float>(g_scissorLeft + g_scissorWidth) * f);
         GXSetScissor(g_scissorLeft, g_scissorTop, static_cast<uint32_t>(std::max<int32_t>(1, right - g_scissorLeft)), g_scissorHeight);

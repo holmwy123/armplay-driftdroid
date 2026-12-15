@@ -364,7 +364,9 @@ extern "C" void ControlLoader_LoadVariant_HLE_805c33a8(CpuContext* ctx)
     const bool award = named && std::strncmp(layout, "congratulations", 15) == 0;
     if (award) {
         g_armplayAwardClip = true;
-    } else if (!inRace || (named && (std::strcmp(layout, "item_window") == 0 || std::strcmp(layout, "game_image_lap") == 0))) {
+    } else if (!inRace || (named && (std::strcmp(layout, "item_window") == 0 || std::strcmp(layout, "game_image_lap") == 0 ||
+                                      std::strcmp(layout, "course_name") == 0 || std::strcmp(layout, "cup_name") == 0 ||
+                                      std::strncmp(layout, "game_image", 10) == 0))) {          // (a race starting: its intro too)
         g_armplayAwardClip = false;
     }
 
