@@ -447,6 +447,7 @@ float ArmPlayFrameRightFraction() {
 }
 bool g_armplayAwardClip = false;
 
+extern "C" void ArmPlayAwardScissorLift(bool lift);  // gx_transform.cpp
 extern "C" float g_armplayProjScaleX;  // last GXSetProjection(v): m[0] and m[3], orthographic flag
 extern "C" float g_armplayProjOffsetX; // (gx_transform.cpp)
 extern "C" int g_armplayProjOrtho;
@@ -853,7 +854,6 @@ extern "C" void Picture_DrawSelf_HLE_8007b220(CpuContext* ctx)
         ctx->gpr[8] = Memory::Read8(pic + 0xB9);
         InvokeIndirectCpu(MKW_GADDR(80084D20), ctx);
     };
-    void ArmPlayAwardScissorLift(bool lift);  // gx_transform.cpp
     const bool lifted = g_armplayAwardClip && widen.wholeWidth;
     if (lifted) ArmPlayAwardScissorLift(true);
     if (widen.skip) {

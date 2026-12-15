@@ -111,7 +111,7 @@ static void ArmPlayAwardScissorApply() {
         s_awardCut = false;
     }
 }
-void ArmPlayAwardScissorLift(bool lift) {
+extern "C" void ArmPlayAwardScissorLift(bool lift) {
     if (lift) {
         if (s_awardCut) { GXSetScissor(g_scissorLeft, g_scissorTop, g_scissorWidth, g_scissorHeight); s_awardCut = false; }
     } else {
