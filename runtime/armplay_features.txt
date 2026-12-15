@@ -60,3 +60,4 @@ translatorRefresh
 rrNoWiden
 noSmear
 rrOwnSave
+rrRepackAll

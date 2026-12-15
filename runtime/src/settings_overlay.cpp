@@ -181,8 +181,15 @@ AuroraVertexRepackMode VertexRepackModeForChoice(int choice) {
         // Repacking every draw is what fixes tracks and menus too and is confirmed good in the
         // original game. In Retro Rewind it made other karts and item boxes vanish for one
         // Adreno 840 tester, so automatic stays with the character-only form there.
+#if defined(__ANDROID__)
+        // ArmPlay: every draw in Retro Rewind too. With the character-only form its karts and bikes (on the vehicle screen and in
+        // races), the Miis and the countdown came out broken on an Adreno 8xx phone (Xiaomi 17 Pro Max, 2026-12-15); the plain game,
+        // which repacks every draw, showed all of them right
+        return AURORA_VERTEX_REPACK_AUTO_ALL;
+#else
         return RuntimeProduct::IsRetroRewind() ? AURORA_VERTEX_REPACK_AUTO_CHARACTERS
                                                : AURORA_VERTEX_REPACK_AUTO_ALL;
+#endif
     }
 }
 #if defined(__SWITCH__)
