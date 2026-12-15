@@ -1,4 +1,5 @@
 // gx_transform.cpp - Viewport, Projection, and Matrix Functions
+#include <algorithm>
 #include "isa/big_endian.h"
 #include "gx_internal.h"
 
@@ -92,6 +93,32 @@ PPC_NATIVE_OVERRIDE_VOID(801734e0, GX__SetScissorBoxOffset_801734e0, (int32_t xo
 // Scissor
 // ============================================================================
 
+// ArmPlay: the end of a Grand Prix on a screen wider than 16:9 (dynamic_aspect.cpp's g_armplayAwardClip): its 2D drawing is cut at
+// the 16:9 frame's right edge, where the standings wait before they slide in. Only while an orthographic projection is set (2D), on
+// top of the game's own scissor; ArmPlayAwardScissorLift draws one picture (a backdrop or fade) uncut
+extern bool g_armplayAwardClip;
+float ArmPlayFrameRightFraction();
+extern "C" int g_armplayProjOrtho;
+static bool s_awardCut = false;
+static void ArmPlayAwardScissorApply() {
+    const float f = (g_armplayAwardClip && g_armplayProjOrtho != 0) ? ArmPlayFrameRightFraction() : 1.0f;
+    if (f < 0.999f && g_scissorWidth > 0) {
+        const int32_t right = static_cast<int32_t>(static_cast<float>(g_scissorLeft + g_scissorWidth) * f);
+        GXSetScissor(g_scissorLeft, g_scissorTop, static_cast<uint32_t>(std::max<int32_t>(1, right - g_scissorLeft)), g_scissorHeight);
+        s_awardCut = true;
+    } else if (s_awardCut) {
+        GXSetScissor(g_scissorLeft, g_scissorTop, g_scissorWidth, g_scissorHeight);
+        s_awardCut = false;
+    }
+}
+void ArmPlayAwardScissorLift(bool lift) {
+    if (lift) {
+        if (s_awardCut) { GXSetScissor(g_scissorLeft, g_scissorTop, g_scissorWidth, g_scissorHeight); s_awardCut = false; }
+    } else {
+        ArmPlayAwardScissorApply();
+    }
+}
+
 extern "C" void GX__SetScissor_80173430(uint32_t l, uint32_t t, uint32_t w, uint32_t h) {
     g_scissorLeft=(int32_t)l; g_scissorTop=(int32_t)t; g_scissorWidth=(int32_t)w; g_scissorHeight=(int32_t)h;
     try { uint32_t gd=Memory::Read32(kGXDataPtrAddr); if(gd){
@@ -105,6 +132,7 @@ extern "C" void GX__SetScissor_80173430(uint32_t l, uint32_t t, uint32_t w, uint
     // on every scissor change (set_logical_scissor -> apply_logical_render_state),
     // so re-issuing the current viewport would be duplicate work.
     GXSetScissor(l, t, w, h);
+    ArmPlayAwardScissorApply();
 }
 PPC_NATIVE_OVERRIDE_VOID(80173430, GX__SetScissor_80173430, (uint32_t l, uint32_t t, uint32_t w, uint32_t h), (l, t, w, h));
 
@@ -122,6 +150,7 @@ static void ArmPlayNoteProjection(const float* m, GXProjectionType pt) {
     g_armplayProjOrtho = pt == GX_ORTHOGRAPHIC ? 1 : 0;
     g_armplayProjScaleX = m[0];
     g_armplayProjOffsetX = m[3];
+    if (g_armplayAwardClip || s_awardCut) ArmPlayAwardScissorApply();
 }
 
 extern "C" void GX__SetProjection_8017301c(uint32_t ma, uint32_t pt) {
