@@ -455,7 +455,7 @@ struct EdgeWiden {
     struct Quad { float x, width; float u[2][4]; };
     bool skip = false;          // (wholly past the frame on the award screen: not drawn)
     int quadCount = 0;
-    Quad quads[3] = {};
+    Quad quads[40] = {};
     float savedX = 0.0f;
     bool active = false;
     float savedWidth = 0.0f;
@@ -463,6 +463,55 @@ struct EdgeWiden {
     uint32_t texSets = 0;
     float savedU[2][4] = {};
 };
+
+// ArmPlay: one texel of a GX texture in guest memory, as RGBA (the formats menu pictures use; palette formats: false). For finding
+// the repeat of a picture's pattern at the 16:9 frame (RepeatAtFrame)
+bool TexelRgba(uint32_t image, uint32_t format, int width, int height, int x, int y, uint8_t out[4]) {
+    if (image == 0 || x < 0 || y < 0 || x >= width || y >= height) return false;
+    int bw = 4, bh = 4, bytes = 32;
+    switch (format) {
+    case 0x0: bw = 8; bh = 8; break;                 // I4
+    case 0x1: case 0x2: bw = 8; bh = 4; break;       // I8, IA4
+    case 0x3: case 0x4: case 0x5: break;             // IA8, RGB565, RGB5A3
+    case 0x6: bytes = 64; break;                     // RGBA8
+    case 0xE: bw = 8; bh = 8; break;                 // CMPR
+    default: return false;
+    }
+    const int blocksPerRow = (width + bw - 1) / bw;
+    const uint32_t block = image + static_cast<uint32_t>(((y / bh) * blocksPerRow + x / bw) * bytes);
+    const int lx = x % bw, ly = y % bh;
+    const auto set = [&](uint8_t r, uint8_t g, uint8_t b, uint8_t a) { out[0] = r; out[1] = g; out[2] = b; out[3] = a; };
+    switch (format) {
+    case 0x0: { const uint8_t v = Memory::Read8(block + (ly * 8 + lx) / 2); const uint8_t n = (lx & 1) ? (v & 15) : (v >> 4);
+                set(n * 17, n * 17, n * 17, n * 17); return true; }
+    case 0x1: { const uint8_t v = Memory::Read8(block + ly * 8 + lx); set(v, v, v, v); return true; }
+    case 0x2: { const uint8_t v = Memory::Read8(block + ly * 8 + lx); const uint8_t i = (v & 15) * 17; set(i, i, i, (v >> 4) * 17); return true; }
+    case 0x3: { const uint32_t a = block + (ly * 4 + lx) * 2; const uint8_t i = Memory::Read8(a + 1); set(i, i, i, Memory::Read8(a)); return true; }
+    case 0x4: { const uint16_t v = Memory::Read16(block + (ly * 4 + lx) * 2);
+                set(((v >> 11) & 31) * 255 / 31, ((v >> 5) & 63) * 255 / 63, (v & 31) * 255 / 31, 255); return true; }
+    case 0x5: { const uint16_t v = Memory::Read16(block + (ly * 4 + lx) * 2);
+                if (v & 0x8000) set(((v >> 10) & 31) * 255 / 31, ((v >> 5) & 31) * 255 / 31, (v & 31) * 255 / 31, 255);
+                else set(((v >> 8) & 15) * 17, ((v >> 4) & 15) * 17, (v & 15) * 17, ((v >> 12) & 7) * 255 / 7);
+                return true; }
+    case 0x6: { const uint32_t i = static_cast<uint32_t>(ly * 4 + lx) * 2;
+                set(Memory::Read8(block + i + 1), Memory::Read8(block + 32 + i), Memory::Read8(block + 33 + i), Memory::Read8(block + i)); return true; }
+    case 0xE: {
+        const uint32_t sub = block + static_cast<uint32_t>(((ly / 4) * 2 + lx / 4) * 8);
+        const uint16_t c0 = Memory::Read16(sub), c1 = Memory::Read16(sub + 2);
+        const uint8_t bits = Memory::Read8(sub + 4 + (ly % 4));
+        const int idx = (bits >> (6 - 2 * (lx % 4))) & 3;
+        const auto rgb = [](uint16_t c, int k) { return k == 0 ? ((c >> 11) & 31) * 255 / 31 : k == 1 ? ((c >> 5) & 63) * 255 / 63 : (c & 31) * 255 / 31; };
+        for (int k = 0; k < 3; ++k) {
+            const int a = rgb(c0, k), b = rgb(c1, k);
+            int v = idx == 0 ? a : idx == 1 ? b : c0 > c1 ? (idx == 2 ? (2 * a + b) / 3 : (a + 2 * b) / 3) : (idx == 2 ? (a + b) / 2 : 0);
+            out[k] = static_cast<uint8_t>(v);
+        }
+        out[3] = (c0 <= c1 && idx == 3) ? 0 : 255;
+        return true;
+    }
+    default: return false;
+    }
+}
 
 // basePt: guest address of the quad's top-left point (x is widened in place, it is a stack copy).
 EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t basePt,
@@ -511,6 +560,17 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
 
     const float left = scaleX * baseX + transX;
     const float right = scaleX * (baseX + width) + transX;
+    // ArmPlay: the little shadows at the ends of the menus' bars ("shadow_top_l" and the like, a few units wide) sit at the 16:9 frame's
+    // edge, where the bar ended on a 16:9 TV. The bar now runs on to the screen's edge, and they hung under it there as a dark mark:
+    // not drawn when they're at or past the frame's edge
+    if (right - left < 6.0f && (right > frameHalf - 8.0f || left < -frameHalf + 8.0f)) {
+        char name[8] = {};
+        for (int i = 0; i < 7; ++i) name[i] = static_cast<char>(Memory::Read8(pic + 0xBC + i));
+        if (std::strncmp(name, "shadow", 6) == 0) {
+            widen.skip = true;
+            return widen;
+        }
+    }
     if (g_armplayAwardClip && right - left < frameHalf) {
         // the award screen: a small picture past the 16:9 frame isn't drawn, one across it is cut at the frame (its texture with it)
         if (right <= -frameHalf || left >= frameHalf) {
@@ -634,9 +694,73 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
             // blended (filtered) with what lies past it, and drawn up to there they showed as a thin light line where the parts met
             // (1 unit of overlap was too little)
             const float overlap = 5.0f / scaleX;
-            if (colLeft) add(L - extraLeft, mainL + overlap, mainL + inward, mainL + inward, true);
+            // ArmPlay: a pattern that repeats across the picture (the checkered strips in the menus' corners) carries on repeating past
+            // the frame instead of one column smeared out (stripes): its repeat is found in the texture itself, just inside the frame
+            // (a little further in when the last texels there fade), and that piece is laid down again and again out to the edge.
+            // A plain bar (no repeat wider than a texel or two) is still carried on as one column
+            const uint32_t image = Memory::Read32(texInfo + 0x00);
+            const uint32_t format = Memory::Read32(texInfo + 0x18) >> 28;
+            const int texW = Memory::Read16(texInfo + 0x08);
+            const int texH = Memory::Read16(texInfo + 0x0A);
+            const float du = savedU[0][1] - savedU[0][0];
+            const float v0 = Memory::ReadFloat32(texCoords + 0x04u);
+            const float v1 = Memory::ReadFloat32(texCoords + 0x14u);
+            // one texel across, in the pane's own units
+            const float texel = (texW > 0 && std::fabs(du) > 1e-6f) ? std::fabs(width / (du * static_cast<float>(texW))) : 0.0f;
+            const auto texelAtX = [&](float x, float vRow, uint8_t out[4]) {
+                const float u = uAt(0, 0, x);
+                const int tx = static_cast<int>(std::floor(u * static_cast<float>(texW)));
+                const int ty = static_cast<int>(std::floor((v0 + (v1 - v0) * vRow) * static_cast<float>(texH)));
+                return TexelRgba(image, format, texW, texH, tx, std::clamp(ty, 0, texH - 1), out);
+            };
+            // the repeat (in texels) just inside the frame on one side: period p and how far in it starts (m texels in), or false
+            const auto findRepeat = [&](float edgeX, float inwardSign, int& pOut, int& mOut) {
+                if (!(texel > 0.0f) || texW <= 0 || texH <= 0) return false;
+                const float rows[4] = {0.125f, 0.375f, 0.625f, 0.875f};
+                const auto same = [&](float xa, float xb) {
+                    for (float r : rows) {
+                        uint8_t a[4], b[4];
+                        if (!texelAtX(xa, r, a) || !texelAtX(xb, r, b)) return false;
+                        for (int k = 0; k < 4; ++k) if (std::abs(static_cast<int>(a[k]) - static_cast<int>(b[k])) > 28) return false;
+                    }
+                    return true;
+                };
+                const float available = std::fabs(edgeX - (inwardSign > 0 ? R : L)) / texel;
+                for (int m : {0, 1, 2, 3, 4, 6, 8, 12, 16}) {
+                    for (int p = 1; p <= 48; ++p) {
+                        const int n = std::max(2 * p, 12);
+                        if (static_cast<float>(m + n + p + 1) > available) break;
+                        bool ok = true;
+                        for (int i = 0; i < n && ok; ++i) {
+                            const float xa = edgeX + inwardSign * (static_cast<float>(m + i) + 0.5f) * texel;
+                            ok = same(xa, xa + inwardSign * static_cast<float>(p) * texel);
+                        }
+                        if (ok) { pOut = p; mOut = m; return true; }
+                    }
+                }
+                return false;
+            };
+            // lays the found piece down from just inside the frame out to the screen's edge (false: too many pieces, use the column)
+            const auto repeatOut = [&](float edgeX, float outwardSign, float outerX) {
+                int p = 0, m = 0;
+                if (!findRepeat(edgeX, -outwardSign, p, m) || p < 3) return false;          // (a repeat of a texel or two: a plain bar)
+                const float startX = edgeX - outwardSign * static_cast<float>(m) * texel;          // where the piece ends, inside the frame
+                const float pieceW = static_cast<float>(p) * texel;
+                const float pieceU0 = startX - outwardSign * pieceW;                               // the piece: [pieceU0, startX] (unordered)
+                const int count = static_cast<int>(std::ceil(std::fabs(outerX - startX) / pieceW));
+                if (count < 1 || widen.quadCount + count > 40) return false;
+                for (int i = 0; i < count; ++i) {
+                    const float a = startX + outwardSign * static_cast<float>(i) * pieceW;
+                    const float b = a + outwardSign * pieceW;
+                    // drawn left to right: the piece's texture runs the same way as the picture's
+                    if (outwardSign > 0) add(a, b, pieceU0, startX, true);
+                    else add(b, a, startX, pieceU0, true);
+                }
+                return true;
+            };
             add(mainL, mainR, 0.0f, 0.0f, false);
-            if (colRight) add(mainR - overlap, R + extraRight, mainR - inward, mainR - inward, true);
+            if (colLeft && !repeatOut(mainL, -1.0f, L - extraLeft)) add(L - extraLeft, mainL + overlap, mainL + inward, mainL + inward, true);
+            if (colRight && !repeatOut(mainR, 1.0f, R + extraRight)) add(mainR - overlap, R + extraRight, mainR - inward, mainR - inward, true);
             widen.texCoords = texCoords;
             widen.texSets = sets;
             for (uint32_t set = 0; set < sets; ++set) {
