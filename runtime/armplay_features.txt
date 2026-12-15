@@ -39,3 +39,4 @@ ownEdges
 plainCarry
 awardLayoutOnly
 awardCutInside
+trickDown

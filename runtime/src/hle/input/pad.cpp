@@ -112,14 +112,14 @@ long long NowMs() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
+// The trick R taps: left / right a side trick, anything else D-pad down. Down, not up, for the stick centred or forward: every
+// D-pad direction is a trick in the air with the same boost, but up on the ground is a bike's wheelie, and an R that landed before
+// its tap (a short hop, holding forward to drift) made the bike wheelie
 uint16_t StickDirection(int x, int y) {
-    if (x * x + y * y < 38 * 38) {
-        return PAD_BUTTON_UP;
-    }
-    if (std::abs(x) >= std::abs(y)) {
+    if (x * x + y * y >= 38 * 38 && std::abs(x) >= std::abs(y)) {
         return x > 0 ? PAD_BUTTON_RIGHT : PAD_BUTTON_LEFT;
     }
-    return y < 0 ? PAD_BUTTON_DOWN : PAD_BUTTON_UP;
+    return PAD_BUTTON_DOWN;
 }
 
 void ApplyArmPlayTricks(PADStatus* statuses) {
