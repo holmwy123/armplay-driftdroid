@@ -371,6 +371,12 @@ extern "C" void ControlLoader_LoadVariant_HLE_805c33a8(CpuContext* ctx)
     } else if (!inRace || (named && (std::strcmp(layout, "item_window") == 0 || std::strcmp(layout, "game_image_lap") == 0 ||
                                       std::strcmp(layout, "course_name") == 0 || std::strcmp(layout, "cup_name") == 0 ||
                                       std::strncmp(layout, "game_image", 10) == 0))) {          // (a race starting: its intro too)
+#if defined(__ANDROID__)
+        if (g_armplayAwardClip) {          // ArmPlay (TEMP-AWARDOFF): which layout ended the award screen, into WiiCompiled/armplay_awardoff.txt
+            static const std::string pathOff = (RuntimeConfigFile::ApplicationDataDirectory() / "armplay_awardoff.txt").string();
+            if (FILE* f = std::fopen(pathOff.c_str(), "a")) { std::fprintf(f, "gen %u off by %s race %d x %.1f\n", g_armplayAwardGen, named ? layout : "?", inRace ? 1 : 0, position[0]); std::fclose(f); }
+        }
+#endif
         g_armplayAwardClip = false;
     }
 
@@ -1048,10 +1054,13 @@ static void ArmPlayLoadPaneMtx(CpuContext* ctx, bool textBox) {
             for (uint32_t q = pane, i = 0; q != 0 && i < 64; q = Memory::Read32(q + 0x0Cu), ++i) { if (Memory::Read8(q + 0xB8u) == 0) shows2 = false; root2 = q; }
             static int lines3 = 0;
             static std::vector<std::string> said3;
+            // (from each award screen on only: the menus filled the 400 lines before the first cup ended, 2026-12-15)
+            static uint32_t gen3 = 0;
+            if (gen3 != g_armplayAwardGen) { gen3 = g_armplayAwardGen; lines3 = 0; said3.clear(); }
             char rn[17] = {0}, pn[17] = {0};
             for (int i = 0; i < 16; ++i) { rn[i] = static_cast<char>(Memory::Read8(root2 + 0xBCu + i)); pn[i] = static_cast<char>(Memory::Read8(pane + 0xBCu + i)); }
             const std::string tag = std::string(rn) + "/" + pn + ":" + std::to_string(static_cast<int>(px / fh * 10.0f)) + (g_armplayAwardClip ? "A" : "-");
-            if (shows2 && lines3 < 400 && std::find(said3.begin(), said3.end(), tag) == said3.end()) {
+            if (shows2 && g_armplayAwardGen != 0 && lines3 < 400 && std::find(said3.begin(), said3.end(), tag) == said3.end()) {
                 said3.push_back(tag); ++lines3;
                 static const std::string path3 = (RuntimeConfigFile::ApplicationDataDirectory() / "armplay_edge2.txt").string();
                 if (FILE* f = std::fopen(path3.c_str(), lines3 == 1 ? "w" : "a")) {
