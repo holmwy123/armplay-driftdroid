@@ -47,3 +47,4 @@ gameRead
 trickAirOnly
 awardOffScreen
 itemHoldSteady
+itemHoldInstant
