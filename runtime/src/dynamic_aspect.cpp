@@ -640,8 +640,10 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
         const uint32_t material = Memory::Read32(pic + 0x28);
         const uint32_t texInfo = material != 0 ? Memory::Read32(material + 0x40) : 0;
         const bool clamped = texInfo != 0 && ((Memory::Read32(texInfo + 0x18) >> 25) & 3u) == 0;
-        const bool colLeft = clamped && extraLeft > 0.0f && left < -frameHalf - 1.0f;
-        const bool colRight = clamped && extraRight > 0.0f && right > frameHalf + 1.0f;
+        // (also a picture that ends right at the frame, such as the menus' top and bottom bars: their texture stopped there, and drawn
+        // on past it its last texel was smeared out to the edge)
+        const bool colLeft = clamped && extraLeft > 0.0f && left < -frameHalf + 1.0f;
+        const bool colRight = clamped && extraRight > 0.0f && right > frameHalf - 1.0f;
         const uint32_t sets = texCoords != 0 ? std::min<uint32_t>(texCoordNum, 2u) : 0u;
 #if defined(__ANDROID__)
         // ArmPlay (TEMP-EDGES): every picture widened to the screen's edges, how (WiiCompiled/armplay_edges.txt, each name once)
@@ -671,7 +673,7 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
             const float R = baseX + width;
             const float mainL = colLeft ? (-frameHalf - transX) / scaleX : L - extraLeft;
             const float mainR = colRight ? (frameHalf - transX) / scaleX : R + extraRight;
-            const float inward = 8.0f / scaleX;          // (a few units inside the frame: what was really drawn there, past the seam)
+            const float inward = 12.0f / scaleX;          // (a few units inside the frame: what was really drawn there, past the seam)
             float savedU[2][4] = {};
             for (uint32_t set = 0; set < sets; ++set) {
                 for (uint32_t k = 0; k < 4; ++k) savedU[set][k] = Memory::ReadFloat32(texCoords + set * 0x20u + (k / 2) * 0x10u + (k % 2) * 8u);
@@ -695,7 +697,7 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
             // the outer parts start a few units inside the frame, over the middle: the picture's own last texels at the frame are
             // blended (filtered) with what lies past it, and drawn up to there they showed as a thin light line where the parts met
             // (1 unit of overlap was too little)
-            const float overlap = 5.0f / scaleX;
+            const float overlap = 8.0f / scaleX;
             // ArmPlay: a pattern that repeats across the picture (the checkered strips in the menus' corners) carries on repeating past
             // the frame instead of one column smeared out (stripes): its repeat is found in the texture itself, just inside the frame
             // (a little further in when the last texels there fade), and that piece is laid down again and again out to the edge.
@@ -728,8 +730,22 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
                     return true;
                 };
                 const float available = std::fabs(edgeX - (inwardSign > 0 ? R : L)) / texel;
-                for (int m : {0, 1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64}) {
-                    for (int p = 1; p <= 64; ++p) {
+                // a stretch that is all one colour (the faded last texels at the frame) repeats at every size: only a stretch with a
+                // pattern in it counts, searched for further in until one is found
+                const auto varied = [&](int m, int n) {
+                    uint8_t first[4];
+                    for (float r : rows) {
+                        if (!texelAtX(edgeX + inwardSign * (static_cast<float>(m) + 0.5f) * texel, r, first)) return false;
+                        for (int i = 1; i < n; ++i) {
+                            uint8_t c[4];
+                            if (!texelAtX(edgeX + inwardSign * (static_cast<float>(m + i) + 0.5f) * texel, r, c)) return false;
+                            for (int k = 0; k < 4; ++k) if (std::abs(static_cast<int>(c[k]) - static_cast<int>(first[k])) > 48) return true;
+                        }
+                    }
+                    return false;
+                };
+                for (int m : {0, 1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 160}) {
+                    for (int p = 3; p <= 64; ++p) {
                         const int n = std::max(2 * p, 8);
                         if (static_cast<float>(m + n + p + 1) > available) break;
                         bool ok = true;
@@ -737,7 +753,7 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
                             const float xa = edgeX + inwardSign * (static_cast<float>(m + i) + 0.5f) * texel;
                             ok = same(xa, xa + inwardSign * static_cast<float>(p) * texel);
                         }
-                        if (ok) { pOut = p; mOut = m; return true; }
+                        if (ok && varied(m, p + 1)) { pOut = p; mOut = m; return true; }
                     }
                 }
                 return false;
