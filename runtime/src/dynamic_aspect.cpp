@@ -564,7 +564,7 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
             const float R = baseX + width;
             const float mainL = colLeft ? (-frameHalf - transX) / scaleX : L - extraLeft;
             const float mainR = colRight ? (frameHalf - transX) / scaleX : R + extraRight;
-            const float inward = 6.0f / scaleX;          // (a few units inside the frame: what was really drawn there)
+            const float inward = 8.0f / scaleX;          // (a few units inside the frame: what was really drawn there, past the seam)
             float savedU[2][4] = {};
             for (uint32_t set = 0; set < sets; ++set) {
                 for (uint32_t k = 0; k < 4; ++k) savedU[set][k] = Memory::ReadFloat32(texCoords + set * 0x20u + (k / 2) * 0x10u + (k % 2) * 8u);
@@ -585,8 +585,10 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
                     }
                 }
             };
-            // the outer parts overlap the middle by a unit: drawn edge to edge, a hairline gap showed where they met
-            const float overlap = 1.0f / scaleX;
+            // the outer parts start a few units inside the frame, over the middle: the picture's own last texels at the frame are
+            // blended (filtered) with what lies past it, and drawn up to there they showed as a thin light line where the parts met
+            // (1 unit of overlap was too little)
+            const float overlap = 5.0f / scaleX;
             if (colLeft) add(L - extraLeft, mainL + overlap, mainL + inward, mainL + inward, true);
             add(mainL, mainR, 0.0f, 0.0f, false);
             if (colRight) add(mainR - overlap, R + extraRight, mainR - inward, mainR - inward, true);
