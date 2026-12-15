@@ -445,7 +445,9 @@ PPC_NATIVE_OVERRIDE_VOID(805C33A8, ControlLoader_LoadVariant_HLE_805c33a8, (CpuC
 float ArmPlayFrameRightFraction() {
     const float canvas = static_cast<float>(Memory::Read16(kEggScreenRecord169));
     if (!(canvas > MkwDynamicAspect::kEggRecordWidth169 + 8.0f)) return 1.0f;
-    return 0.5f + 0.5f * static_cast<float>(MkwDynamicAspect::kEggRecordWidth169) / canvas;
+    // (40 units inside the 16:9 frame's edge, of its 832: the cup's icon waits partly inside the frame before it slides in, and half
+    // of it showed there; the standings and rank end about 50 units inside it, so nothing of the finished screen is cut)
+    return 0.5f + 0.5f * (static_cast<float>(MkwDynamicAspect::kEggRecordWidth169) - 80.0f) / canvas;
 }
 bool g_armplayAwardClip = false;
 

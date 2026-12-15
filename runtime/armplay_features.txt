@@ -38,3 +38,4 @@ barsAtFrame
 ownEdges
 plainCarry
 awardLayoutOnly
+awardCutInside
