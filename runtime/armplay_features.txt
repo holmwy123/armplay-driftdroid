@@ -46,3 +46,4 @@ trickShortTap
 gameRead
 trickAirOnly
 awardOffScreen
+itemHoldSteady

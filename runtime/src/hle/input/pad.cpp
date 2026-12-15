@@ -262,6 +262,30 @@ extern "C" uint32_t PAD__Read_HLE(uint32_t statusPtr)
         }
         was = now;
     }
+    {   // ArmPlay: an item held behind the kart (L held past 0.4 s) isn't let go by a blip: a release must last 0.2 s before the game
+        // sees it. The log showed L held 21 s, "released" for 0.12 s and pressed again, too quick for a hand (the controller's own
+        // contact or link). Quick taps (using an item) are as they were
+        static long long lDownAt[PAD_CHANMAX] = {0};
+        static long long lUpAt[PAD_CHANMAX] = {0};
+        static bool lHeld[PAD_CHANMAX] = {false};
+        const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        for (uint32_t chan = 0; chan < PAD_CHANMAX; ++chan) {
+            PADStatus& pad = statuses[chan];
+            if (pad.err != PAD_ERR_NONE) { lHeld[chan] = false; continue; }
+            const bool down = (pad.button & PAD_TRIGGER_L) != 0;
+            if (down) {
+                if (!lHeld[chan]) { lHeld[chan] = true; lDownAt[chan] = ms; }
+                lUpAt[chan] = 0;
+            } else if (lHeld[chan]) {
+                if (lUpAt[chan] == 0) lUpAt[chan] = ms;
+                if (lUpAt[chan] - lDownAt[chan] > 400 && ms - lUpAt[chan] < 200) {
+                    pad.button |= PAD_TRIGGER_L; pad.triggerL = 255;          // (still held, as far as the game knows)
+                } else {
+                    lHeld[chan] = false;
+                }
+            }
+        }
+    }
     ApplyArmPlayTricks(statuses);
 #endif
 #if !defined(__SWITCH__) && !defined(__ANDROID__)
