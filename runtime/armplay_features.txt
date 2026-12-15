@@ -35,3 +35,4 @@ repeatPattern
 awardScissor
 edgesLog
 barsAtFrame
+ownEdges

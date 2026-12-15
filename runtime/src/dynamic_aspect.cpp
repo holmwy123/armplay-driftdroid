@@ -671,8 +671,15 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
         if ((colLeft || colRight) && sets > 0) {
             const float L = baseX;
             const float R = baseX + width;
-            const float mainL = colLeft ? (-frameHalf - transX) / scaleX : L - extraLeft;
-            const float mainR = colRight ? (frameHalf - transX) / scaleX : R + extraRight;
+            // A picture that reaches past the frame by design (the checkered corner of the menus) is drawn whole, its own pixels out to
+            // its own edge (the pattern slants off as drawn), and only past that edge is anything carried on. One that stops at the frame
+            // (the top and bottom bars) is carried on from the frame
+            const float frameL = (-frameHalf - transX) / scaleX;
+            const float frameR = (frameHalf - transX) / scaleX;
+            const bool ownL = colLeft && L < frameL - 2.0f / scaleX;
+            const bool ownR = colRight && R > frameR + 2.0f / scaleX;
+            const float mainL = colLeft ? (ownL ? L : frameL) : L - extraLeft;
+            const float mainR = colRight ? (ownR ? R : frameR) : R + extraRight;
             const float inward = 12.0f / scaleX;          // (a few units inside the frame: what was really drawn there, past the seam)
             float savedU[2][4] = {};
             for (uint32_t set = 0; set < sets; ++set) {
@@ -698,6 +705,8 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
             // blended (filtered) with what lies past it, and drawn up to there they showed as a thin light line where the parts met
             // (1 unit of overlap was too little)
             const float overlap = 8.0f / scaleX;
+            const float texelU = (std::fabs(savedU[0][1] - savedU[0][0]) > 1e-6f && Memory::Read16(texInfo + 0x08) > 0)
+                ? std::fabs(width / ((savedU[0][1] - savedU[0][0]) * static_cast<float>(Memory::Read16(texInfo + 0x08)))) : 1.0f;
             // ArmPlay: a pattern that repeats across the picture (the checkered strips in the menus' corners) carries on repeating past
             // the frame instead of one column smeared out (stripes): its repeat is found in the texture itself, just inside the frame
             // (a little further in when the last texels there fade), and that piece is laid down again and again out to the edge.
@@ -764,6 +773,30 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
                 const bool found = findRepeat(edgeX, -outwardSign, p, m);
 #if defined(__ANDROID__)
                 edgeNote(found ? "repeat" : "norepeat", p, m);
+                {   // (TEMP-EDGES: the texels just inside the frame, once per picture: 20 rows, 64 columns inward, as RGBA hex)
+                    static std::vector<std::string> dumped;
+                    char nm[17] = {};
+                    for (int i = 0; i < 16; ++i) nm[i] = static_cast<char>(Memory::Read8(pic + 0xBC + i));
+                    const std::string key = std::string(nm) + (outwardSign > 0 ? ">" : "<");
+                    if (dumped.size() < 12 && std::find(dumped.begin(), dumped.end(), key) == dumped.end() && texel > 0.0f) {
+                        dumped.push_back(key);
+                        static const std::string path = (RuntimeConfigFile::ApplicationDataDirectory() / "armplay_texels.txt").string();
+                        if (FILE* f = std::fopen(path.c_str(), dumped.size() == 1 ? "w" : "a")) {
+                            std::fprintf(f, "== %s side %s texel %.3f units, tex %dx%d fmt %u u0 %.4f u1 %.4f v0 %.4f v1 %.4f\n", nm, outwardSign > 0 ? "right" : "left",
+                                         texel, texW, texH, format, savedU[0][0], savedU[0][1], v0, v1);
+                            for (int r = 0; r < 20; ++r) {
+                                const float vr = (static_cast<float>(r) + 0.5f) / 20.0f;
+                                for (int k = 0; k < 64; ++k) {
+                                    uint8_t c[4] = {};
+                                    const bool ok = texelAtX(edgeX - outwardSign * (static_cast<float>(k) + 0.5f) * texel, vr, c);
+                                    std::fprintf(f, ok ? "%02x%02x%02x%02x " : "-------- ", c[0], c[1], c[2], c[3]);
+                                }
+                                std::fprintf(f, "\n");
+                            }
+                            std::fclose(f);
+                        }
+                    }
+                }
 #endif
                 if (!found || p < 3) return false;          // (a repeat of a texel or two: a plain bar)
                 const float startX = edgeX - outwardSign * static_cast<float>(m) * texel;          // where the piece ends, inside the frame
@@ -781,8 +814,15 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
                 return true;
             };
             add(mainL, mainR, 0.0f, 0.0f, false);
-            if (colLeft && !repeatOut(mainL, -1.0f, L - extraLeft)) add(L - extraLeft, mainL + overlap, mainL + inward, mainL + inward, true);
-            if (colRight && !repeatOut(mainR, 1.0f, R + extraRight)) add(mainR - overlap, R + extraRight, mainR - inward, mainR - inward, true);
+            // (past a picture's own edge: its last texel column, no overlap; from the frame: a column from a little inside, over the seam)
+            if (colLeft && (ownL || !repeatOut(mainL, -1.0f, L - extraLeft))) {
+                if (ownL) add(L - extraLeft, mainL, mainL + 0.5f * texelU, mainL + 0.5f * texelU, true);
+                else add(L - extraLeft, mainL + overlap, mainL + inward, mainL + inward, true);
+            }
+            if (colRight && (ownR || !repeatOut(mainR, 1.0f, R + extraRight))) {
+                if (ownR) add(mainR, R + extraRight, mainR - 0.5f * texelU, mainR - 0.5f * texelU, true);
+                else add(mainR - overlap, R + extraRight, mainR - inward, mainR - inward, true);
+            }
             widen.texCoords = texCoords;
             widen.texSets = sets;
             for (uint32_t set = 0; set < sets; ++set) {
