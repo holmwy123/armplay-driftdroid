@@ -2,6 +2,7 @@
 #include "hle_stubs.h"
 #include "guest_abi/guest_region.h"
 #include "memory.h"
+#include "runtime_product.h"
 
 #include <algorithm>
 #include <atomic>
@@ -540,7 +541,10 @@ bool TexelRgba(uint32_t image, uint32_t format, int width, int height, int x, in
 EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t basePt,
                                     uint32_t texCoordNum, uint32_t texCoords) {
     EdgeWiden widen;
-    if (!g_widescreenConfigured || g_armplayProjOrtho == 0) {
+    // (not in Retro Rewind: its own menus' pictures reach the 16:9 frame's edge in ways the plain game's don't, and widening them
+    // smeared their edge pixels across the screen: the engine class buttons, the countdown. Its menus keep the game's 16:9 picture,
+    // ArmPlay 2026-12-15)
+    if (!g_widescreenConfigured || g_armplayProjOrtho == 0 || RuntimeProduct::IsRetroRewind()) {
         return widen;
     }
     constexpr float kTiny = 1e-4f;
