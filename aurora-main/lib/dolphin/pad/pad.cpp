@@ -925,7 +925,7 @@ u32 PADRead(PADStatus* status) {
         }
         noteTriggerBinding(mapping.nativeButton);
 
-#if !defined(__SWITCH__)
+#if !defined(__SWITCH__) && !defined(__ANDROID__)
         if (mapping.padButton == PAD_TRIGGER_L) {
           leftTriggerSet = true;
         }

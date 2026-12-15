@@ -465,7 +465,8 @@ void ApplyConfiguredMappings() {
         if (PADGetButtonMappings(port, &count) == nullptr || count != PAD_BUTTON_COUNT) {
             continue;
         }
-#if defined(__SWITCH__)
+#if defined(__SWITCH__) || defined(__ANDROID__)
+        // (Android too, for ArmPlay: L1 and L2 the same, items; R1 and R2 the same, drift and tricks)
         // Requested directly: "i want the L and R button to do the same as ZL and ZR, use item and
         // well, drift". aurora's default puts GC L/R on the analog triggers (ZL/ZR) only and Z on
         // the right bumper, so the bumpers join as second bindings and Z gives its bumper up (the
