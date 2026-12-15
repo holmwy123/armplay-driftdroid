@@ -989,3 +989,83 @@ extern "C" void Picture_DrawSelf_HLE_8007b220(CpuContext* ctx)
     ctx->gpr[1] = callerSp;
 }
 PPC_NATIVE_OVERRIDE_VOID(8007B220, Picture_DrawSelf_HLE_8007b220, (CpuContext* ctx), (ctx));
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// ArmPlay: the end of a Grand Prix on a screen wider than 16:9 (g_armplayAwardClip). Its standings, rank and cup name wait just
+// past the 16:9 frame's right edge and slide in from there, which a wider screen shows. Here each of those pieces waits past the
+// screen's own edge instead and slides in from off the screen, whatever the screen's shape: every 2D piece of a layout is moved
+// with its layout's root (the control: a standings row, the cup name), so a row moves as one. A root right of 320 of the frame's
+// 416 units is pushed out in proportion (320 stays put, the frame's edge goes well past the screen's), so a root that has
+// arrived (left of 320: everything on the finished screen) is where the game puts it, and the slide keeps its shape, faster over
+// the stretch the wider screen adds. nw4r::lyt::Pane::LoadMtx (PAL 0x80079770, USA 0x800796D0) and TextBox::LoadMtx (PAL
+// 0x8007C6B0, USA 0x8007C610; the same with the y column negated), reimplemented with the shift: matrix = drawInfo's view (when its
+// flag is set) x the pane's global matrix (+0x84), loaded as position matrix 0 and made current
+float ArmPlayFrameShare() {
+    const float canvas = static_cast<float>(Memory::Read16(kEggScreenRecord169));
+    if (!(canvas > MkwDynamicAspect::kEggRecordWidth169 + 8.0f)) return 1.0f;
+    return static_cast<float>(MkwDynamicAspect::kEggRecordWidth169) / canvas;
+}
+
+static void ArmPlayLoadPaneMtx(CpuContext* ctx, bool textBox) {
+    const uint32_t pane = ctx->gpr[3];
+    const uint32_t drawInfo = ctx->gpr[4];
+    float m[3][4];
+    const bool view = (Memory::Read8(drawInfo + 0x50) & 0x80u) != 0;          // (rlwinm 25,31,31: the 0x80 bit)
+    const auto rd = [](uint32_t a, float (&out)[3][4]) { for (int r = 0; r < 3; ++r) for (int c = 0; c < 4; ++c) out[r][c] = Memory::ReadFloat32(a + static_cast<uint32_t>((r * 4 + c) * 4)); };
+    float g[3][4];
+    rd(pane + 0x84u, g);
+    if (view) {
+        float v[3][4];
+        rd(drawInfo + 4u, v);
+        for (int r = 0; r < 3; ++r) {
+            for (int c = 0; c < 4; ++c) {
+                m[r][c] = v[r][0] * g[0][c] + v[r][1] * g[1][c] + v[r][2] * g[2][c] + (c == 3 ? v[r][3] : 0.0f);
+            }
+        }
+    } else {
+        for (int r = 0; r < 3; ++r) for (int c = 0; c < 4; ++c) m[r][c] = g[r][c];
+    }
+    if (textBox) {
+        m[0][1] = -m[0][1];
+        m[1][1] = -m[1][1];
+        m[2][1] = -m[2][1];
+    }
+    // the slide in from off the screen (award screen, the menus' own centred 2D only)
+    if (g_armplayAwardClip && g_armplayProjOrtho != 0 && std::fabs(g_armplayProjOffsetX) < 0.001f && g_armplayProjScaleX > 1e-6f) {
+        const float share = ArmPlayFrameShare();
+        if (share < 0.999f) {
+            uint32_t root = pane;
+            for (int i = 0; i < 64; ++i) {
+                const uint32_t parent = Memory::Read32(root + 0x0Cu);
+                if (parent == 0) break;
+                root = parent;
+            }
+            // the root's place on screen (the same view as the piece)
+            const float gx = Memory::ReadFloat32(root + 0x84u + 12u);
+            const float gy = Memory::ReadFloat32(root + 0x84u + 28u);
+            float x = gx;
+            if (view) x = Memory::ReadFloat32(drawInfo + 4u) * gx + Memory::ReadFloat32(drawInfo + 8u) * gy + Memory::ReadFloat32(drawInfo + 16u);
+            const float screenHalf = 1.0f / g_armplayProjScaleX;
+            const float frameHalf = screenHalf * share;
+            const float c = frameHalf * (320.0f / 416.0f);
+            const float k = 1.0f + 4.0f * (1.0f / share - 1.0f);
+            if (x > c) m[0][3] += (x - c) * (k - 1.0f);
+        }
+    }
+    const uint32_t callerSp = ctx->gpr[1];
+    const uint32_t frame = callerSp - 0x40u;
+    Memory::Write32(frame, callerSp);
+    ctx->gpr[1] = frame;
+    for (int r = 0; r < 3; ++r) for (int c = 0; c < 4; ++c) Memory::WriteFloat32(frame + 8u + static_cast<uint32_t>((r * 4 + c) * 4), m[r][c]);
+    ctx->gpr[3] = frame + 8u;
+    ctx->gpr[4] = 0;
+    InvokeIndirectCpu(MKW_GADDR(8017310C), ctx);          // GXLoadPosMtxImm(m, GX_PNMTX0)
+    ctx->gpr[3] = 0;
+    InvokeIndirectCpu(MKW_GADDR(80173214), ctx);          // GXSetCurrentMtx(GX_PNMTX0)
+    ctx->gpr[1] = callerSp;
+}
+
+extern "C" void Pane_LoadMtx_HLE_80079770(CpuContext* ctx) { ArmPlayLoadPaneMtx(ctx, false); }
+PPC_NATIVE_OVERRIDE_VOID(80079770, Pane_LoadMtx_HLE_80079770, (CpuContext* ctx), (ctx));
+extern "C" void TextBox_LoadMtx_HLE_8007c6b0(CpuContext* ctx) { ArmPlayLoadPaneMtx(ctx, true); }
+PPC_NATIVE_OVERRIDE_VOID(8007C6B0, TextBox_LoadMtx_HLE_8007c6b0, (CpuContext* ctx), (ctx));

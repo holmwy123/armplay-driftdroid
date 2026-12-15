@@ -40,3 +40,4 @@ plainCarry
 awardLayoutOnly
 awardCutInside
 trickDown
+awardSlide

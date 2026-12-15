@@ -106,7 +106,8 @@ static void ArmPlayAwardScissorApply() {
     // (only the menus' own 2D, whose projection is centred on the screen; the game's full-screen effects drawn in 2D (blur, glow,
     // fades made of several pieces) use a projection from the corner, and cut they left a black box and a bright band on screen)
     const bool layout2d = g_armplayProjOrtho != 0 && std::fabs(g_armplayProjOffsetX) < 0.001f;
-    const float f = (g_armplayAwardClip && layout2d) ? ArmPlayFrameRightFraction() : 1.0f;
+    // (no longer cut: the pieces now wait past the screen's own edge, Pane_LoadMtx_HLE in dynamic_aspect.cpp; kept to put back)
+    const float f = (false && g_armplayAwardClip && layout2d) ? ArmPlayFrameRightFraction() : 1.0f;
     if (f < 0.999f && g_scissorWidth > 0) {
         const int32_t right = static_cast<int32_t>(static_cast<float>(g_scissorLeft + g_scissorWidth) * f);
         GXSetScissor(g_scissorLeft, g_scissorTop, static_cast<uint32_t>(std::max<int32_t>(1, right - g_scissorLeft)), g_scissorHeight);
