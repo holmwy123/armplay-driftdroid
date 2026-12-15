@@ -45,3 +45,4 @@ lHoldLog
 trickShortTap
 gameRead
 trickAirOnly
+awardOffScreen

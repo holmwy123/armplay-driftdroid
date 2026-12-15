@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <unordered_map>
 #include "aurora_events.h"
 #include "hle/gx/gx_dynamic_aspect.h"
 
@@ -319,6 +320,7 @@ MenuWide MenuWideRule(const char* layout) {
 // (countdown, banners, pause menu) stay where they are. Full-screen black layouts (fall-out wipe,
 // backdrops) are stretched to the whole height in every scene.
 extern bool g_armplayAwardClip;  // (below: the award screen's clipping)
+extern uint32_t g_armplayAwardGen;
 extern "C" void ControlLoader_LoadVariant_HLE_805c33a8(CpuContext* ctx)
 {
     const uint32_t loader = ctx->gpr[3];
@@ -363,6 +365,7 @@ extern "C" void ControlLoader_LoadVariant_HLE_805c33a8(CpuContext* ctx)
     const MenuWide menuRule = named ? MenuWideRule(layout) : MenuWide::Keep;
     const bool award = named && std::strncmp(layout, "congratulations", 15) == 0;
     if (award) {
+        if (!g_armplayAwardClip) ++g_armplayAwardGen;  // (a new award screen: its layouts' places learned again)
         g_armplayAwardClip = true;
     } else if (!inRace || (named && (std::strcmp(layout, "item_window") == 0 || std::strcmp(layout, "game_image_lap") == 0 ||
                                       std::strcmp(layout, "course_name") == 0 || std::strcmp(layout, "cup_name") == 0 ||
@@ -450,6 +453,7 @@ float ArmPlayFrameRightFraction() {
     return 0.5f + 0.5f * (static_cast<float>(MkwDynamicAspect::kEggRecordWidth169) - 80.0f) / canvas;
 }
 bool g_armplayAwardClip = false;
+uint32_t g_armplayAwardGen = 0;
 
 extern "C" void ArmPlayAwardScissorLift(bool lift);  // gx_transform.cpp
 extern "C" float g_armplayProjScaleX;  // last GXSetProjection(v): m[0] and m[3], orthographic flag
@@ -1047,9 +1051,26 @@ static void ArmPlayLoadPaneMtx(CpuContext* ctx, bool textBox) {
             if (view) x = Memory::ReadFloat32(drawInfo + 4u) * gx + Memory::ReadFloat32(drawInfo + 8u) * gy + Memory::ReadFloat32(drawInfo + 16u);
             const float screenHalf = 1.0f / g_armplayProjScaleX;
             const float frameHalf = screenHalf * share;
-            const float c = frameHalf * (320.0f / 416.0f);
-            const float k = 1.0f + 4.0f * (1.0f / share - 1.0f);
-            if (x > c) m[0][3] += (x - c) * (k - 1.0f);
+            // the layout's leftmost piece (each piece's place from its root, the smallest seen): where the layout starts. A layout
+            // that waits past the 16:9 frame (its leftmost piece's middle beyond the frame's edge: unseen on a 16:9 TV) is moved on
+            // past the phone's edge, and as it slides in it comes back to its own place by the time it's 30% of the frame's
+            // half inside the edge. Layouts that never went past the frame aren't moved at all (the final screen as the game draws it)
+            struct Seen { float minRel; float maxU; };
+            static std::unordered_map<uint32_t, Seen> seen;
+            static uint32_t seenGen = 0;
+            if (seenGen != g_armplayAwardGen) { seen.clear(); seenGen = g_armplayAwardGen; }
+            const float rel = m[0][3] - x;
+            auto it = seen.try_emplace(root, Seen{rel, -1e9f}).first;
+            it->second.minRel = std::min(it->second.minRel, rel);
+            const float u = x + it->second.minRel;
+            it->second.maxU = std::max(it->second.maxU, u);
+            const float edge = frameHalf;
+            const float knee = edge - 0.3f * frameHalf;
+            const float far = std::max(it->second.maxU, edge);
+            if (it->second.maxU >= edge - 0.02f * frameHalf && u > knee) {
+                const float t = std::min(1.0f, (u - knee) / std::max(far - knee, 1e-4f));
+                m[0][3] += (screenHalf - edge + 0.3f * frameHalf) * t + std::max(0.0f, u - far);
+            }
         }
     }
     const uint32_t callerSp = ctx->gpr[1];
