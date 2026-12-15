@@ -180,6 +180,18 @@ extern "C" void WPADControlMotor_HLE(uint32_t chan, uint32_t command)
 }
 PPC_NATIVE_OVERRIDE(801C0EC4, WPADControlMotor_HLE, void, (uint32_t chan, uint32_t command), (chan, command));
 
+// ArmPlay: Mario Kart Wii's own rumble with the Classic Controller. System::KPadWiiController::isRumbleEnabled (PAL 0x805228DC,
+// StaticR .text+0x12528) answers mType != 2: a Wii Remote with a Classic Controller (type 2) never rumbles, though the game runs its
+// rumble all the same. Here every Wii Remote may rumble, so the game's own rumble (when, how long) reaches the Wii Remote's motor:
+// a controller's motors, or the phone (ArmPlaySettings.nativeRumble). The GameCube controller's own check (the license setting) is
+// left as it is
+extern "C" uint32_t KPadWiiController_isRumbleEnabled_HLE(uint32_t self)
+{
+    (void)self;
+    return 1;
+}
+PPC_NATIVE_OVERRIDE(805228DC, KPadWiiController_isRumbleEnabled_HLE, uint32_t, (uint32_t self), (self));
+
 extern "C" int32_t WPADGetInfoAsync_HLE(uint32_t chan, uint32_t infoPtr, uint32_t callback)
 {
     if (chan >= WpadContract::kChannelCount) {
