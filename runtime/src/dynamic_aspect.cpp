@@ -318,6 +318,7 @@ MenuWide MenuWideRule(const char* layout) {
 // extra height so they end up in the corners, keeping their distance from the edge; centred ones
 // (countdown, banners, pause menu) stay where they are. Full-screen black layouts (fall-out wipe,
 // backdrops) are stretched to the whole height in every scene.
+extern bool g_armplayAwardClip;  // (below: the award screen's clipping)
 extern "C" void ControlLoader_LoadVariant_HLE_805c33a8(CpuContext* ctx)
 {
     const uint32_t loader = ctx->gpr[3];
@@ -360,6 +361,12 @@ extern "C" void ControlLoader_LoadVariant_HLE_805c33a8(CpuContext* ctx)
     const uint32_t screensRead = raceConfig != 0 ? Memory::Read8(raceConfig + 0x29u) : 1u;
     const uint32_t screens = screensRead >= 1u && screensRead <= 4u ? screensRead : 1u;
     const MenuWide menuRule = named ? MenuWideRule(layout) : MenuWide::Keep;
+    const bool award = named && std::strncmp(layout, "congratulations", 15) == 0;
+    if (award) {
+        g_armplayAwardClip = true;
+    } else if (!inRace || (named && (std::strcmp(layout, "item_window") == 0 || std::strcmp(layout, "game_image_lap") == 0))) {
+        g_armplayAwardClip = false;
+    }
 
 #if defined(__ANDROID__)
     // ArmPlay (TEMP-AWARD): each layout's controls as they're placed on a screen wider than 16:9, into WiiCompiled/armplay_variants.txt
@@ -383,7 +390,7 @@ extern "C" void ControlLoader_LoadVariant_HLE_805c33a8(CpuContext* ctx)
         // Black backdrops (fades, pause and message backgrounds): stretched to the full width.
         position[0] *= wide;
         position[3] *= wide;
-    } else if (wide > 1.02f && inRace && screens <= 2 && std::fabs(position[0]) >= 150.0f) {
+    } else if (wide > 1.02f && inRace && !award && screens <= 2 && std::fabs(position[0]) >= 150.0f) {
         // Race HUD on the sides (position, lap, item box, timer, map: |x| >= 150 in 16:9 units,
         // as tested in Dolphin) moves out by the extra width, keeping its distance from the
         // screen edge; centred controls (countdown, banners, pause menu, name tags) stay.
@@ -429,6 +436,11 @@ PPC_NATIVE_OVERRIDE_VOID(805C33A8, ControlLoader_LoadVariant_HLE_805c33a8, (CpuC
 // The pane's size and texture coordinates are put back right after the draw.
 // ---------------------------------------------------------------------------------------------
 
+// ArmPlay: the end of a Grand Prix (the trophy and "better luck next time" screens: layouts "congratulations_*") is on screen. Its
+// standings slide in from just past the 16:9 frame, which a screen wider than 16:9 shows: there small pictures are clipped to the
+// frame (as a 16:9 TV shows them), see WidenPictureToScreenEdges. Set and cleared by ControlLoader_LoadVariant_HLE
+bool g_armplayAwardClip = false;
+
 extern "C" float g_armplayProjScaleX;  // last GXSetProjection(v): m[0] and m[3], orthographic flag
 extern "C" float g_armplayProjOffsetX; // (gx_transform.cpp)
 extern "C" int g_armplayProjOrtho;
@@ -441,6 +453,7 @@ struct EdgeWiden {
     // up to the frame as it is, and from there out to the screen's edge the column of the picture just inside the frame is carried on
     // (up to 3 quads: [left part] main [right part]). Only for a picture that doesn't repeat (clamped), so patterns still carry on.
     struct Quad { float x, width; float u[2][4]; };
+    bool skip = false;          // (wholly past the frame on the award screen: not drawn)
     int quadCount = 0;
     Quad quads[3] = {};
     float savedX = 0.0f;
@@ -498,6 +511,38 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
 
     const float left = scaleX * baseX + transX;
     const float right = scaleX * (baseX + width) + transX;
+    if (g_armplayAwardClip && right - left < frameHalf) {
+        // the award screen: a small picture past the 16:9 frame isn't drawn, one across it is cut at the frame (its texture with it)
+        if (right <= -frameHalf || left >= frameHalf) {
+            widen.skip = true;
+            return widen;
+        }
+        if (left < -frameHalf || right > frameHalf) {
+            const float L = baseX;
+            const float x0 = left < -frameHalf ? (-frameHalf - transX) / scaleX : L;
+            const float x1 = right > frameHalf ? (frameHalf - transX) / scaleX : L + width;
+            const uint32_t sets = texCoords != 0 ? std::min<uint32_t>(texCoordNum, 2u) : 0u;
+            widen.active = true;
+            widen.savedWidth = width;
+            widen.savedX = baseX;
+            widen.texCoords = texCoords;
+            widen.texSets = sets;
+            EdgeWiden::Quad& q = widen.quads[widen.quadCount++];
+            q.x = x0;
+            q.width = x1 - x0;
+            for (uint32_t set = 0; set < sets; ++set) {
+                for (uint32_t k = 0; k < 4; ++k) widen.savedU[set][k] = Memory::ReadFloat32(texCoords + set * 0x20u + (k / 2) * 0x10u + (k % 2) * 8u);
+                for (uint32_t row = 0; row < 2; ++row) {
+                    const float u0 = widen.savedU[set][row * 2];
+                    const float u1 = widen.savedU[set][row * 2 + 1];
+                    q.u[set][row * 2] = u0 + (x0 - L) / width * (u1 - u0);
+                    q.u[set][row * 2 + 1] = u0 + (x1 - L) / width * (u1 - u0);
+                }
+            }
+            return widen;
+        }
+        return widen;
+    }
 #if defined(__ANDROID__)
     // ArmPlay (TEMP-WIDEN): panes near a 16:9 edge that aren't widened, into WiiCompiled/armplay_widen.txt (each name once), to find the
     // ones that stop short (a thin black line under the "karts only" text bar, 2026-12-14)
@@ -706,7 +751,9 @@ extern "C" void Picture_DrawSelf_HLE_8007b220(CpuContext* ctx)
         ctx->gpr[8] = Memory::Read8(pic + 0xB9);
         InvokeIndirectCpu(MKW_GADDR(80084D20), ctx);
     };
-    if (widen.active && widen.quadCount > 0) {
+    if (widen.skip) {
+        // (not drawn: wholly past the frame on the award screen)
+    } else if (widen.active && widen.quadCount > 0) {
         for (int i = 0; i < widen.quadCount; ++i) {
             const EdgeWiden::Quad& q = widen.quads[i];
             Memory::WriteFloat32(basePt, q.x);
