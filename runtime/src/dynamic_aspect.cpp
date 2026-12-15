@@ -643,6 +643,29 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
         const bool colLeft = clamped && extraLeft > 0.0f && left < -frameHalf - 1.0f;
         const bool colRight = clamped && extraRight > 0.0f && right > frameHalf + 1.0f;
         const uint32_t sets = texCoords != 0 ? std::min<uint32_t>(texCoordNum, 2u) : 0u;
+#if defined(__ANDROID__)
+        // ArmPlay (TEMP-EDGES): every picture widened to the screen's edges, how (WiiCompiled/armplay_edges.txt, each name once)
+        const auto edgeNote = [&](const char* what, int a, int b) {
+            static int lines = 0;
+            if (lines >= 200) return;
+            char name[17] = {};
+            for (int i = 0; i < 16; ++i) name[i] = static_cast<char>(Memory::Read8(pic + 0xBC + i));
+            static std::vector<std::string> seen;
+            const std::string tag = std::string(name) + ":" + what;
+            if (std::find(seen.begin(), seen.end(), tag) != seen.end()) return;
+            seen.push_back(tag);
+            ++lines;
+            static const std::string path = (RuntimeConfigFile::ApplicationDataDirectory() / "armplay_edges.txt").string();
+            if (FILE* f = std::fopen(path.c_str(), lines == 1 ? "w" : "a")) {
+                const uint32_t bitsW = texInfo != 0 ? Memory::Read32(texInfo + 0x18) : 0;
+                std::fprintf(f, "%-16s %-10s %d %d  left %.1f right %.1f frame %.1f width %.1f fmt %u wrap %u tex %ux%u\n", name, what, a, b,
+                             left, right, frameHalf, width, bitsW >> 28, (bitsW >> 25) & 3u,
+                             texInfo != 0 ? Memory::Read16(texInfo + 8) : 0, texInfo != 0 ? Memory::Read16(texInfo + 10) : 0);
+                std::fclose(f);
+            }
+        };
+        edgeNote(clamped ? "clamped" : "wraps", colLeft ? 1 : 0, colRight ? 1 : 0);
+#endif
         if ((colLeft || colRight) && sets > 0) {
             const float L = baseX;
             const float R = baseX + width;
@@ -700,14 +723,14 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
                     for (float r : rows) {
                         uint8_t a[4], b[4];
                         if (!texelAtX(xa, r, a) || !texelAtX(xb, r, b)) return false;
-                        for (int k = 0; k < 4; ++k) if (std::abs(static_cast<int>(a[k]) - static_cast<int>(b[k])) > 28) return false;
+                        for (int k = 0; k < 4; ++k) if (std::abs(static_cast<int>(a[k]) - static_cast<int>(b[k])) > 40) return false;
                     }
                     return true;
                 };
                 const float available = std::fabs(edgeX - (inwardSign > 0 ? R : L)) / texel;
-                for (int m : {0, 1, 2, 3, 4, 6, 8, 12, 16}) {
-                    for (int p = 1; p <= 48; ++p) {
-                        const int n = std::max(2 * p, 12);
+                for (int m : {0, 1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64}) {
+                    for (int p = 1; p <= 64; ++p) {
+                        const int n = std::max(2 * p, 8);
                         if (static_cast<float>(m + n + p + 1) > available) break;
                         bool ok = true;
                         for (int i = 0; i < n && ok; ++i) {
@@ -722,7 +745,11 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
             // lays the found piece down from just inside the frame out to the screen's edge (false: too many pieces, use the column)
             const auto repeatOut = [&](float edgeX, float outwardSign, float outerX) {
                 int p = 0, m = 0;
-                if (!findRepeat(edgeX, -outwardSign, p, m) || p < 3) return false;          // (a repeat of a texel or two: a plain bar)
+                const bool found = findRepeat(edgeX, -outwardSign, p, m);
+#if defined(__ANDROID__)
+                edgeNote(found ? "repeat" : "norepeat", p, m);
+#endif
+                if (!found || p < 3) return false;          // (a repeat of a texel or two: a plain bar)
                 const float startX = edgeX - outwardSign * static_cast<float>(m) * texel;          // where the piece ends, inside the frame
                 const float pieceW = static_cast<float>(p) * texel;
                 const float pieceU0 = startX - outwardSign * pieceW;                               // the piece: [pieceU0, startX] (unordered)
