@@ -48,3 +48,4 @@ trickAirOnly
 awardOffScreen
 itemHoldSteady
 itemHoldInstant
+slideLog

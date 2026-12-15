@@ -1067,9 +1067,28 @@ static void ArmPlayLoadPaneMtx(CpuContext* ctx, bool textBox) {
             const float edge = frameHalf;
             const float knee = edge - 0.3f * frameHalf;
             const float far = std::max(it->second.maxU, edge);
+            float add = 0.0f;
             if (it->second.maxU >= edge - 0.02f * frameHalf && u > knee) {
                 const float t = std::min(1.0f, (u - knee) / std::max(far - knee, 1e-4f));
-                m[0][3] += (screenHalf - edge + 0.3f * frameHalf) * t + std::max(0.0f, u - far);
+                add = (screenHalf - edge + 0.3f * frameHalf) * t + std::max(0.0f, u - far);
+                m[0][3] += add;
+            }
+            {   // ArmPlay (TEMP-SLIDE): each layout root's and piece's place on the award screen, in frame halves, into WiiCompiled/armplay_slide.txt
+                static int lines = 0;
+                static std::vector<std::string> said;
+                char rn[17] = {0}, pn[17] = {0};
+                for (int i = 0; i < 16; ++i) { rn[i] = static_cast<char>(Memory::Read8(root + 0xBCu + i)); pn[i] = static_cast<char>(Memory::Read8(pane + 0xBCu + i)); }
+                const std::string tag = std::string(rn) + "/" + pn + ":" + std::to_string(static_cast<int>(x / frameHalf * 20.0f));
+                if (lines < 600 && std::find(said.begin(), said.end(), tag) == said.end()) {
+                    said.push_back(tag);
+                    ++lines;
+                    static const std::string path = (RuntimeConfigFile::ApplicationDataDirectory() / "armplay_slide.txt").string();
+                    if (FILE* f = std::fopen(path.c_str(), lines == 1 ? "w" : "a")) {
+                        std::fprintf(f, "gen %u root %-16s piece %-16s rootX %.3f pieceX %.3f leftmost %.3f maxLeftmost %.3f screen %.3f add %.3f\n", g_armplayAwardGen, rn, pn,
+                                     x / frameHalf, (m[0][3] - add) / frameHalf, u / frameHalf, it->second.maxU / frameHalf, screenHalf / frameHalf, add / frameHalf);
+                        std::fclose(f);
+                    }
+                }
             }
         }
     }
