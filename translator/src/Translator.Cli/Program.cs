@@ -2197,13 +2197,11 @@ void WriteResolvedDispatchProfile(
             group.OrderByDescending(entry => entry.Priority)
                  .ThenByDescending(entry => KindRank(entry.Kind))
                  .First().Kind == "native")
-        .Select(group => new
-        {
-            Address = group.Key,
-            Native = group.First(entry => entry.Kind == "native").Symbol,
-            NativeSource = group.First(entry => entry.Kind == "native").SourceFile,
-            Mod = group.First(entry => entry.Kind == "rr").Name
-        })
+        .Select(group => new NativeOverriddenModPatch(
+            group.Key,
+            group.First(entry => entry.Kind == "native").Symbol,
+            group.First(entry => entry.Kind == "native").SourceFile,
+            group.First(entry => entry.Kind == "rr").Name))
         .OrderBy(entry => entry.Address)
         .ToArray();
 
@@ -2221,16 +2219,13 @@ void WriteResolvedDispatchProfile(
             "see resolved_dispatch_profile.json -> NativeOverriddenModPatches.");
     }
 
+    // (a named record with compile-time JSON metadata, not an anonymous object: the Android translator (NativeAOT) can't make
+    // System.Text.Json's converters for an anonymous type's arrays at run time, and Retro Rewind's build on the phone stopped here,
+    // ArmPlay 2026-12-15. The same document, property for property)
     JsonOutput.WriteIfChanged(
         Path.Combine(outDir, "resolved_dispatch_profile.json"),
-        new
-        {
-            Format = "mkwii-resolved-dispatch-profile",
-            FormatVersion = 1,
-            NativeOverriddenModPatches = nativeOverriddenModPatches,
-            Entries = resolved
-        },
-        JsonOutput.Indented);
+        new ResolvedDispatchProfileDocument("mkwii-resolved-dispatch-profile", 1, nativeOverriddenModPatches, resolved),
+        CliJson.Indented);
 
     Console.WriteLine($"[translator] resolved dispatch profile: {resolved.Length:N0} winning address(es)");
 }
@@ -3992,6 +3987,29 @@ static TranslationOptions WithProjectCodegenPolicy(
 /// only controls whether usage brackets it.
 /// </summary>
 readonly record struct CommandOption(string Name, string? Value = null, bool Required = false);
+
+sealed record NativeOverriddenModPatch(uint Address, string Native, string NativeSource, string Mod);
+
+sealed record ResolvedDispatchProfileDocument(
+    string Format,
+    int FormatVersion,
+    NativeOverriddenModPatch[] NativeOverriddenModPatches,
+    ResolvedDispatchEntry[] Entries);
+
+/// <summary>Compile-time JSON metadata for the documents the CLI itself writes (NativeAOT on Android has no run-time converters).</summary>
+[System.Text.Json.Serialization.JsonSerializable(typeof(ResolvedDispatchProfileDocument))]
+internal partial class CliJsonContext : System.Text.Json.Serialization.JsonSerializerContext
+{
+}
+
+static class CliJson
+{
+    public static readonly System.Text.Json.JsonSerializerOptions Indented = new(JsonOutput.Indented)
+    {
+        TypeInfoResolver = System.Text.Json.Serialization.Metadata.JsonTypeInfoResolver.Combine(
+            CliJsonContext.Default, new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver())
+    };
+}
 
 sealed record ResolvedDispatchEntry(
     uint Address,

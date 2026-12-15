@@ -55,3 +55,4 @@ slideLog2
 awardStillOff
 edgeLog2
 edgeLog3
+rrTranslateAot

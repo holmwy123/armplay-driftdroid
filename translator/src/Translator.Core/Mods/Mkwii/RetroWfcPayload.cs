@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Translator.Core.Loading;
 
 namespace Translator.Core.Mods.Mkwii;
@@ -114,7 +115,7 @@ public static class RetroWfcPayload
 
         var helperModuleBase = checked(moduleGuestBase + helperModuleOffset);
         var semanticTargets = new Dictionary<string, RetroWfcSemanticActionTarget>(StringComparer.Ordinal);
-        var contractRecords = new List<Dictionary<string, object?>>();
+        var contractRecords = new List<JsonObject>();
         var pendingBranchBacks = new List<PendingBranchBack>();
         var recordCount = checked((int)((patchEnd - patchStart) / PatchRecordSize));
 
@@ -193,7 +194,11 @@ public static class RetroWfcPayload
             constructorsEnd,
             executableStart,
             executableEnd);
-        var contractJson = JsonSerializer.Serialize(new { patchRecords = contractRecords });
+        // (built as JSON nodes, not an anonymous object of dictionaries of objects: the Android translator (NativeAOT) can't make
+        // System.Text.Json's converters for those at run time, and building Retro Rewind on the phone stopped here, ArmPlay 2026-12-15)
+        var patchRecordsArray = new JsonArray();
+        foreach (var record in contractRecords) patchRecordsArray.Add(record);
+        var contractJson = new JsonObject { ["patchRecords"] = patchRecordsArray }.ToJsonString();
         var loweringPlan = RetroWfcContractLoweringPlanner.Build(
             contractJson,
             baseManifest,
@@ -228,7 +233,7 @@ public static class RetroWfcPayload
 
     private static void AddStaticBytePatch(
         byte[] payloadImage,
-        List<Dictionary<string, object?>> records,
+        List<JsonObject> records,
         int index,
         uint address,
         uint sourceOffset,
@@ -236,22 +241,22 @@ public static class RetroWfcPayload
     {
         RequireRange(payloadImage, sourceOffset, size, $"patch #{index} source bytes");
         var bytes = payloadImage.AsSpan(checked((int)sourceOffset), checked((int)size));
-        records.Add(new Dictionary<string, object?>
+        records.Add(new JsonObject
         {
             ["index"] = index,
             ["intent"] = "staticBytes",
             ["typeName"] = "write",
             ["address"] = $"0x{address:X8}",
-            ["sourceBytes"] = new
+            ["sourceBytes"] = new JsonObject
             {
-                kind = "payloadSlice",
-                hex = ChecksumUtilities.ToHex(bytes),
-                sha256 = ChecksumUtilities.Sha256Hex(bytes),
+                ["kind"] = "payloadSlice",
+                ["hex"] = ChecksumUtilities.ToHex(bytes),
+                ["sha256"] = ChecksumUtilities.Sha256Hex(bytes),
             },
-            ["target"] = new
+            ["target"] = new JsonObject
             {
-                resolvedBy = "sourceBytes",
-                resolutionRequired = false,
+                ["resolvedBy"] = "sourceBytes",
+                ["resolutionRequired"] = false,
             },
         });
     }
@@ -260,7 +265,7 @@ public static class RetroWfcPayload
         byte[] payloadImage,
         BaseManifest baseManifest,
         Dictionary<string, RetroWfcSemanticActionTarget> semanticTargets,
-        List<Dictionary<string, object?>> records,
+        List<JsonObject> records,
         List<PendingBranchBack> pendingBranchBacks,
         int index,
         byte type,
@@ -311,14 +316,14 @@ public static class RetroWfcPayload
             5 => ("executableCtrCall", "branchCtrLink", 4),
             _ => throw new InvalidOperationException(),
         };
-        records.Add(new Dictionary<string, object?>
+        records.Add(new JsonObject
         {
             ["index"] = index,
             ["intent"] = intent,
             ["typeName"] = typeName,
             ["address"] = $"0x{address:X8}",
             ["instructionCount"] = instructionCount,
-            ["semanticActionIds"] = new[] { actionId },
+            ["semanticActionIds"] = new JsonArray(JsonValue.Create(actionId)),
         });
     }
 
@@ -326,7 +331,7 @@ public static class RetroWfcPayload
         byte[] payloadImage,
         BaseManifest baseManifest,
         Dictionary<string, RetroWfcSemanticActionTarget> semanticTargets,
-        List<Dictionary<string, object?>> records,
+        List<JsonObject> records,
         int index,
         uint address,
         uint targetValue,
@@ -349,13 +354,13 @@ public static class RetroWfcPayload
         semanticTargets.Add(
             actionId,
             new RetroWfcSemanticActionTarget(actionId, targetKind, targetAddress, moduleOffset, null, "wwfc-payload"));
-        records.Add(new Dictionary<string, object?>
+        records.Add(new JsonObject
         {
             ["index"] = index,
             ["intent"] = "staticPointer",
             ["typeName"] = "writePointer",
             ["address"] = $"0x{address:X8}",
-            ["semanticActionIds"] = new[] { actionId },
+            ["semanticActionIds"] = new JsonArray(JsonValue.Create(actionId)),
         });
     }
 
