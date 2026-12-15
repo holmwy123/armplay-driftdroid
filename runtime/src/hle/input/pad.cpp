@@ -191,6 +191,16 @@ extern "C" uint32_t PAD__Read_HLE(uint32_t statusPtr)
     }
 #endif
 #if defined(__ANDROID__)
+    // ArmPlay: an analog trigger is a click: any press past a small dead zone is the whole button (the digital L / R and the full
+    // analog value), so L2 / R2 do exactly what L1 / R1 do (R2 drifted on the analog value but never reached the R trick below,
+    // which reads the digital R)
+    for (uint32_t chan = 0; chan < PAD_CHANMAX; ++chan) {
+        PADStatus& pad = statuses[chan];
+        if (pad.err != PAD_ERR_NONE) continue;
+        constexpr uint8_t kTriggerClick = 24;
+        if (pad.triggerL > kTriggerClick || (pad.button & PAD_TRIGGER_L) != 0) { pad.button |= PAD_TRIGGER_L; pad.triggerL = 255; }
+        if (pad.triggerR > kTriggerClick || (pad.button & PAD_TRIGGER_R) != 0) { pad.button |= PAD_TRIGGER_R; pad.triggerR = 255; }
+    }
     ApplyArmPlayTricks(statuses);
 #endif
 #if !defined(__SWITCH__) && !defined(__ANDROID__)
