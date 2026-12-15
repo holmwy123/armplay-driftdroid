@@ -1,0 +1,37 @@
+# What ArmPlay needs of this engine, one name per line (ArmPlay's WiiRecomp.FEATURES): ArmPlay offers "Update" for a game built
+# without one, and fetches these sources again when a name it knows is missing here. Add a name when a change ArmPlay relies on lands;
+# never take one out (rewording or reworking the code behind a name is fine: ArmPlay only reads this list)
+armplaySettings
+classicController
+classicUnits
+startupState
+safeStartupState
+classicFormat
+speed
+fpsLog
+jniRefs
+repin
+frameBreakdown
+hintSwitch
+utilFloor
+menuPauseFpsMinus
+widenEdge3
+widenColumns
+abortTrace
+widenOverlap
+fpsInterp
+rumbleLog
+touchPortOne
+partyOnline
+rumblePhone
+fpsOffDefault
+shouldersSame
+awardLog
+seamInside
+classicRumble
+triggerClick
+awardClip
+repeatPattern
+awardScissor
+edgesLog
+barsAtFrame
