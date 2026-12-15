@@ -1,3 +1,4 @@
+#include <chrono>
 #include "hle_stubs.h"
 #include "guest_abi/guest_region.h"
 #include "memory.h"
@@ -1072,7 +1073,7 @@ static void ArmPlayLoadPaneMtx(CpuContext* ctx, bool textBox) {
             // that waits past the 16:9 frame (its leftmost piece's middle beyond the frame's edge: unseen on a 16:9 TV) is moved on
             // past the phone's edge, and as it slides in it comes back to its own place by the time it's 30% of the frame's
             // half inside the edge. Layouts that never went past the frame aren't moved at all (the final screen as the game draws it)
-            struct Seen { float minRel; float maxU; };
+            struct Seen { float minRel; float maxU; float lastX; int64_t movedMs; };
             static std::unordered_map<uint32_t, Seen> seen;
             static uint32_t seenGen = 0;
             if (seenGen != g_armplayAwardGen) { seen.clear(); seenGen = g_armplayAwardGen; }
@@ -1083,7 +1084,9 @@ static void ArmPlayLoadPaneMtx(CpuContext* ctx, bool textBox) {
             bool shows = true;
             for (uint32_t q = pane, i = 0; q != 0 && i < 64; q = Memory::Read32(q + 0x0Cu), ++i)
                 if (Memory::Read8(q + 0xB8u) == 0) { shows = false; break; }
-            auto it = seen.try_emplace(root, Seen{1e9f, -1e9f}).first;
+            const int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+            auto it = seen.try_emplace(root, Seen{1e9f, -1e9f, x, nowMs - 10000}).first;          // (a layout first seen counts as standing still)
+            if (std::fabs(x - it->second.lastX) > 0.002f * frameHalf) { it->second.lastX = x; it->second.movedMs = nowMs; }
             if (shows) it->second.minRel = std::min(it->second.minRel, rel);
             const float u = x + (it->second.minRel < 1e8f ? it->second.minRel : rel);
             it->second.maxU = std::max(it->second.maxU, u);
@@ -1095,6 +1098,23 @@ static void ArmPlayLoadPaneMtx(CpuContext* ctx, bool textBox) {
                 const float t = std::min(1.0f, (u - knee) / std::max(far - knee, 1e-4f));
                 add = (screenHalf - edge + 0.3f * frameHalf) * t + std::max(0.0f, u - far);
                 m[0][3] += add;
+            }
+            // a piece that shows, standing still past the 16:9 frame's right edge (where a 16:9 TV shows nothing): moved on past the
+            // phone's edge, as the TV would have it. The award screen's 1st-6th labels and class still sat at the right edge
+            // (2026-12-15, Xiaomi); pieces sliding through still slide (only a layout that hasn't moved for 0.3 s is moved off)
+            if (shows && nowMs - it->second.movedMs > 300 && m[0][3] > edge + 0.01f * frameHalf && m[0][3] < screenHalf + frameHalf) {
+                const float off = screenHalf + frameHalf - m[0][3];
+                m[0][3] += off; add += off;
+                static int hid = 0;
+                if (hid < 60) { ++hid;
+                    char pn3[17] = {0};
+                    for (int i = 0; i < 16; ++i) pn3[i] = static_cast<char>(Memory::Read8(pane + 0xBCu + i));
+                    static const std::string path3 = (RuntimeConfigFile::ApplicationDataDirectory() / "armplay_slide3.txt").string();
+                    if (FILE* f = std::fopen(path3.c_str(), hid == 1 ? "w" : "a")) {
+                        std::fprintf(f, "hid %-16s rootX %.3f pieceX %.3f text %d\n", pn3, x / frameHalf, (m[0][3] - off) / frameHalf, textBox ? 1 : 0);
+                        std::fclose(f);
+                    }
+                }
             }
             {   // ArmPlay (TEMP-SLIDE): each layout root's and piece's place on the award screen, in frame halves, into WiiCompiled/armplay_slide.txt
                 static int lines = 0;
