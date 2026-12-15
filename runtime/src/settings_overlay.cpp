@@ -2968,11 +2968,14 @@ void HandleEvents(const AuroraEvent* events) noexcept {
         if (IsToggleKey(ev->sdl, SDL_SCANCODE_F9)) {
             SetQuickPanelVisible(!g_quickPanelVisible);
         }
-        // Minus opens the quick panel on a controller (the Switch has no function keys).
+        // Minus opens the quick panel on a controller (the Switch has no function keys). Not in ArmPlay (Android): there minus is the
+        // game's, and held it opens ArmPlay's own in-game menu (WiiMenu); its quick panel opening on minus came up mid-race
+#if !defined(__ANDROID__)
         if (ev->sdl.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && ev->sdl.gbutton.button == SDL_GAMEPAD_BUTTON_BACK &&
             !g_topBarVisible) {
             SetQuickPanelVisible(!g_quickPanelVisible);
         }
+#endif
         // Controller shortcut (the Switch has no F10): click both sticks together.
         if (ev->sdl.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || ev->sdl.type == SDL_EVENT_GAMEPAD_BUTTON_UP) {
             static bool leftStickHeld = false;
@@ -2984,9 +2987,11 @@ void HandleEvents(const AuroraEvent* events) noexcept {
             } else if (ev->sdl.gbutton.button == SDL_GAMEPAD_BUTTON_RIGHT_STICK) {
                 rightStickHeld = down;
             }
+#if !defined(__ANDROID__)          // (not in ArmPlay: both sticks clicked are the game's, and ArmPlay has its own menus)
             if (!wasBoth && leftStickHeld && rightStickHeld) {
                 SetTopBarVisible(!g_topBarVisible);
             }
+#endif
         }
 #if defined(__SWITCH__)
         // Drive the settings panel's controller navigation straight from the gamepad events: the

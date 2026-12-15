@@ -1034,6 +1034,23 @@ static void ArmPlayLoadPaneMtx(CpuContext* ctx, bool textBox) {
         m[1][1] = -m[1][1];
         m[2][1] = -m[2][1];
     }
+    // ArmPlay (TEMP-SLIDE2): on the award screen, the pieces the slide below doesn't look at (another projection) and where they are,
+    // into WiiCompiled/armplay_slide2.txt: the 1st-6th column still showed at the right edge (2026-12-15)
+    if (g_armplayAwardClip && !(g_armplayProjOrtho != 0 && std::fabs(g_armplayProjOffsetX) < 0.001f && g_armplayProjScaleX > 1e-6f)) {
+        static int lines2 = 0;
+        static std::vector<std::string> said2;
+        char pn[17] = {0};
+        for (int i = 0; i < 16; ++i) pn[i] = static_cast<char>(Memory::Read8(pane + 0xBCu + i));
+        const std::string tag = std::string(pn) + ":" + std::to_string(static_cast<int>(m[0][3] / 20.0f));
+        if (lines2 < 300 && std::find(said2.begin(), said2.end(), tag) == said2.end()) {
+            said2.push_back(tag); ++lines2;
+            static const std::string path2 = (RuntimeConfigFile::ApplicationDataDirectory() / "armplay_slide2.txt").string();
+            if (FILE* f = std::fopen(path2.c_str(), lines2 == 1 ? "w" : "a")) {
+                std::fprintf(f, "piece %-16s x %.1f y %.1f ortho %d offX %.4f scaleX %.6f text %d\n", pn, m[0][3], m[1][3], static_cast<int>(g_armplayProjOrtho), g_armplayProjOffsetX, g_armplayProjScaleX, textBox ? 1 : 0);
+                std::fclose(f);
+            }
+        }
+    }
     // the slide in from off the screen (award screen, the menus' own centred 2D only)
     if (g_armplayAwardClip && g_armplayProjOrtho != 0 && std::fabs(g_armplayProjOffsetX) < 0.001f && g_armplayProjScaleX > 1e-6f) {
         const float share = ArmPlayFrameShare();

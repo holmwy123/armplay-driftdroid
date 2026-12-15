@@ -50,3 +50,5 @@ itemHoldSteady
 itemHoldInstant
 slideLog
 awardShownOnly
+minusIsGame
+slideLog2
