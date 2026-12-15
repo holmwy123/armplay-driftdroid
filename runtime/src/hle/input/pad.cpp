@@ -108,8 +108,31 @@ struct TrickState {
     long long tapAt = -1;     // ms: when the next tap starts (-1: none waiting)
     long long tapUntil = -1;  // ms: the tap in progress ends
     uint16_t tapButtons = 0;
+    long long armUntil = -1;  // ms: R was pressed, a trick is waiting for the kart to leave the ground (-1: none)
+    bool tapFromR = false;    // the tap in progress is R's trick (cut when the kart lands)
 };
 TrickState g_tricks[PAD_CHANMAX];
+
+// Whether this controller's kart is in the air, from the game's own kart state (Kart::KartObjectManager::s_instance PAL 0x809C18F8:
+// +0x20 the karts, +0x24 how many; a kart's KartState at +0x20; its flags from +4, bit n of word n/32: 18 touching the ground,
+// 0x81 a player on this console). Controller n is the n-th kart played on this console. -1: not known (not racing)
+int KartAirborne(uint32_t chan) {
+    uint32_t mgr = 0, objs = 0, w = 0;
+    if (!Memory::TryRead32(MKW_GADDR(809c18f8), mgr) || mgr == 0 || !Memory::TryRead32(mgr + 0x20, objs) || objs == 0) return -1;
+    if (!Memory::TryRead32(mgr + 0x24, w)) return -1;
+    const uint32_t count = std::min<uint32_t>(w >> 24, 12);
+    uint32_t local = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        uint32_t obj = 0, state = 0, flags4 = 0, ground = 0;
+        if (!Memory::TryRead32(objs + i * 4, obj) || obj == 0 || !Memory::TryRead32(obj + 0x20, state) || state == 0) return -1;
+        if (!Memory::TryRead32(state + 0x14, flags4)) return -1;
+        if ((flags4 & 0x2) == 0) continue;
+        if (local++ != chan) continue;
+        if (!Memory::TryRead32(state + 0x4, ground)) return -1;
+        return (ground & 0x40000u) != 0 ? 0 : 1;
+    }
+    return -1;
+}
 
 long long NowMs() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -148,7 +171,25 @@ void ApplyArmPlayTricks(PADStatus* statuses) {
         }
         const bool rDown = (pad.button & PAD_TRIGGER_R) != 0;
         if (rDown && !t.rWasDown) {
-            t.tapAt = now + 34;  // (2 frames after R: the hop is in the air; the game takes a trick from one frame of the D-pad)
+            // the trick waits until the kart is really in the air (off a ramp, or the hop): up pressed on the ground is a bike's
+            // wheelie, which R pressed again and again on the ground used to do. Not in a race / not known: 2 frames after R as before
+            t.tapAt = now + 34;
+            t.armUntil = now + 300;
+        }
+        const int air = (t.armUntil >= now || now < t.tapUntil) ? KartAirborne(chan) : -1;
+        if (air == 0 && now < t.tapUntil && t.tapFromR) {
+            t.tapUntil = -1;  // (it landed: up let go at once)
+        }
+        if (t.armUntil >= now && air >= 0) {
+            t.tapAt = -1;
+            if (air == 1) {
+                t.tapButtons = StickDirection(pad.stickX, pad.stickY);
+                t.tapUntil = now + 34;
+                t.tapFromR = true;
+                t.armUntil = -1;
+            }
+        } else if (t.armUntil >= 0 && t.armUntil < now) {
+            t.armUntil = -1;  // (never left the ground: no trick, no wheelie)
         }
         t.rWasDown = rDown;
         const int rx = pad.substickX;
@@ -159,11 +200,13 @@ void ApplyArmPlayTricks(PADStatus* statuses) {
             t.tapButtons = std::abs(rx) > std::abs(ry) ? (rx > 0 ? PAD_BUTTON_RIGHT : PAD_BUTTON_LEFT)
                                                        : (ry > 0 ? PAD_BUTTON_UP : PAD_BUTTON_DOWN);
             t.tapUntil = now + 110;
+            t.tapFromR = false;
         } else if (far < 38) {
             t.flicked = false;
         }
         if (t.tapAt >= 0 && now >= t.tapAt) {
             t.tapButtons = StickDirection(pad.stickX, pad.stickY);
+            t.tapFromR = true;
             t.tapUntil = now + 34;  // (2 frames: over 4 frames after R, before a hop lands; it was 110 ms, and its end on the ground wheelied)
             t.tapAt = -1;
         }

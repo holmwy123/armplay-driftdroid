@@ -44,3 +44,4 @@ awardSlide
 lHoldLog
 trickShortTap
 gameRead
+trickAirOnly
