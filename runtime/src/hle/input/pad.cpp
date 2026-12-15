@@ -1,3 +1,6 @@
+#if defined(__ANDROID__)
+#include <android/log.h>
+#endif
 #include "hle_stubs.h"
 #include "guest_abi/guest_region.h"
 #include "memory.h"
@@ -200,6 +203,18 @@ extern "C" uint32_t PAD__Read_HLE(uint32_t statusPtr)
         constexpr uint8_t kTriggerClick = 24;
         if (pad.triggerL > kTriggerClick || (pad.button & PAD_TRIGGER_L) != 0) { pad.button |= PAD_TRIGGER_L; pad.triggerL = 255; }
         if (pad.triggerR > kTriggerClick || (pad.button & PAD_TRIGGER_R) != 0) { pad.button |= PAD_TRIGGER_R; pad.triggerR = 255; }
+    }
+    {   // ArmPlay (TEMP-LHOLD): player 1's L as the game gets it, on every change, with what made it (the L button, the analog value)
+        static bool was = false;
+        static uint32_t lines = 0;
+        const PADStatus& p0 = statuses[0];
+        const bool now = p0.err == PAD_ERR_NONE && (p0.button & PAD_TRIGGER_L) != 0;
+        if (now != was && lines < 400) {
+            ++lines;
+            __android_log_print(ANDROID_LOG_INFO, "WiiCompiled", "L hold: %s (err %d, buttons %04x, analog L %u)", now ? "on" : "off",
+                                static_cast<int>(p0.err), static_cast<unsigned>(p0.button), static_cast<unsigned>(p0.triggerL));
+        }
+        was = now;
     }
     ApplyArmPlayTricks(statuses);
 #endif
