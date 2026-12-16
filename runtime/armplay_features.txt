@@ -67,3 +67,4 @@ rrTitleLines
 rrLineStripes
 linkRace
 linkNoWrap
+linkHooksEmpty
