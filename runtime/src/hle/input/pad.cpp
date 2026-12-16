@@ -282,6 +282,10 @@ extern "C" uint32_t PAD__Read_HLE(uint32_t statusPtr)
     // controller was read at the frame's start, armplay_link.cpp); otherwise this phone's controllers as always
     static const bool linkReader = [] { ArmLink::SetLocalReader(ReadLocalPadsForLink); return true; }();
     (void)linkReader;
+    // the link's frame (race setup, meeting the other phone, waiting for its inputs): once per pad read, the same count on both phones.
+    // (Not a wrapper round one of the game's functions: the build leaves out the game's own code for a function the engine replaces,
+    // so a wrapper can't call it; that stopped the game at start-up, 2026-12-16)
+    if (ArmLink::Active()) ArmLink::OnInputFrame(CurrentCpuContext());
     const bool linkFrame = ArmLink::FramePads(statuses);
     uint32_t rumbleMask = linkFrame ? 0u : ReadLocalPads(statuses);
     if (!linkFrame) ArmLink::MenuPads(statuses);

@@ -355,6 +355,7 @@ struct SavedRegs {
 
 // UI::SectionManager::setNextSection(id, anim)
 void SetNextSection(CpuContext* ctx, uint32_t section) {
+    if (!ctx) return;
     uint32_t sm = 0;
     if (!Memory::TryRead32(kSectionManagerPtr, sm) || sm == 0) return;
     const SavedRegs saved(ctx);
@@ -543,6 +544,11 @@ void OnInputFrame(CpuContext* ctx) {
     }
 
     if (g.host) {
+        // a race appeared on the host: its settings go to the guest, then both meet
+        if (g.phase == Phase::Idle && RacePresent()) {
+            uint32_t cfg = 0;
+            if (Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0) AfterInitRace(cfg);
+        }
         if (g.phase == Phase::RaceComing) {
             // resend the race's settings until the guest has them
             static auto lastScen = Clock::time_point{};
@@ -583,7 +589,22 @@ void OnInputFrame(CpuContext* ctx) {
         SetNextSection(ctx, section);
         g.phase = Phase::RaceComing;
     }
-    if (g.phase == Phase::RaceComing && RacePresent()) StartSyncedRace();
+    if (g.phase == Phase::RaceComing && RacePresent()) {
+        uint32_t cfg = 0;
+        if (Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0) {
+            // (logged: how far this phone's own race settings were from the host's)
+            std::vector<uint8_t> hostRace;
+            { std::lock_guard<std::mutex> lock(g.mutex); if (g.scen.size() >= 4 + kRegisteredPadsSize + kScenarioSize * 2) hostRace.assign(g.scen.begin() + 4 + kRegisteredPadsSize + kScenarioSize, g.scen.begin() + 4 + kRegisteredPadsSize + kScenarioSize * 2); }
+            if (!hostRace.empty()) {
+                const uint8_t* mine = Memory::GetPointer(cfg + kRaceScenario, kScenarioSize);
+                uint32_t diff = 0;
+                for (uint32_t i = 0; i < kScenarioSize; ++i) if (i < kScenarioGhostBuffer || i >= kScenarioGhostBuffer + 4) diff += mine[i] != hostRace[i];
+                Log("race settings: %u bytes differ from the host's", diff);
+            }
+            AfterInitRace(cfg);
+        }
+        StartSyncedRace();
+    }
 }
 
 bool FramePads(PADStatus* statuses) {
