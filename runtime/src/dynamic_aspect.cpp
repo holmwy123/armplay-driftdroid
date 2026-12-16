@@ -1049,6 +1049,17 @@ float ArmPlayFrameShare() {
     return static_cast<float>(MkwDynamicAspect::kEggRecordWidth169) / canvas;
 }
 
+// ArmPlay: whether a pane is really drawn: its own global alpha (+0xB9, the alpha it is drawn with: its own times its parent's only when
+// it takes its parent's, "influenced alpha") is not 0 and it and every parent are visible (flag +0xBB bit 0). Reading each parent's own
+// alpha (+0xB8), as before, counted pieces under a see-through container as hidden although they draw (they don't take its alpha):
+// the award screen's "150cc / 1st-6th" board was never moved off for that (2026-12-15)
+static bool ArmPlayPaneShows(uint32_t pane) {
+    if (Memory::Read8(pane + 0xB9u) == 0) return false;
+    for (uint32_t q = pane, i = 0; q != 0 && i < 64; q = Memory::Read32(q + 0x0Cu), ++i)
+        if ((Memory::Read8(q + 0xBBu) & 1u) == 0) return false;
+    return true;
+}
+
 static void ArmPlayLoadPaneMtx(CpuContext* ctx, bool textBox) {
     const uint32_t pane = ctx->gpr[3];
     const uint32_t drawInfo = ctx->gpr[4];
@@ -1083,7 +1094,8 @@ static void ArmPlayLoadPaneMtx(CpuContext* ctx, bool textBox) {
         if (share2 < 0.999f && std::fabs(px) > fh * 1.02f && std::fabs(px) < (1.0f / g_armplayProjScaleX) * 1.3f) {
             bool shows2 = true;
             uint32_t root2 = pane;
-            for (uint32_t q = pane, i = 0; q != 0 && i < 64; q = Memory::Read32(q + 0x0Cu), ++i) { if (Memory::Read8(q + 0xB8u) == 0) shows2 = false; root2 = q; }
+            for (uint32_t q = pane, i = 0; q != 0 && i < 64; q = Memory::Read32(q + 0x0Cu), ++i) root2 = q;
+            shows2 = ArmPlayPaneShows(pane);
             static int lines3 = 0;
             static std::vector<std::string> said3;
             // (from each award screen on only: the menus filled the 400 lines before the first cup ended, 2026-12-15)
@@ -1149,9 +1161,7 @@ static void ArmPlayLoadPaneMtx(CpuContext* ctx, bool textBox) {
             // only pieces that show count for where the layout starts: the cup award's rows keep pieces at alpha 0 (a separator line
             // and the character icon, far left of the row) until the row has slid in, and counting them kept the rows' leftmost inside
             // the frame, so nothing moved (2026-12-15 log: "line" 0.93 frame halves left of the row's root)
-            bool shows = true;
-            for (uint32_t q = pane, i = 0; q != 0 && i < 64; q = Memory::Read32(q + 0x0Cu), ++i)
-                if (Memory::Read8(q + 0xB8u) == 0) { shows = false; break; }
+            const bool shows = ArmPlayPaneShows(pane);
             const int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
             auto it = seen.try_emplace(root, Seen{1e9f, -1e9f, x, nowMs - 10000}).first;          // (a layout first seen counts as standing still)
             if (std::fabs(x - it->second.lastX) > 0.002f * frameHalf) { it->second.lastX = x; it->second.movedMs = nowMs; }
