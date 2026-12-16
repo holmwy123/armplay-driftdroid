@@ -1,0 +1,40 @@
+#pragma once
+
+// ArmPlay "Link race": two phones run the same Mario Kart Wii race in step (lockstep on the race's frames).
+// Inert unless ArmPlay starts the game with ARMPLAY_LINK_ROLE set (see armplay_link.cpp for the variables).
+// Design notes: the project doc claude/armplay-mkwii-link-race.md.
+
+#include <cstdint>
+
+struct PADStatus;
+struct CpuContext;
+
+namespace ArmLink {
+
+bool Active();   // ArmPlay asked for a link (this phone is the host or the guest)
+bool IsHost();
+int Me();        // this phone's player channel: 0 host, 1 guest
+bool Synced();   // a race is running in step right now
+
+// The local phone's own controllers, read the normal way (pad.cpp registers it): chan 0 is this phone's player.
+using LocalReader = void (*)(PADStatus* statuses);
+void SetLocalReader(LocalReader reader);
+
+// Once per game frame, from the start of System::InputManager::calc (before the game reads its pads).
+// Runs the link (race start, waiting for the other phone, the frame's inputs). May block.
+void OnInputFrame(CpuContext* ctx);
+
+// PAD read (pad.cpp): during a synced race fills chan 0..3 with the frame's inputs and returns true;
+// otherwise returns false and the normal read happens (MenuPads may then adjust it).
+bool FramePads(PADStatus* statuses);
+// Outside a synced race, on the host: player 2 copies player 1, so the host can choose for both in the menus.
+void MenuPads(PADStatus* statuses);
+
+// OSGetTime during a synced race: the same value on both phones (from the race's frame number).
+bool LinkTime(uint64_t& timeBase);
+
+// RaceConfig::initRace (wrapped in armplay_link_hooks.cpp): before / after the game's own.
+void BeforeInitRace(uint32_t raceConfig);
+void AfterInitRace(uint32_t raceConfig);
+
+} // namespace ArmLink

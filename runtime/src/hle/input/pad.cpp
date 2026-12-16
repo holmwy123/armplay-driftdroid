@@ -7,6 +7,7 @@
 #include "hle/controller_status_contract.h"
 #include "wii_remote_input.h"
 #include "runtime_log.h"
+#include "armplay_link.h"
 
 #include <algorithm>
 #include <atomic>
@@ -218,16 +219,11 @@ void ApplyArmPlayTricks(PADStatus* statuses) {
 } // namespace
 #endif
 
-extern "C" uint32_t PAD__Read_HLE(uint32_t statusPtr)
+// This phone's own controllers, read and prepared the ArmPlay way (tilt, triggers as clicks, the R trick). linkKart: in a
+// Link race, the kart this phone's player 1 drives (for the trick's in-the-air check).
+static uint32_t ReadLocalPads(PADStatus* statuses, int linkKart = 0)
 {
-    if (statusPtr == 0) {
-        return 0;
-    }
-
-    PADStatus statuses[PAD_CHANMAX]{};
     uint32_t rumbleMask = PADRead(statuses);
-    const bool driving = PlayerIsDriving();
-    g_playerDriving.store(driving, std::memory_order_relaxed);
 #if defined(__ANDROID__)
     // Tilt steering also steers a real controller that is player 1 (a Pro Controller with the phone
     // in a clip): MotionSteering.kt's value otherwise only reaches the touch gamepad. As on Switch,
@@ -262,9 +258,35 @@ extern "C" uint32_t PAD__Read_HLE(uint32_t statusPtr)
         }
         was = now;
     }
-    // ArmPlay: L reaches the game the moment it changes (no hold-steadying: it delayed throwing a held item)
+    // ArmPlay: L reaches the game the moment it changes (no hold-steadying: it delayed throwing a held item).
+    // (Tricks look at the kart's own state: in a Link race this phone's controller drives kart linkKart, so it is
+    // checked as that kart's controller.)
+    if (linkKart > 0 && linkKart < static_cast<int>(PAD_CHANMAX)) std::swap(statuses[0], statuses[linkKart]);
     ApplyArmPlayTricks(statuses);
+    if (linkKart > 0 && linkKart < static_cast<int>(PAD_CHANMAX)) std::swap(statuses[0], statuses[linkKart]);
 #endif
+    return rumbleMask;
+}
+
+// ArmPlay Link race: the frame's own input from this phone (chan 0 = this phone's player)
+static void ReadLocalPadsForLink(PADStatus* statuses) { ReadLocalPads(statuses, ArmLink::Me()); }
+
+extern "C" uint32_t PAD__Read_HLE(uint32_t statusPtr)
+{
+    if (statusPtr == 0) {
+        return 0;
+    }
+
+    PADStatus statuses[PAD_CHANMAX]{};
+    // ArmPlay Link race: during a race run in step on two phones, the frame's inputs from both phones (each phone's own
+    // controller was read at the frame's start, armplay_link.cpp); otherwise this phone's controllers as always
+    static const bool linkReader = [] { ArmLink::SetLocalReader(ReadLocalPadsForLink); return true; }();
+    (void)linkReader;
+    const bool linkFrame = ArmLink::FramePads(statuses);
+    uint32_t rumbleMask = linkFrame ? 0u : ReadLocalPads(statuses);
+    if (!linkFrame) ArmLink::MenuPads(statuses);
+    const bool driving = PlayerIsDriving();
+    g_playerDriving.store(driving, std::memory_order_relaxed);
 #if !defined(__SWITCH__) && !defined(__ANDROID__)
     // TEMP-WHEEL: MKW_TEST_PAD_PROBE=1 prints player 1's race buttons whenever they change
     // (the same word kpad.cpp's probe prints in Wii Remote mode).

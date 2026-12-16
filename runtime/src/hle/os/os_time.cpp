@@ -3,6 +3,7 @@
 #include "ppc_runtime.h"
 #include "runtime_log.h"
 #include "os_internal.h"
+#include "armplay_link.h"
 
 #include <cstdint>
 #include <iostream>
@@ -51,6 +52,12 @@ extern "C" void OS__GetTime_HLE(CpuContext* ctx)
     uint32_t hi = 0;
     uint32_t lo = 0;
     ReadTimeBaseRegisters(hi, lo);
+    // ArmPlay Link race: during a race run in step on two phones, the game's clock is the race's frame (the same on both)
+    uint64_t link = 0;
+    if (ArmLink::LinkTime(link)) {
+        hi = static_cast<uint32_t>(link >> 32);
+        lo = static_cast<uint32_t>(link);
+    }
     ctx->gpr[3] = hi;
     ctx->gpr[4] = lo;
 }
