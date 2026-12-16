@@ -950,7 +950,157 @@ void PutPictureBack(uint32_t pic, const EdgeWiden& widen) {
     }
 }
 
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// ArmPlay: Retro Rewind's title screen on a screen wider than 16:9 (user, 2026-12-15, from the approved mockup). Its picture is
+// nine panels (a Mario in each) over a rainbow with a checker, split by white lines with a soft glow. Past the 16:9 frame the
+// pattern carries on: more panels of the same width, without Marios (the background alone, kRrTitleBg*), each with its white line
+// and glow, out to the screen's edges, however wide the screen. Nothing is stretched: the panels are drawn new, as quads of the
+// picture's own material, its texture read at one white texel (in a white line) and coloured by the vertex colours.
+#include "armplay_rr_title_bg.inc"
+
+// 1: title_top (the picture's top 140 rows), 2: title_bottom (its other 316), 0: something else. Checked by the texture itself
+// (size, format and a few texels), so another Retro Rewind version's picture is left alone
+int ArmPlayRrTitlePart(uint32_t pic) {
+    if (!RuntimeProduct::IsRetroRewind() || !g_widescreenConfigured) return 0;
+    const uint32_t material = Memory::Read32(pic + 0x28);
+    const uint32_t texInfo = material != 0 ? Memory::Read32(material + 0x40) : 0;
+    if (texInfo == 0) return 0;
+    const uint32_t image = Memory::Read32(texInfo + 0x00);
+    const int w = Memory::Read16(texInfo + 0x08), h = Memory::Read16(texInfo + 0x0A);
+    const uint32_t format = Memory::Read32(texInfo + 0x18) >> 28;
+    if (w != 832 || format != 4 || (h != 140 && h != 316)) return 0;
+    static uint32_t knownImage[2] = {0, 0};
+    static int knownPart[2] = {0, 0};
+    for (int i = 0; i < 2; ++i) if (knownImage[i] == image) return knownPart[i];
+    const RrTexel* check = h == 140 ? kRrTitleTopCheck : kRrTitleBottomCheck;
+    int part = h == 140 ? 1 : 2;
+    for (int i = 0; i < 5; ++i) {
+        uint8_t c[4];
+        if (!TexelRgba(image, format, w, h, check[i].x, check[i].y, c) ||
+            std::abs(c[0] - check[i].r) > 6 || std::abs(c[1] - check[i].g) > 6 || std::abs(c[2] - check[i].b) > 6) { part = 0; break; }
+    }
+    static int slot = 0;
+    knownImage[slot] = image; knownPart[slot] = part; slot ^= 1;
+    return part;
+}
+
+// the white line's look across it, in texels from its centre: a solid core, then a glow that fades out (as the screen shows
+// the real lines: measured in screen pixels on the Xiaomi, 2.53 pixels a texel, and tuned with the user)
+float ArmPlayRrLineAlpha(float d) {
+    const float p = std::fabs(d) * 2.53f;
+    static const float core[] = {0.98f, 0.99f, 0.99f, 0.96f, 0.89f, 0.72f, 0.50f, 0.26f, 0.15f, 0.11f};
+    if (p < 9.0f) { const int i = static_cast<int>(p); const float t = p - i; return core[i] * (1.0f - t) + core[i + 1] * t; }
+    if (p < 40.0f) return 0.13f * std::pow((40.0f - p) / 30.0f, 1.3f);
+    return 0.0f;
+}
+
 } // namespace
+
+// draws the panels past the frame for one of the two title pictures, after the picture itself (its material is set up, with vertex
+// colours on). drawQuad draws with the picture's basePt / size / texCoords / colours as they stand in guest memory
+template <typename DrawQuad>
+static void ArmPlayRrTitleSides(uint32_t pic, uint32_t drawInfo, uint32_t basePt, uint32_t texCoords, int part, DrawQuad drawQuad) {
+    float scaleX = Memory::ReadFloat32(pic + 0x84);
+    float transX = Memory::ReadFloat32(pic + 0x90);
+    if (!(scaleX > 1e-4f) || std::fabs(Memory::ReadFloat32(pic + 0x88)) > 1e-4f) return;
+    if (drawInfo != 0 && (Memory::Read8(drawInfo + 0x50) & 0x80) != 0) {
+        const float view = Memory::ReadFloat32(drawInfo + 0x04);
+        scaleX *= view; transX = transX * view + Memory::ReadFloat32(drawInfo + 0x10);
+    }
+    const float p0 = g_armplayProjScaleX;
+    if (!(p0 > 1e-4f) || std::fabs(g_armplayProjOffsetX) > 0.01f || g_armplayProjOrtho == 0) return;
+    const float screenHalf = 1.0f / p0;
+    const float baseX = Memory::ReadFloat32(basePt), baseY = Memory::ReadFloat32(basePt + 4);
+    const float width = Memory::ReadFloat32(pic + 0x4C), height = Memory::ReadFloat32(pic + 0x50);
+    if (!(width > 1.0f) || !(height > 1.0f)) return;
+    const float texPerUnit = 832.0f / width;
+    const int texH = part == 1 ? 140 : 316, rowOff = part == 1 ? 0 : 140;
+    const float unitsPerRow = height / static_cast<float>(texH);
+    // which way the picture's rows go from basePt: nw4r lays out with y up, a quad drawn from basePt down (y - height). A pane whose
+    // origin is at its bottom then has basePt.y = +height; if it were the other way round (-height), rows go up instead
+    const uint8_t origin = Memory::Read8(pic + 0xBA);
+    const float down = (origin / 3 == 2 && Memory::ReadFloat32(basePt + 4) < 0.0f) ? -1.0f : 1.0f;
+    // the screen's edges in the picture's own units, then in texels from the picture's left edge
+    const float edgeL = ((-screenHalf - transX) / scaleX - baseX) * texPerUnit - 1.0f;
+    const float edgeR = ((screenHalf - transX) / scaleX - baseX) * texPerUnit + 1.0f;
+    if (!(edgeL < -2.0f) && !(edgeR > 834.0f)) return;          // (no room past the frame: a 16:9 screen)
+#if defined(__ANDROID__)
+    {   // ArmPlay (TEMP-RRTITLE): once per picture, where the sides go, into WiiCompiled/armplay_rrtitle.txt
+        static int said = 0;
+        if (said < 2 && !(said == 1 && part == 1)) {
+            ++said;
+            static const std::string path = (RuntimeConfigFile::ApplicationDataDirectory() / "armplay_rrtitle.txt").string();
+            if (FILE* f = std::fopen(path.c_str(), said == 1 ? "w" : "a")) {
+                std::fprintf(f, "part %d base %.1f,%.1f size %.1fx%.1f edges %.1f..%.1f texels origin %u scaleX %.4f transX %.1f screenHalf %.1f\n", part, baseX,
+                             Memory::ReadFloat32(basePt + 4), width, height, edgeL, edgeR, Memory::Read8(pic + 0xBA), scaleX, transX, screenHalf);
+                std::fclose(f);
+            }
+        }
+    }
+#endif
+
+    // what is changed for the drawing, put back after
+    float savedSize[2] = {width, height};
+    uint32_t savedTc[8], savedCol[4];
+    for (int i = 0; i < 8; ++i) savedTc[i] = Memory::Read32(texCoords + 4u * i);
+    for (int i = 0; i < 4; ++i) savedCol[i] = Memory::Read32(pic + 0xD8u + 4u * i);
+    // every corner reads the one white texel (in the first white line)
+    const float wu = 92.5f / 832.0f, wv = (part == 1 ? 70.5f : 150.5f) / static_cast<float>(texH);
+    for (int k = 0; k < 4; ++k) { Memory::WriteFloat32(texCoords + 8u * k, wu); Memory::WriteFloat32(texCoords + 8u * k + 4u, wv); }
+    const auto colour = [](const uint8_t c[3], uint8_t a) { return (uint32_t(c[0]) << 24) | (uint32_t(c[1]) << 16) | (uint32_t(c[2]) << 8) | a; };
+    const auto quad = [&](float tx0, float tx1, float r0, float r1, uint32_t lt, uint32_t rt, uint32_t lb, uint32_t rb) {
+        Memory::WriteFloat32(basePt, baseX + tx0 / texPerUnit);
+        Memory::WriteFloat32(basePt + 4, baseY - down * r0 * unitsPerRow);
+        Memory::WriteFloat32(pic + 0x4C, (tx1 - tx0) / texPerUnit);
+        Memory::WriteFloat32(pic + 0x50, (r1 - r0) * unitsPerRow);
+        Memory::Write32(pic + 0xD8, lt); Memory::Write32(pic + 0xDC, rt); Memory::Write32(pic + 0xE0, lb); Memory::Write32(pic + 0xE4, rb);
+        drawQuad();
+    };
+    constexpr float PX = 37.9f, PY = 37.0f, OY = 0.5f, LINE0 = 91.5f, SPACING = 92.428f;
+    for (int side = 0; side < 2; ++side) {
+        const float a = side == 0 ? std::max(edgeL, -4000.0f) : 832.0f;
+        const float b = side == 0 ? 0.0f : std::min(edgeR, 4832.0f);
+        if (!(b - a > 0.5f)) continue;
+        // the background: bands of a few rows, split where the checker changes (across and down)
+        for (float r0 = 0.0f; r0 < static_cast<float>(texH) - 0.01f;) {
+            const float full0 = r0 + rowOff;
+            const float nextY = (std::floor((full0 - OY) / PY) + 1.0f) * PY + OY - rowOff;
+            const float r1 = std::min({r0 + 8.0f, nextY, static_cast<float>(texH)});
+            const int cy = static_cast<int>(std::floor((full0 + 0.01f - OY) / PY));
+            const int rowA = std::clamp(static_cast<int>(full0), 0, 455), rowB = std::clamp(static_cast<int>(r1 + rowOff) - 1, 0, 455);
+            for (float x0 = a; x0 < b - 0.01f;) {
+                const float x1 = std::min(b, (std::floor(x0 / PX + 1e-4f) + 1.0f) * PX);
+                const int cx = static_cast<int>(std::floor(x0 / PX + 1e-4f));
+                const auto& tbl = (((cx + cy) & 1) == 0) ? kRrTitleBg0 : kRrTitleBg1;
+                const uint32_t top = colour(tbl[rowA], 255), bottom = colour(tbl[rowB], 255);
+                quad(x0, x1, r0, r1, top, top, bottom, bottom);
+                x0 = x1;
+            }
+            r0 = r1;
+        }
+        // the white lines and their glow, every SPACING texels as in the picture (the one at the frame's edge too, over it)
+        const int kFrom = static_cast<int>(std::floor((a - 16.0f - LINE0) / SPACING)), kTo = static_cast<int>(std::ceil((b + 16.0f - LINE0) / SPACING));
+        for (int k = kFrom; k <= kTo; ++k) {
+            const float c = LINE0 + SPACING * k;
+            if (c > 16.0f && c < 816.0f) continue;          // (the picture's own lines)
+            for (float d = -16.0f; d < 16.0f; d += 1.0f) {
+                const float x0 = std::max(c + d, std::max(edgeL, -4000.0f)), x1 = std::min(c + d + 1.0f, std::min(edgeR, 4832.0f));
+                if (!(x1 > x0)) continue;
+                const float al = ArmPlayRrLineAlpha(x0 - c), ar = ArmPlayRrLineAlpha(x1 - c);
+                if (al < 0.003f && ar < 0.003f) continue;
+                static const uint8_t white[3] = {255, 255, 255};
+                const uint32_t l = colour(white, static_cast<uint8_t>(std::lround(al * 255.0f))), rr = colour(white, static_cast<uint8_t>(std::lround(ar * 255.0f)));
+                quad(x0, x1, 0.0f, static_cast<float>(texH), l, rr, l, rr);
+            }
+        }
+    }
+    Memory::WriteFloat32(basePt, baseX); Memory::WriteFloat32(basePt + 4, baseY);
+    Memory::WriteFloat32(pic + 0x4C, savedSize[0]); Memory::WriteFloat32(pic + 0x50, savedSize[1]);
+    for (int i = 0; i < 8; ++i) Memory::Write32(texCoords + 4u * i, savedTc[i]);
+    for (int i = 0; i < 4; ++i) Memory::Write32(pic + 0xD8u + 4u * i, savedCol[i]);
+}
+
 
 extern "C" void Picture_DrawSelf_HLE_8007b220(CpuContext* ctx)
 {
@@ -969,6 +1119,14 @@ extern "C" void Picture_DrawSelf_HLE_8007b220(CpuContext* ctx)
     ctx->gpr[4] = drawInfo;
     InvokeIndirectCpu(Memory::Read32(Memory::Read32(pic) + 0x70u), ctx);
 
+    // ArmPlay: Retro Rewind's title picture on a wide screen: vertex colours on (the panels past the frame are drawn coloured by them,
+    // ArmPlayRrTitleSides); the picture itself is drawn with them all white, as before
+    const int rrTitle = ArmPlayRrTitlePart(pic);
+    uint32_t rrSavedCol[4] = {0, 0, 0, 0};
+    if (rrTitle != 0) {
+        for (int i = 0; i < 4; ++i) rrSavedCol[i] = Memory::Read32(pic + 0xD8u + 4u * i);
+        Memory::Write32(pic + 0xD8u, 0xFFFFFFFEu);          // (not all white: IsModulateVertexColor says yes)
+    }
     // material->SetupGX(IsModulateVertexColor(vtxColors, alpha), alpha) (vtable +0x0C)
     const uint32_t alpha = Memory::Read8(pic + 0xB9);
     ctx->gpr[3] = pic + 0xD8u;
@@ -985,6 +1143,7 @@ extern "C" void Picture_DrawSelf_HLE_8007b220(CpuContext* ctx)
     ctx->gpr[4] = Memory::Read8(pic + 0xE9);
     InvokeIndirectCpu(MKW_GADDR(800846D0), ctx);
 
+    if (rrTitle != 0) for (int i = 0; i < 4; ++i) Memory::Write32(pic + 0xD8u + 4u * i, 0xFFFFFFFFu);          // (the picture itself: white, unchanged)
     const uint32_t vtxColors = modulate != 0 ? pic + 0xD8u : 0u;
     const uint32_t texCoords = Memory::Read32(pic + 0xEC);
     const uint32_t texCoordNum = Memory::Read8(pic + 0xE9);
@@ -1029,6 +1188,10 @@ extern "C" void Picture_DrawSelf_HLE_8007b220(CpuContext* ctx)
 
     if (lifted) ArmPlayAwardScissorLift(false);
     PutPictureBack(pic, widen);
+    if (rrTitle != 0) {
+        if (modulate != 0 && texCoords != 0 && texCoordNum >= 1) ArmPlayRrTitleSides(pic, drawInfo, basePt, texCoords, rrTitle, drawQuad);
+        for (int i = 0; i < 4; ++i) Memory::Write32(pic + 0xD8u + 4u * i, rrSavedCol[i]);
+    }
     ctx->gpr[1] = callerSp;
 }
 PPC_NATIVE_OVERRIDE_VOID(8007B220, Picture_DrawSelf_HLE_8007b220, (CpuContext* ctx), (ctx));
