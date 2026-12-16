@@ -64,3 +64,4 @@ rrRepackAll
 awardShows2
 rrTitleSides
 rrTitleLines
+rrLineStripes

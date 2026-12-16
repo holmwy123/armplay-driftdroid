@@ -545,7 +545,11 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
     // (not in Retro Rewind: its own menus' pictures reach the 16:9 frame's edge in ways the plain game's don't, and widening them
     // smeared their edge pixels across the screen: the engine class buttons, the countdown. Its menus keep the game's 16:9 picture,
     // ArmPlay 2026-12-15)
-    if (!g_widescreenConfigured || g_armplayProjOrtho == 0 || RuntimeProduct::IsRetroRewind()) {
+    // (its "line" pane, the menus' see-through horizontal stripes over the title picture, is the exception: it carries on to the
+    // edges as in the plain game, over the title screen's added panels too, user 2026-12-15: they stopped at the 16:9 frame)
+    if (!g_widescreenConfigured || g_armplayProjOrtho == 0 ||
+        (RuntimeProduct::IsRetroRewind() && !(Memory::Read32(pic + 0xBC) == 0x6C696E65u /* "line" */ && Memory::Read8(pic + 0xC0) == 0 &&
+                                               Memory::ReadFloat32(pic + 0x4C) >= 800.0f))) {          // (the whole-screen one only)
         return widen;
     }
     constexpr float kTiny = 1e-4f;
