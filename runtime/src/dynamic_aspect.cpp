@@ -988,11 +988,16 @@ int ArmPlayRrTitlePart(uint32_t pic) {
 // the white line's look across it, in texels from its centre: a solid core, then a glow that fades out (as the screen shows
 // the real lines: measured in screen pixels on the Xiaomi, 2.53 pixels a texel, and tuned with the user)
 float ArmPlayRrLineAlpha(float d) {
+    // measured on the game's own lines on the Xiaomi (2026-12-15, the extended title screen side by side): fully white 4 pixels each
+    // side of the centre, a quick fall to the edge by 9, then a thin darker ring just outside (negative: towards black), then the
+    // wide faint glow fading out by 40 pixels. Pixels here are the Xiaomi's: 2.53 a texel
     const float p = std::fabs(d) * 2.53f;
-    static const float core[] = {0.98f, 0.99f, 0.99f, 0.96f, 0.89f, 0.72f, 0.50f, 0.26f, 0.15f, 0.11f};
-    if (p < 9.0f) { const int i = static_cast<int>(p); const float t = p - i; return core[i] * (1.0f - t) + core[i + 1] * t; }
-    if (p < 40.0f) return 0.13f * std::pow((40.0f - p) / 30.0f, 1.3f);
-    return 0.0f;
+    if (p <= 4.0f) return 1.0f;
+    static const float edge[] = {0.98f, 0.88f, 0.68f, 0.45f, 0.24f, 0.06f, -0.07f, -0.05f, 0.0f};          // (pixels 4..12)
+    float a = 0.0f;
+    if (p < 12.0f) { const int i = static_cast<int>(p) - 4; const float t = p - static_cast<float>(i + 4); a = edge[i] * (1.0f - t) + edge[i + 1] * t; }
+    if (p > 9.0f && p < 40.0f) a += 0.10f * std::pow((40.0f - p) / 31.0f, 1.3f) * std::min(1.0f, (p - 9.0f) / 3.0f);
+    return a;
 }
 
 } // namespace
@@ -1084,14 +1089,32 @@ static void ArmPlayRrTitleSides(uint32_t pic, uint32_t drawInfo, uint32_t basePt
         for (int k = kFrom; k <= kTo; ++k) {
             const float c = LINE0 + SPACING * k;
             if (c > 16.0f && c < 816.0f) continue;          // (the picture's own lines)
-            for (float d = -16.0f; d < 16.0f; d += 1.0f) {
-                const float x0 = std::max(c + d, std::max(edgeL, -4000.0f)), x1 = std::min(c + d + 1.0f, std::min(edgeR, 4832.0f));
-                if (!(x1 > x0)) continue;
-                const float al = ArmPlayRrLineAlpha(x0 - c), ar = ArmPlayRrLineAlpha(x1 - c);
-                if (al < 0.003f && ar < 0.003f) continue;
+            // the solid core as one quad, then thin strips across the edges and the ring (a quarter texel: crisp, as the game's own),
+            // wider ones through the faint glow. White lightens, black (the ring) darkens
+            {
+                const float h = 4.0f / 2.53f;
+                const float x0 = std::max(c - h, std::max(edgeL, -4000.0f)), x1 = std::min(c + h, std::min(edgeR, 4832.0f));
                 static const uint8_t white[3] = {255, 255, 255};
-                const uint32_t l = colour(white, static_cast<uint8_t>(std::lround(al * 255.0f))), rr = colour(white, static_cast<uint8_t>(std::lround(ar * 255.0f)));
-                quad(x0, x1, 0.0f, static_cast<float>(texH), l, rr, l, rr);
+                if (x1 > x0) quad(x0, x1, 0.0f, static_cast<float>(texH), colour(white, 255), colour(white, 255), colour(white, 255), colour(white, 255));
+            }
+            for (int sideOf = -1; sideOf <= 1; sideOf += 2) {
+                for (float d = 4.0f / 2.53f; d < 16.0f;) {
+                    const float step = d < 5.0f ? 0.25f : 1.0f;
+                    const float da = d, db = std::min(d + step, 16.0f);
+                    d = db;
+                    const float xa = c + sideOf * da, xb = c + sideOf * db;
+                    float x0 = std::min(xa, xb), x1 = std::max(xa, xb);
+                    x0 = std::max(x0, std::max(edgeL, -4000.0f)); x1 = std::min(x1, std::min(edgeR, 4832.0f));
+                    if (!(x1 > x0)) continue;
+                    const float al = ArmPlayRrLineAlpha(x0 - c), ar = ArmPlayRrLineAlpha(x1 - c);
+                    if (std::fabs(al) < 0.003f && std::fabs(ar) < 0.003f) continue;
+                    // (a strip that crosses from lightening to darkening is split at zero by the steps being small; its sign is its middle's)
+                    const bool dark = (al + ar) < 0.0f;
+                    static const uint8_t white[3] = {255, 255, 255}, black[3] = {0, 0, 0};
+                    const auto toA = [&](float v) { return static_cast<uint8_t>(std::lround(std::clamp(dark ? -v : v, 0.0f, 1.0f) * 255.0f)); };
+                    const uint32_t l = colour(dark ? black : white, toA(al)), rr = colour(dark ? black : white, toA(ar));
+                    quad(x0, x1, 0.0f, static_cast<float>(texH), l, rr, l, rr);
+                }
             }
         }
     }
