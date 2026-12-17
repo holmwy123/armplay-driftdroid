@@ -153,6 +153,7 @@ struct State {
 
     // the game thread's own
     Phase phase = Phase::Idle;
+    uint32_t doneRace = 0;  // the RaceManager this phone already handled (raced, or gave up waiting on): not waited on again
     uint32_t frame = 0;              // the synced race's frame
     Pad12 local[kRing]{};
     uint32_t localFrame[kRing]{};    // +1
@@ -425,11 +426,16 @@ void EndRace(const char* why) {
 // ---------------------------------------------------------------- the race meeting point
 void StartSyncedRace() {
     // both phones have the race loaded: meet, take the host's random numbers, start counting frames
-    Log("race %u loaded, waiting for the other phone", g.epoch);
-    const bool met = WaitFor([] { return g.peerReady; }, 60000, [] { Send(READY, g.epoch); }, 100);
-    if (!met) { Log("the other phone never got to the race: playing alone"); g.phase = Phase::Idle; return; }
     uint32_t race = 0;
     Memory::TryRead32(kRaceManagerPtr, race);
+    g.doneRace = race;  // (whatever happens next, this race isn't waited on again: the game used to sit black, waiting again every minute)
+    {   // never heard from the other phone at all: don't stop the game waiting for it (2026-12-17: the host sat on a black screen)
+        bool seen; { std::lock_guard<std::mutex> lock(g.mutex); seen = g.peerBuild != 0; }
+        if (!seen) { Log("race %u: no other phone has answered: playing alone", g.epoch); g.phase = Phase::Idle; return; }
+    }
+    Log("race %u loaded, waiting for the other phone", g.epoch);
+    const bool met = WaitFor([] { return g.peerReady; }, 20000, [] { Send(READY, g.epoch); }, 100);
+    if (!met) { Log("the other phone never got to the race: playing alone"); g.phase = Phase::Idle; return; }
     if (g.host) {
         uint8_t body[8 + kRandomSize * 2]{};
         // (the host's own clock, the race's time base on both phones)
@@ -545,7 +551,9 @@ void OnInputFrame(CpuContext* ctx) {
 
     if (g.host) {
         // a race appeared on the host: its settings go to the guest, then both meet
-        if (g.phase == Phase::Idle && RacePresent()) {
+        uint32_t rm = 0;
+        if (!Memory::TryRead32(kRaceManagerPtr, rm) || rm == 0) g.doneRace = 0;
+        if (g.phase == Phase::Idle && rm != 0 && rm != g.doneRace) {
             uint32_t cfg = 0;
             if (Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0) AfterInitRace(cfg);
         }
@@ -650,6 +658,7 @@ void AfterInitRace(uint32_t raceConfig) {
             const uint32_t next = Memory::Read32(sm + kSectionNext);
             const uint32_t now = Memory::TryRead32(sm + kSectionCurrent, cur) && cur != 0 ? Memory::Read32(cur) : 0;
             section = raceSection(next) ? next : raceSection(now) ? now : next;
+            Log("sections: next %08x, current %08x (id %08x)", next, cur, now);  // (the first test read ffffffff: to see where the id is)
         }
         std::vector<uint8_t> blob(4 + kRegisteredPadsSize + kScenarioSize * 2);
         std::memcpy(blob.data(), &section, 4);

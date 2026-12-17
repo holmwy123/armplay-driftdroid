@@ -68,3 +68,4 @@ rrLineStripes
 linkRace
 linkNoWrap
 linkHooksEmpty
+linkNoBlackWait
