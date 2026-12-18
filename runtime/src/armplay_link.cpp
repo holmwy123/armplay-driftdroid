@@ -356,7 +356,7 @@ struct SavedRegs {
 
 // UI::SectionManager::setNextSection(id, anim)
 void SetNextSection(CpuContext* ctx, uint32_t section) {
-    if (!ctx) return;
+    if (!ctx || section < 0x1E || section > 0x2B) { Log("not a race section (%08x): the guest stays where it is", section); return; }  // (ffffffff crashed the guest, 2026-12-17)
     uint32_t sm = 0;
     if (!Memory::TryRead32(kSectionManagerPtr, sm) || sm == 0) return;
     const SavedRegs saved(ctx);
@@ -553,7 +553,12 @@ void OnInputFrame(CpuContext* ctx) {
         // a race appeared on the host: its settings go to the guest, then both meet
         uint32_t rm = 0;
         if (!Memory::TryRead32(kRaceManagerPtr, rm) || rm == 0) g.doneRace = 0;
-        if (g.phase == Phase::Idle && rm != 0 && rm != g.doneRace) {
+        uint32_t secNow = 0;
+        {   // the game makes a RaceManager outside races too (2026-12-17: one in section 1a before the menus' VS race): only a race section counts
+            uint32_t sm = 0, cur = 0;
+            if (Memory::TryRead32(kSectionManagerPtr, sm) && sm != 0 && Memory::TryRead32(sm + kSectionCurrent, cur) && cur != 0) Memory::TryRead32(cur, secNow);
+        }
+        if (g.phase == Phase::Idle && rm != 0 && rm != g.doneRace && secNow >= 0x1E && secNow <= 0x2B) {
             uint32_t cfg = 0;
             if (Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0) AfterInitRace(cfg);
         }

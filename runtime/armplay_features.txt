@@ -69,3 +69,4 @@ linkRace
 linkNoWrap
 linkHooksEmpty
 linkNoBlackWait
+linkRaceSection
