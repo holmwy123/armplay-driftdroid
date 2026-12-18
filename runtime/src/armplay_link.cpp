@@ -631,7 +631,12 @@ bool FramePads(PADStatus* statuses) {
 
 void MenuPads(PADStatus* statuses) {
     if (!Active() || !g.host || g.phase == Phase::Synced) return;
-    if (InRaceSection()) return;  // (only in the menus: in a race played alone, player 2 copying player 1 crashed the race camera, 2026-12-17)
+    if (InRaceSection()) {
+        // a race played alone (no other phone): player 2 is a controller that is there and does nothing, so the race runs (empty, the
+        // game stopped at the start asking for player 2's controller, 2026-12-17); a real second controller on this phone still plays
+        if (statuses[1].err != PAD_ERR_NONE) { statuses[1] = PADStatus{}; statuses[1].err = PAD_ERR_NONE; }
+        return;
+    }
     statuses[1] = statuses[0];  // the host chooses for both players in the menus
 }
 

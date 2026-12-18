@@ -71,3 +71,4 @@ linkHooksEmpty
 linkNoBlackWait
 linkRaceSection
 linkMenuCopyOnly
+linkAloneIdleP2
