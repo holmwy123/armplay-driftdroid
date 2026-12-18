@@ -372,6 +372,15 @@ void SetNextSection(CpuContext* ctx, uint32_t section) {
     ctx->gpr[5] = 0;
     MKW_GUEST_FUNC(80635A3C)(ctx);
     saved.Restore(ctx);
+    // ... and start going there: setNextSection only names the next section, the change itself is UI::SectionManager::startChangeSection
+    // (SectionMgr::RequestSceneChange, PAL 80635AC8: delay frames, fade colour). Without it the guest stayed on its own screen while the
+    // host waited 20 s (2026-12-18: "the other phone never got to the race")
+    ctx->gpr[3] = sm;
+    ctx->gpr[4] = 0;
+    ctx->gpr[5] = 0x000000FFu;
+    MKW_GUEST_FUNC(80635AC8)(ctx);
+    saved.Restore(ctx);
+    Log("going to section %02x", section);
 }
 
 // ---------------------------------------------------------------- waiting for the other phone
@@ -571,6 +580,8 @@ void OnInputFrame(CpuContext* ctx) {
             bool acked;
             { std::lock_guard<std::mutex> lock(g.mutex); acked = g.scenAcked; }
             if (!acked && now - lastScen > std::chrono::milliseconds(250)) { lastScen = now; SendScenario(); }
+            static uint32_t ackLogged = 0;
+            if (acked && ackLogged != g.epoch) { ackLogged = g.epoch; Log("race %u: the other phone has the race's settings", g.epoch); }
             if (RacePresent()) StartSyncedRace();
         }
         return;
