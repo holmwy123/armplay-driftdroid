@@ -77,6 +77,16 @@ void LoadSetting()
     // own controller (aurora lib/switch/input_switch.cpp), so an old wii_wheel.cfg is ignored.
     return;
 #endif
+#if defined(__ANDROID__)
+    // ArmPlay Link race: both phones play with the same controllers, Classic Controllers (the host's controller list goes to the
+    // other phone with the race, and each frame's inputs are the same on both). A phone set to the Wii Wheel or a GameCube
+    // controller would differ, and the game said there was an error communicating with the controller (2026-12-18, the Fold)
+    if (const char* link = std::getenv("ARMPLAY_LINK_ROLE"); link != nullptr && link[0] != '\0') {
+        g_classic.store(true, std::memory_order_relaxed);
+        g_active.store(true, std::memory_order_relaxed);
+        return;
+    }
+#endif
     std::ifstream file(RuntimeConfigFile::ApplicationDataDirectory() / "wii_wheel.cfg");
     std::string value;
     if (file >> value && (value == "1" || value == "2")) {
