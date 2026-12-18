@@ -72,3 +72,5 @@ linkNoBlackWait
 linkRaceSection
 linkMenuCopyOnly
 linkAloneIdleP2
+linkGuestIdleP2
+raceCameraAcosClamp

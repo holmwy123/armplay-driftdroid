@@ -630,8 +630,10 @@ bool FramePads(PADStatus* statuses) {
 }
 
 void MenuPads(PADStatus* statuses) {
-    if (!Active() || !g.host || g.phase == Phase::Synced) return;
-    if (InRaceSection()) {
+    if (!Active() || g.phase == Phase::Synced) return;
+    if (!g.host || InRaceSection()) {
+        // (the guest: the host's controller list, copied in with the race, has player 2 on chan 1; with nothing there the guest's game
+        // said the controller was disconnected and waited, 2026-12-18 on the Fold)
         // a race played alone (no other phone): player 2 is a controller that is there and does nothing, so the race runs (empty, the
         // game stopped at the start asking for player 2's controller, 2026-12-17); a real second controller on this phone still plays
         if (statuses[1].err != PAD_ERR_NONE) { statuses[1] = PADStatus{}; statuses[1].err = PAD_ERR_NONE; }
