@@ -289,6 +289,7 @@ extern "C" uint32_t PAD__Read_HLE(uint32_t statusPtr)
     const bool linkFrame = ArmLink::FramePads(statuses);
     uint32_t rumbleMask = linkFrame ? 0u : ReadLocalPads(statuses);
     if (!linkFrame) ArmLink::MenuPads(statuses);
+    ArmLink::NotePads(statuses);
     const bool driving = PlayerIsDriving();
     g_playerDriving.store(driving, std::memory_order_relaxed);
 #if !defined(__SWITCH__) && !defined(__ANDROID__)

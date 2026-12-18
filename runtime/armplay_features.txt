@@ -76,3 +76,4 @@ linkGuestIdleP2
 raceCameraAcosClamp
 linkGuestChangeSection
 linkClassicBoth
+linkPadLog

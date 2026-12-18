@@ -603,8 +603,20 @@ void OnInputFrame(CpuContext* ctx) {
         uint32_t section = 0;
         std::memcpy(&section, scen.data(), 4);
         uint32_t sm = 0, cfg = 0;
-        if (Memory::TryRead32(kSectionManagerPtr, sm) && sm != 0)
+        if (Memory::TryRead32(kSectionManagerPtr, sm) && sm != 0) {
+            {   // TEMP (2026-12-18, "communication with the controller has been interrupted" on the guest): both lists, word by word
+                const uint8_t* own = Memory::GetPointer(sm + kRegisteredPads, kRegisteredPadsSize);
+                std::string a, b;
+                char w[12];
+                for (uint32_t i = 0; i + 4 <= kRegisteredPadsSize; i += 4) {
+                    std::snprintf(w, sizeof(w), "%02x%02x%02x%02x ", own[i], own[i + 1], own[i + 2], own[i + 3]); a += w;
+                    std::snprintf(w, sizeof(w), "%02x%02x%02x%02x ", scen[4 + i], scen[5 + i], scen[6 + i], scen[7 + i]); b += w;
+                }
+                Log("controllers, this phone's: %s", a.c_str());
+                Log("controllers, the host's:   %s", b.c_str());
+            }
             std::memcpy(Memory::GetPointer(sm + kRegisteredPads, kRegisteredPadsSize), scen.data() + 4, kRegisteredPadsSize);
+        }
         if (Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0) {
             uint8_t* menu = Memory::GetPointer(cfg + kMenuScenario, kScenarioSize);
             uint32_t ghost = 0;
@@ -651,6 +663,18 @@ void MenuPads(PADStatus* statuses) {
         return;
     }
     statuses[1] = statuses[0];  // the host chooses for both players in the menus
+}
+
+void NotePads(const PADStatus* statuses) {
+    if (!Active() || statuses == nullptr) return;
+    static int8_t last[PAD_CHANMAX] = {99, 99, 99, 99};
+    static int lines = 0;
+    for (uint32_t i = 0; i < PAD_CHANMAX; ++i) {
+        if (statuses[i].err == last[i]) continue;
+        if (lines < 300) { ++lines; Log("pad chan %u: %s (err %d, phase %d, frame %u, section %02x)", i, statuses[i].err == PAD_ERR_NONE ? "there" : "gone",
+                                        static_cast<int>(statuses[i].err), static_cast<int>(g.phase), g.frame, CurrentSection()); }
+        last[i] = statuses[i].err;
+    }
 }
 
 bool LinkTime(uint64_t& timeBase) {

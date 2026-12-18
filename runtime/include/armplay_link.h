@@ -30,6 +30,10 @@ bool FramePads(PADStatus* statuses);
 // Outside a synced race, on the host: player 2 copies player 1, so the host can choose for both in the menus.
 void MenuPads(PADStatus* statuses);
 
+// The pads as the game gets them (pad.cpp, after FramePads / MenuPads): logs when a channel's controller comes or goes (TEMP: the
+// guest's "communication with the controller has been interrupted", 2026-12-18)
+void NotePads(const PADStatus* statuses);
+
 // OSGetTime during a synced race: the same value on both phones (from the race's frame number).
 bool LinkTime(uint64_t& timeBase);
 
