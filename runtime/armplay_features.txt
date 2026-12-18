@@ -70,3 +70,4 @@ linkNoWrap
 linkHooksEmpty
 linkNoBlackWait
 linkRaceSection
+linkMenuCopyOnly

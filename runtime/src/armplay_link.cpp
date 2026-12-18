@@ -346,6 +346,13 @@ uint32_t RaceHash() {
 }
 
 bool RacePresent() { uint32_t r = 0; return Memory::TryRead32(kRaceManagerPtr, r) && r != 0; }
+// the section on screen (0x1E-0x2B: a race); 0 if unknown
+uint32_t CurrentSection() {
+    uint32_t sm = 0, cur = 0, id = 0;
+    if (Memory::TryRead32(kSectionManagerPtr, sm) && sm != 0 && Memory::TryRead32(sm + kSectionCurrent, cur) && cur != 0) Memory::TryRead32(cur, id);
+    return id;
+}
+bool InRaceSection() { const uint32_t s = CurrentSection(); return s >= 0x1E && s <= 0x2B; }
 
 // ---------------------------------------------------------------- calling the game
 struct SavedRegs {
@@ -553,12 +560,8 @@ void OnInputFrame(CpuContext* ctx) {
         // a race appeared on the host: its settings go to the guest, then both meet
         uint32_t rm = 0;
         if (!Memory::TryRead32(kRaceManagerPtr, rm) || rm == 0) g.doneRace = 0;
-        uint32_t secNow = 0;
-        {   // the game makes a RaceManager outside races too (2026-12-17: one in section 1a before the menus' VS race): only a race section counts
-            uint32_t sm = 0, cur = 0;
-            if (Memory::TryRead32(kSectionManagerPtr, sm) && sm != 0 && Memory::TryRead32(sm + kSectionCurrent, cur) && cur != 0) Memory::TryRead32(cur, secNow);
-        }
-        if (g.phase == Phase::Idle && rm != 0 && rm != g.doneRace && secNow >= 0x1E && secNow <= 0x2B) {
+        // (the game makes a RaceManager outside races too, 2026-12-17: one in section 1a before the menus' VS race: only a race section counts)
+        if (g.phase == Phase::Idle && rm != 0 && rm != g.doneRace && InRaceSection()) {
             uint32_t cfg = 0;
             if (Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0) AfterInitRace(cfg);
         }
@@ -628,6 +631,7 @@ bool FramePads(PADStatus* statuses) {
 
 void MenuPads(PADStatus* statuses) {
     if (!Active() || !g.host || g.phase == Phase::Synced) return;
+    if (InRaceSection()) return;  // (only in the menus: in a race played alone, player 2 copying player 1 crashed the race camera, 2026-12-17)
     statuses[1] = statuses[0];  // the host chooses for both players in the menus
 }
 
