@@ -104,7 +104,7 @@ void DumpWords(const char* what, uint32_t addr, uint32_t bytes) {
         Log("%s %08x+%03x: %s", what, addr, off, line.c_str());
     }
 }
-void DumpControllers(const char* when) {
+[[maybe_unused]] void DumpControllers(const char* when) {
     uint32_t sm = 0;
     if (!Memory::TryRead32(MKW_GADDR(809C1E38), sm) || sm == 0) return;
     Log("controller dump (%s)", when);
@@ -115,7 +115,7 @@ void DumpControllers(const char* when) {
         DumpWords(name, obj, 0xEC);
     }
 }
-void DumpCode() {
+[[maybe_unused]] void DumpCode() {
     static bool done = false;
     if (done) return;
     done = true;
@@ -157,6 +157,10 @@ struct State {
     int me = 0;
     int port = 47994;
     uint32_t delay = 3;
+    // waiting for the other phone, since the last "frame N" line (RunSyncedFrame)
+    Clock::time_point statAt{};
+    double waitMs = 0, waitMax = 0;
+    uint32_t waitCount = 0, waitLong = 0;
     uint32_t build = 0;
     uint32_t pick = 0xFFFFFFFFu;
     int sock = -1;
@@ -553,8 +557,6 @@ void StartSyncedRace() {
     g.desyncSaid = false;
     g.phase = Phase::Synced;
     Log("race %u in step (delay %u)", g.epoch, g.delay);
-    DumpCode();
-    DumpControllers(g.host ? "host, race start" : "guest, race start");
 }
 
 void RunSyncedFrame() {
@@ -568,7 +570,12 @@ void RunSyncedFrame() {
     Pad12 theirs = Neutral();
     if (g.frame >= g.delay) {
         const uint32_t f = g.frame;
+        const auto w0 = Clock::now();
         const bool got = WaitFor([f] { return g.remoteFrame[f % kRing] == f + 1; }, 15000, [] { SendInputs(); }, 16);
+        {   // how long the frames waited for the other phone (logged every 600 frames with the frame rate: "quite laggy", 2026-12-20)
+            const double ms = std::chrono::duration<double, std::milli>(Clock::now() - w0).count();
+            g.waitMs += ms; if (ms > g.waitMax) g.waitMax = ms; if (ms > 2.0) ++g.waitCount; if (ms > 16.7) ++g.waitLong;
+        }
         if (!got) {
             Log("the other phone stopped answering at frame %u", g.frame);
             Send(BYE, g.epoch);
@@ -602,7 +609,14 @@ void RunSyncedFrame() {
             }
         }
     }
-    if (g.frame % 600 == 0) Log("frame %u", g.frame);
+    if (g.frame % 600 == 0) {
+        const auto now = Clock::now();
+        const double secs = g.frame == 0 ? 0.0 : std::chrono::duration<double>(now - g.statAt).count();
+        if (g.frame == 0) Log("frame 0");
+        else Log("frame %u: %.1f fps; waited for the other phone %.0f ms in all (%u frames waited, %u over a frame, longest %.0f ms)", g.frame,
+                 secs > 0 ? 600.0 / secs : 0.0, g.waitMs, g.waitCount, g.waitLong, g.waitMax);
+        g.statAt = now; g.waitMs = 0; g.waitMax = 0; g.waitCount = 0; g.waitLong = 0;
+    }
     ++g.frame;
 }
 
@@ -682,8 +696,6 @@ void OnInputFrame(CpuContext* ctx) {
                     std::snprintf(w, sizeof(w), "%02x%02x%02x%02x ", own[i], own[i + 1], own[i + 2], own[i + 3]); a += w;
                     std::snprintf(w, sizeof(w), "%02x%02x%02x%02x ", scen[4 + i], scen[5 + i], scen[6 + i], scen[7 + i]); b += w;
                 }
-                DumpCode();
-                DumpControllers("guest, before the host's list");
                 Log("controllers, this phone's: %s", a.c_str());
                 Log("controllers, the host's:   %s", b.c_str());
             }
