@@ -482,6 +482,9 @@ void StartSyncedRace() {
     }
     g.frame = 0;
     for (uint32_t i = 0; i < kRing; ++i) { g.localFrame[i] = 0; g.myHashFrame[i] = 0; }
+    // the pads until the first in-step frame fills them: players 1 and 2 there and idle, 3 and 4 nobody (they were left over or
+    // zero, so 3 and 4 seemed to plug in for one frame and come out again, 2026-12-20 logs)
+    for (uint32_t i = 0; i < PAD_CHANMAX; ++i) { g.framePads[i] = PADStatus{}; g.framePads[i].err = i < 2 ? PAD_ERR_NONE : PAD_ERR_NO_CONTROLLER; }
     g.desyncSaid = false;
     g.phase = Phase::Synced;
     Log("race %u in step (delay %u)", g.epoch, g.delay);
@@ -615,7 +618,17 @@ void OnInputFrame(CpuContext* ctx) {
                 Log("controllers, this phone's: %s", a.c_str());
                 Log("controllers, the host's:   %s", b.c_str());
             }
-            std::memcpy(Memory::GetPointer(sm + kRegisteredPads, kRegisteredPadsSize), scen.data() + 4, kRegisteredPadsSize);
+            // the host's list word by word, except the words that point into the game's memory: each player's entry starts with a
+            // pointer to that player's controller object on the host's own heap (0x9025afb4 there, 0x90364754 on the guest, 2026-12-20).
+            // Copied over, player 2's pointed at nothing on the guest, and its game said communication with the controller was
+            // interrupted. Those keep this phone's own pointers; the controller ids (0x113 player 1, 0x213 player 2) come from the host
+            uint8_t* own = Memory::GetPointer(sm + kRegisteredPads, kRegisteredPadsSize);
+            for (uint32_t i = 0; i + 4 <= kRegisteredPadsSize; i += 4) {
+                const uint32_t theirs = (uint32_t(scen[4 + i]) << 24) | (uint32_t(scen[5 + i]) << 16) | (uint32_t(scen[6 + i]) << 8) | uint32_t(scen[7 + i]);
+                if (theirs >= 0x80000000u && theirs < 0x94000000u) continue;
+                std::memcpy(own + i, scen.data() + 4 + i, 4);
+            }
+            if (kRegisteredPadsSize % 4) std::memcpy(own + kRegisteredPadsSize / 4 * 4, scen.data() + 4 + kRegisteredPadsSize / 4 * 4, kRegisteredPadsSize % 4);
         }
         if (Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0) {
             uint8_t* menu = Memory::GetPointer(cfg + kMenuScenario, kScenarioSize);
@@ -637,8 +650,12 @@ void OnInputFrame(CpuContext* ctx) {
             if (!hostRace.empty()) {
                 const uint8_t* mine = Memory::GetPointer(cfg + kRaceScenario, kScenarioSize);
                 uint32_t diff = 0;
-                for (uint32_t i = 0; i < kScenarioSize; ++i) if (i < kScenarioGhostBuffer || i >= kScenarioGhostBuffer + 4) diff += mine[i] != hostRace[i];
-                Log("race settings: %u bytes differ from the host's", diff);
+                std::string where;
+                for (uint32_t i = 0; i < kScenarioSize; ++i) if ((i < kScenarioGhostBuffer || i >= kScenarioGhostBuffer + 4) && mine[i] != hostRace[i]) {
+                    ++diff;
+                    if (diff <= 16) { char w[24]; std::snprintf(w, sizeof(w), " +%03x %02x/%02x", i, mine[i], hostRace[i]); where += w; }
+                }
+                Log("race settings: %u bytes differ from the host's (offset mine/host:%s)", diff, where.c_str());
             }
             AfterInitRace(cfg);
         }
