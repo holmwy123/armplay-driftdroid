@@ -94,6 +94,38 @@ void Log(const char* fmt, ...) {
     }
 }
 
+// TEMP (2026-12-20): guest memory as words into the log, 24 a line (the controller registration on the guest)
+void DumpWords(const char* what, uint32_t addr, uint32_t bytes) {
+    if (addr == 0 || !Memory::Contains(addr, bytes)) { Log("%s at %08x: not readable", what, addr); return; }
+    for (uint32_t off = 0; off < bytes; off += 96) {
+        std::string line;
+        char w[12];
+        for (uint32_t i = off; i < off + 96 && i + 4 <= bytes; i += 4) { std::snprintf(w, sizeof(w), "%08x ", Memory::Read32(addr + i)); line += w; }
+        Log("%s %08x+%03x: %s", what, addr, off, line.c_str());
+    }
+}
+void DumpControllers(const char* when) {
+    uint32_t sm = 0;
+    if (!Memory::TryRead32(MKW_GADDR(809C1E38), sm) || sm == 0) return;
+    Log("controller dump (%s)", when);
+    DumpWords("list", sm + 0x34, 0x5C);
+    for (uint32_t p = 0; p < 3; ++p) {
+        const uint32_t obj = Memory::Read32(sm + 0x34 + 0x10 + p * 0x10);
+        char name[16]; std::snprintf(name, sizeof(name), "obj%u", p);
+        DumpWords(name, obj, 0xEC);
+    }
+}
+void DumpCode() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    DumpWords("code TrySetController", MKW_GADDR(80523EBC), 0x3A8);
+    DumpWords("code ConvertType", MKW_GADDR(80523A58), 0x454);
+    DumpWords("code RCH::SetController", MKW_GADDR(80521554), 0x80);
+    DumpWords("code RegisteredPads::Register", MKW_GADDR(80603350), 0x300);
+    DumpWords("code PadControl::RegisterPad", MKW_GADDR(8060156C), 0x200);
+}
+
 // ---------------------------------------------------------------- packets
 constexpr uint32_t kMagic = 0x314B4C41;  // "ALK1"
 enum Type : uint8_t { HELLO = 1, INPUT = 2, SCEN = 3, SCEN_ACK = 4, READY = 5, GO = 6, GO_ACK = 7, HASH = 8, BYE = 9 };
@@ -488,6 +520,8 @@ void StartSyncedRace() {
     g.desyncSaid = false;
     g.phase = Phase::Synced;
     Log("race %u in step (delay %u)", g.epoch, g.delay);
+    DumpCode();
+    DumpControllers(g.host ? "host, race start" : "guest, race start");
 }
 
 void RunSyncedFrame() {
@@ -615,6 +649,8 @@ void OnInputFrame(CpuContext* ctx) {
                     std::snprintf(w, sizeof(w), "%02x%02x%02x%02x ", own[i], own[i + 1], own[i + 2], own[i + 3]); a += w;
                     std::snprintf(w, sizeof(w), "%02x%02x%02x%02x ", scen[4 + i], scen[5 + i], scen[6 + i], scen[7 + i]); b += w;
                 }
+                DumpCode();
+                DumpControllers("guest, before the host's list");
                 Log("controllers, this phone's: %s", a.c_str());
                 Log("controllers, the host's:   %s", b.c_str());
             }
