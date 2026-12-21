@@ -394,6 +394,39 @@ struct SavedRegs {
 };
 
 // UI::SectionManager::setNextSection(id, anim)
+// The guest: each player the host's list gives a Wii controller is tied to that controller on this phone, as the game's own
+// Input::Manager::TrySetController does when that player presses A (USA 0x8051fa48, read from the game on the phone 2026-12-20):
+// RealControllerHolder::SetController(holder, controller, 0); holder +0x0C = its controller; ControllerParams::Fill(holder + 0xC8,
+// controller). Holders: Input::Manager + 4 + player * 0xEC (the list's pointers); Wii controllers: Input::Manager + 0x1720 + chan * 0x920.
+// Without it player 2 was on the list but tied to nothing: "Communication with the controller has been interrupted"
+void BindGuestControllers(CpuContext* ctx) {
+    uint32_t sm = 0;
+    if (!ctx || !Memory::TryRead32(kSectionManagerPtr, sm) || sm == 0) return;
+    const uint32_t list = sm + kRegisteredPads;
+    const uint32_t holder0 = Memory::Read32(list + 0x10);
+    if (holder0 < 0x80000004u || holder0 >= 0x94000000u) { Log("controllers: no player 1 holder (%08x)", holder0); return; }
+    const uint32_t mgr = holder0 - 4;
+    for (uint32_t p = 0; p < 4; ++p) {
+        const uint32_t id = Memory::Read32(list + 0x04 + p * 0x10);
+        const uint32_t holder = Memory::Read32(list + 0x10 + p * 0x10);
+        if (id == 0 || holder != mgr + 4 + p * 0xEC) continue;
+        const uint32_t chan = ((id >> 8) & 0xF) - 1;
+        if ((id & 0xFF) != 0x13 || chan > 3) { Log("controllers: player %u has id %08x: left as it is", p + 1, id); continue; }
+        const uint32_t controller = mgr + 0x1720 + chan * 0x920;
+        const uint32_t had = Memory::Read32(holder + 4);
+        if (had == controller) continue;
+        const SavedRegs saved(ctx);
+        ctx->gpr[3] = holder; ctx->gpr[4] = controller; ctx->gpr[5] = 0;
+        MKW_GUEST_FUNC(80521554)(ctx);          // Input::RealControllerHolder::SetController
+        saved.Restore(ctx);
+        Memory::Write32(holder + 0x0C, Memory::Read32(holder + 4));
+        ctx->gpr[3] = holder + 0xC8; ctx->gpr[4] = Memory::Read32(holder + 4);
+        MKW_GUEST_FUNC(80522364)(ctx);          // Input::ControllerParams::Fill
+        saved.Restore(ctx);
+        Log("controllers: player %u (id %03x) tied to Wii controller %u (%08x, was %08x, now %08x)", p + 1, id, chan + 1, controller, had, Memory::Read32(holder + 4));
+    }
+}
+
 void SetNextSection(CpuContext* ctx, uint32_t section) {
     if (!ctx || section < 0x1E || section > 0x2B) { Log("not a race section (%08x): the guest stays where it is", section); return; }  // (ffffffff crashed the guest, 2026-12-17)
     uint32_t sm = 0;
@@ -674,6 +707,7 @@ void OnInputFrame(CpuContext* ctx) {
             std::memcpy(menu + kScenarioGhostBuffer, &ghost, 4);
         }
         Log("race %u from the host: section %02x", epoch, section);
+        BindGuestControllers(ctx);
         SetNextSection(ctx, section);
         g.phase = Phase::RaceComing;
     }
