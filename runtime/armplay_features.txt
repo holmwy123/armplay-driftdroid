@@ -94,3 +94,4 @@ linkGuestPressA
 linkOwnScreen
 linkOwnScreenMenu
 linkOwnScreenSetup
+linkOwnScreenKeepModels
