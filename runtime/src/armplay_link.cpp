@@ -474,9 +474,22 @@ void BindGuestControllers(CpuContext* ctx) {
     uint32_t sm = 0;
     if (!ctx || !Memory::TryRead32(kSectionManagerPtr, sm) || sm == 0) return;
     const uint32_t list = sm + kRegisteredPads;
-    const uint32_t holder0 = Memory::Read32(list + 0x10);
-    if (holder0 < 0x80000004u || holder0 >= 0x94000000u) { LogShared("controllers: no player 1 holder (%08x)", holder0); return; }
-    const uint32_t mgr = holder0 - 4;
+    // Input::Manager from any player's holder (holder = Manager + 4 + player * 0xEC). 2026-12-23: the Fold's own list had NO player 1
+    // (id 0, holder 0: nobody had pressed a button on it yet), so nothing was tied and player 1 pointed at nothing: "Communication with
+    // the controller has been interrupted" again. A player the host's list has but this phone's lacks now gets this phone's holder.
+    uint32_t mgr = 0;
+    for (uint32_t p = 0; p < 5 && mgr == 0; ++p) {
+        const uint32_t h = Memory::Read32(list + 0x10 + p * 0x10);
+        if (h >= 0x80000004u + p * 0xEC && h < 0x94000000u) mgr = h - 4 - p * 0xEC;
+    }
+    if (mgr == 0) { LogShared("controllers: no holder on this phone's list at all"); return; }
+    for (uint32_t p = 0; p < 4; ++p) {
+        const uint32_t id = Memory::Read32(list + 0x04 + p * 0x10);
+        if (id != 0 && Memory::Read32(list + 0x10 + p * 0x10) == 0) {
+            Memory::Write32(list + 0x10 + p * 0x10, mgr + 4 + p * 0xEC);
+            LogShared("controllers: player %u (id %03x) had no holder on this phone: given %08x", p + 1, id, mgr + 4 + p * 0xEC);
+        }
+    }
     for (uint32_t p = 0; p < 4; ++p) {
         const uint32_t id = Memory::Read32(list + 0x04 + p * 0x10);
         const uint32_t holder = Memory::Read32(list + 0x10 + p * 0x10);
@@ -836,12 +849,20 @@ void HostRaceSeeds(uint32_t scenario, uint32_t& seed1, uint32_t& seed2) {
     if (g.host) { LogShared("race seeds (the host's own): %08x %08x", seed1, seed2); return; }
     if (g.phase != Phase::RaceComing) { Log("race seeds: this phone's own (%08x %08x): no race from the host coming", seed1, seed2); return; }
     uint8_t b[8];
+    uint8_t d0[12][4];   // each player's +0xD0 in the host's race (2026-12-23: ffffffff on the Fold, 00000002 on the host, players 1-2)
     {
         std::lock_guard<std::mutex> lock(g.mutex);
-        const size_t at = 4 + kRegisteredPadsSize + kScenarioSize + 0xB74;
+        const size_t race = 4 + kRegisteredPadsSize + kScenarioSize, at = race + 0xB74;
         if (g.appliedEpoch != g.epoch || g.scen.size() < at + 8) { Log("race seeds: the host's are not here yet"); return; }
         std::memcpy(b, g.scen.data() + at, 8);
+        for (uint32_t i = 0; i < 12; ++i) std::memcpy(d0[i], g.scen.data() + race + kScenarioPlayers + i * kPlayerSize + 0xD0, 4);
     }
+    uint32_t fixed = 0;
+    for (uint32_t i = 0; i < 12; ++i) {
+        uint8_t* mine = Memory::GetPointer(scenario + kScenarioPlayers + i * kPlayerSize + 0xD0, 4);
+        if (std::memcmp(mine, d0[i], 4) != 0) { std::memcpy(mine, d0[i], 4); ++fixed; }
+    }
+    if (fixed) LogShared("race settings: %u players' +0xD0 set to the host's", fixed);
     const uint32_t mine1 = seed1, mine2 = seed2;
     seed1 = (uint32_t(b[0]) << 24) | (uint32_t(b[1]) << 16) | (uint32_t(b[2]) << 8) | b[3];
     seed2 = (uint32_t(b[4]) << 24) | (uint32_t(b[5]) << 16) | (uint32_t(b[6]) << 8) | b[7];
