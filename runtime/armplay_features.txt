@@ -95,3 +95,4 @@ linkOwnScreen
 linkOwnScreenMenu
 linkOwnScreenSetup
 linkOwnScreenKeepModels
+linkOwnScreenOff

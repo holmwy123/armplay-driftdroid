@@ -167,7 +167,7 @@ struct State {
     // each phone draws only its own player, full screen (user, 2026-12-23; the 2-player split screen ran the host at 30-42 fps): both
     // phones race in the 1-player section of the race (VS1P 0x20 for VS2P 0x21) with one screen, still two local players, and each
     // phone's one screen follows its own player. ARMPLAY_LINK_SCREENS=split keeps the split screen
-    bool ownScreen = true;
+    bool ownScreen = false;
     sockaddr_in peer{};
     std::atomic<bool> havePeer{false};
     std::mutex mutex;  // everything below that the receive thread touches
@@ -348,7 +348,11 @@ void Configure() {
     if (!role || (std::strcmp(role, "host") != 0 && std::strcmp(role, "guest") != 0)) return;
     g.host = std::strcmp(role, "host") == 0;
     g.me = g.host ? 0 : 1;
-    if (const char* v = std::getenv("ARMPLAY_LINK_SCREENS")) g.ownScreen = std::strcmp(v, "split") != 0;
+    // (2026-12-23 12:56: one screen with two local players crashed both phones while the race was built: the second player's driver
+    // model is only loaded for a player with a screen. Off unless asked for by name, so link races are the working split screen
+    // again whatever the app's setting says; the next try draws one player full screen without changing the race itself)
+    g.ownScreen = false;
+    if (const char* v = std::getenv("ARMPLAY_LINK_SCREENS")) g.ownScreen = std::strcmp(v, "own-test") == 0;
     if (const char* v = std::getenv("ARMPLAY_LINK_PORT")) g.port = std::atoi(v) > 0 ? std::atoi(v) : g.port;
     if (const char* v = std::getenv("ARMPLAY_LINK_DELAY")) { const int d = std::atoi(v); if (d >= 1 && d <= 12) g.delay = static_cast<uint32_t>(d); }
     if (const char* v = std::getenv("ARMPLAY_LINK_BUILD")) { uint32_t h = 2166136261u; for (const char* c = v; *c; ++c) h = (h ^ static_cast<uint8_t>(*c)) * 16777619u; g.build = h; }
