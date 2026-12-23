@@ -85,3 +85,4 @@ linkWaitStats
 linkReseedRandoms
 linkHashParts
 narrowScreen43
+linkSharedLog

@@ -128,7 +128,7 @@ void DumpWords(const char* what, uint32_t addr, uint32_t bytes) {
 
 // ---------------------------------------------------------------- packets
 constexpr uint32_t kMagic = 0x314B4C41;  // "ALK1"
-enum Type : uint8_t { HELLO = 1, INPUT = 2, SCEN = 3, SCEN_ACK = 4, READY = 5, GO = 6, GO_ACK = 7, HASH = 8, BYE = 9 };
+enum Type : uint8_t { HELLO = 1, INPUT = 2, SCEN = 3, SCEN_ACK = 4, READY = 5, GO = 6, GO_ACK = 7, HASH = 8, BYE = 9, PARTS = 10 };
 #pragma pack(push, 1)
 struct Header { uint32_t magic; uint8_t type; uint8_t from; uint16_t spare; uint32_t epoch; };
 struct Pad12 { uint16_t button; int8_t sx, sy, cx, cy; uint8_t tl, tr, aa, ab; int8_t err; uint8_t spare; };
@@ -223,6 +223,15 @@ void Send(Type type, uint32_t epoch, const void* body = nullptr, size_t len = 0)
     SendRaw(buf, sizeof(h) + len);
 }
 
+// log a line here and on the other phone (its log shows it as THE OTHER PHONE: ...)
+void LogShared(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+void LogShared(const char* fmt, ...) {
+    char text[1100];
+    va_list ap; va_start(ap, fmt); std::vsnprintf(text, sizeof(text), fmt, ap); va_end(ap);
+    Log("%s", text);
+    if (g.sock >= 0) Send(PARTS, g.epoch, text, std::strlen(text));
+}
+
 template <typename T> T Get(const uint8_t*& p) { T v; std::memcpy(&v, p, sizeof(T)); p += sizeof(T); return v; }
 
 void Receive(const uint8_t* data, size_t len, const sockaddr_in& from) {
@@ -305,6 +314,9 @@ void Receive(const uint8_t* data, size_t len, const sockaddr_in& from) {
             g.peerHash[f % kRing] = hash;
             g.peerHashFrame[f % kRing] = f + 1;
         }
+        break;
+    case PARTS:   // (the other phone's diagnosis lines, logged here too: then one phone on the cable shows both, 2026-12-23)
+        if (body > 0 && body < 1200) Log("THE OTHER PHONE: %.*s", static_cast<int>(body), reinterpret_cast<const char*>(p));
         break;
     case BYE:
         Log("the other phone left");
@@ -433,7 +445,7 @@ void LogHashParts(const char* when) {
             if (Memory::TryRead32(players + i * 4, pl) && pl != 0 && Memory::Contains(pl, kRacePlayerSize)) h = Fnv(h, Memory::GetPointer(pl + 0x08, 0x40), 0x40);
             std::snprintf(w, sizeof(w), "p%u:%08x ", i + 1, h); line += w;
         }
-    Log("hash parts (%s): %s", when, line.c_str());
+    LogShared("hash parts (%s): %s", when, line.c_str());
 }
 
 bool RacePresent() { uint32_t r = 0; return Memory::TryRead32(kRaceManagerPtr, r) && r != 0; }
@@ -604,7 +616,7 @@ void StartSyncedRace() {
         }
         for (int i = 0; i < 3; ++i) Send(GO_ACK, g.epoch);
     }
-    {   const uint32_t n = ReseedRandoms(g.baseTime); Log("race %u: %u other random number makers given the same seeds", g.epoch, n); }
+    {   const uint32_t n = ReseedRandoms(g.baseTime); LogShared("race %u: %u other random number makers given the same seeds", g.epoch, n); }
     LogHashParts("meeting point");
     g.frame = 0;
     for (uint32_t i = 0; i < kRing; ++i) { g.localFrame[i] = 0; g.myHashFrame[i] = 0; }
@@ -656,15 +668,20 @@ void RunSyncedFrame() {
         Send(HASH, g.epoch, body, sizeof(body));
     }
     if (!g.desyncSaid) {
-        std::lock_guard<std::mutex> lock(g.mutex);
-        for (uint32_t back = 60; back <= 240 && back <= g.frame; back += 60) {
-            const uint32_t f = (g.frame - back) / 60 * 60;
-            if (g.peerHashFrame[f % kRing] == f + 1 && g.myHashFrame[f % kRing] == f + 1 && g.peerHash[f % kRing] != g.myHash[f % kRing]) {
-                Log("OUT OF STEP at frame %u (mine %08x, theirs %08x)", f, g.myHash[f % kRing], g.peerHash[f % kRing]);
-                LogHashParts("now, after OUT OF STEP");
-                g.desyncSaid = true;
-                break;
+        bool out = false; uint32_t outF = 0, mineH = 0, theirH = 0;
+        {   std::lock_guard<std::mutex> lock(g.mutex);   // (logged after: sending takes this lock too)
+            for (uint32_t back = 60; back <= 240 && back <= g.frame; back += 60) {
+                const uint32_t f = (g.frame - back) / 60 * 60;
+                if (g.peerHashFrame[f % kRing] == f + 1 && g.myHashFrame[f % kRing] == f + 1 && g.peerHash[f % kRing] != g.myHash[f % kRing]) {
+                    out = true; outF = f; mineH = g.myHash[f % kRing]; theirH = g.peerHash[f % kRing];
+                    break;
+                }
             }
+        }
+        if (out) {
+            LogShared("OUT OF STEP at frame %u (mine %08x, theirs %08x)", outF, mineH, theirH);
+            LogHashParts("now, after OUT OF STEP");
+            g.desyncSaid = true;
         }
     }
     if (g.frame % 600 == 0) {
@@ -674,7 +691,7 @@ void RunSyncedFrame() {
         else Log("frame %u: %.1f fps; waited for the other phone %.0f ms in all (%u frames waited, %u over a frame, longest %.0f ms)", g.frame,
                  secs > 0 ? 600.0 / secs : 0.0, g.waitMs, g.waitCount, g.waitLong, g.waitMax);
         g.statAt = now; g.waitMs = 0; g.waitMax = 0; g.waitCount = 0; g.waitLong = 0;
-        if (g.frame > 0 && g.frame <= 3600) { char when[24]; std::snprintf(when, sizeof(when), "frame %u", g.frame); LogHashParts(when); }
+        if (g.frame <= 3600) { char when[24]; std::snprintf(when, sizeof(when), "frame %u", g.frame); LogHashParts(when); }
     }
     ++g.frame;
 }
