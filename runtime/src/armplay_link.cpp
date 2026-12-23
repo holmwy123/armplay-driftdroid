@@ -558,6 +558,27 @@ bool OwnScreenScenario(uint32_t scenario, const char* when) {
     return true;
 }
 
+// RaceConfig::Scenario::initRng (hle/race_seeds.cpp) asks here first. The game's player set-up (StaticR word 31948.., USA 8052B1xx)
+// works out the counts on its own stack (players r1+0xA, screens r1+9, local players r1+8), gives each local player a screen
+// (player +0xD) and the screens their players (+0xB64), calls initRng, and writes the counts to the scenario right after it returns
+// (2026-12-23: a change made before that was always written back to 2 screens). So here, inside that call, the screen count on its
+// stack becomes 1, the one screen shows this phone's player, and the other local player has no screen.
+void OwnScreenSetupImpl(CpuContext* ctx, uint32_t scenario) {
+    if (!ctx || !Active() || !g.ownScreen) return;
+    uint32_t cfg = 0;
+    if (!Memory::TryRead32(kRaceConfigPtr, cfg) || cfg == 0 || (scenario != cfg + kRaceScenario && scenario != cfg + kMenuScenario)) return;
+    const uint32_t sp = ctx->gpr[1];
+    if (!Memory::Contains(sp, 0x10) || Memory::Read8(sp + 9) != 2 || Memory::Read8(sp + 8) != 2) return;
+    Memory::Write8(sp + 9, 1);
+    Memory::Write8(scenario + 0xB64, static_cast<uint8_t>(g.me));
+    for (uint32_t k = 1; k < 4; ++k) Memory::Write8(scenario + 0xB64 + k, 0xFF);
+    for (uint32_t i = 0; i < 12; ++i) {
+        const uint32_t pl = scenario + kScenarioPlayers + i * kPlayerSize;
+        if (Memory::Read8(pl + 0xD) != 0xFF) Memory::Write8(pl + 0xD, i == g.me ? 0 : 0xFF);
+    }
+    LogShared("own screen (set-up, %s settings, lr %08x): 1 screen, showing player %u", scenario == cfg + kRaceScenario ? "race" : "menu", ctx->lr, g.me + 1);
+}
+
 // the 1-screen section of a split-screen race section (VS 2-4P -> VS1P, team VS -> TeamVS1P, battle -> Battle1P; mkw-sp SectionId)
 uint32_t OnePlayerSection(uint32_t s) {
     if (s >= 0x21 && s <= 0x23) return 0x20;
@@ -892,7 +913,7 @@ void OnInputFrame(CpuContext* ctx) {
                 const uint8_t* mine = Memory::GetPointer(cfg + kRaceScenario, kScenarioSize);
                 uint32_t diff = 0;
                 std::string where;
-                for (uint32_t i = 0; i < kScenarioSize; ++i) if ((i < kScenarioGhostBuffer || i >= kScenarioGhostBuffer + 4) && !(g.ownScreen && (i == 5 || (i >= 0xB64 && i < 0xB68))) && mine[i] != hostRace[i]) {
+                for (uint32_t i = 0; i < kScenarioSize; ++i) if ((i < kScenarioGhostBuffer || i >= kScenarioGhostBuffer + 4) && !(g.ownScreen && (i == 5 || (i >= 0xB64 && i < 0xB68) || (i >= kScenarioPlayers && i < kScenarioPlayers + 12 * kPlayerSize && (i - kScenarioPlayers) % kPlayerSize == 0xD))) && mine[i] != hostRace[i]) {
                     ++diff;
                     if (diff <= 16) { char w[24]; std::snprintf(w, sizeof(w), " +%03x %02x/%02x", i, mine[i], hostRace[i]); where += w; }
                 }
@@ -906,6 +927,8 @@ void OnInputFrame(CpuContext* ctx) {
 
 // RaceConfig::Scenario::initRng (hle/race_seeds.cpp) asks here as each race is set up: the guest's race takes the host's two seeds
 // (the race the host sent, +0xB74 / +0xB78), so both phones build the same course objects and computer racers (2026-12-23)
+void OwnScreenSetup(CpuContext* ctx, uint32_t scenario) { OwnScreenSetupImpl(ctx, scenario); }
+
 void HostRaceSeeds(uint32_t scenario, uint32_t& seed1, uint32_t& seed2) {
     if (!Active()) return;
     uint32_t cfg = 0;
@@ -1049,10 +1072,11 @@ void AfterInitRace(uint32_t raceConfig) {
     if (scen.size() < 4 + kRegisteredPadsSize + kScenarioSize * 2) return;
     uint32_t ghost = 0;
     std::memcpy(&ghost, race + kScenarioGhostBuffer, 4);
-    uint8_t screens = race[5], shown[4];
+    uint8_t screens = race[5], shown[4], screenOf[12];
     std::memcpy(shown, race + 0xB64, 4);
+    for (uint32_t i = 0; i < 12; ++i) screenOf[i] = race[kScenarioPlayers + i * kPlayerSize + 0xD];
     std::memcpy(race, scen.data() + 4 + kRegisteredPadsSize + kScenarioSize, kScenarioSize);
-    if (g.ownScreen) { race[5] = screens; std::memcpy(race + 0xB64, shown, 4); }          // (this phone's own screen: its own player)
+    if (g.ownScreen) { race[5] = screens; std::memcpy(race + 0xB64, shown, 4); for (uint32_t i = 0; i < 12; ++i) race[kScenarioPlayers + i * kPlayerSize + 0xD] = screenOf[i]; }          // (this phone's own screen: its own player)
     std::memcpy(race + kScenarioGhostBuffer, &ghost, 4);
     LogShared("race %u: the host's settings in place (%u players)", g.epoch, race[4]);
 }

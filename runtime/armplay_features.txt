@@ -93,3 +93,4 @@ linkInputDump
 linkGuestPressA
 linkOwnScreen
 linkOwnScreenMenu
+linkOwnScreenSetup

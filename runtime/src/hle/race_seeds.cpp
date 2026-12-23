@@ -44,6 +44,7 @@ extern "C" void RaceConfig_Scenario_initRng_HLE_8052f924(CpuContext* ctx)
         return;
     }
     const uint32_t scenario = ctx->gpr[3];
+    ArmLink::OwnScreenSetup(ctx, scenario);          // (a Link race, each phone full screen: one screen, this phone's player)
     const int32_t gameMode = static_cast<int32_t>(Memory::Read32(scenario + kGameMode));
     uint32_t seed1 = 0, seed2 = 0;
     if ((gameMode >= 4 && gameMode <= 5) || gameMode == 2) {
