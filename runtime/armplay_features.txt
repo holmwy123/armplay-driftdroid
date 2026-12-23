@@ -91,3 +91,4 @@ linkSeedsBothCopies
 linkGuestHolders
 linkInputDump
 linkGuestPressA
+linkOwnScreen

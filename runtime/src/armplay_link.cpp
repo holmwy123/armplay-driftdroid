@@ -164,6 +164,10 @@ struct State {
     uint32_t build = 0;
     uint32_t pick = 0xFFFFFFFFu;
     int sock = -1;
+    // each phone draws only its own player, full screen (user, 2026-12-23; the 2-player split screen ran the host at 30-42 fps): both
+    // phones race in the 1-player section of the race (VS1P 0x20 for VS2P 0x21) with one screen, still two local players, and each
+    // phone's one screen follows its own player. ARMPLAY_LINK_SCREENS=split keeps the split screen
+    bool ownScreen = true;
     sockaddr_in peer{};
     std::atomic<bool> havePeer{false};
     std::mutex mutex;  // everything below that the receive thread touches
@@ -344,6 +348,7 @@ void Configure() {
     if (!role || (std::strcmp(role, "host") != 0 && std::strcmp(role, "guest") != 0)) return;
     g.host = std::strcmp(role, "host") == 0;
     g.me = g.host ? 0 : 1;
+    if (const char* v = std::getenv("ARMPLAY_LINK_SCREENS")) g.ownScreen = std::strcmp(v, "split") != 0;
     if (const char* v = std::getenv("ARMPLAY_LINK_PORT")) g.port = std::atoi(v) > 0 ? std::atoi(v) : g.port;
     if (const char* v = std::getenv("ARMPLAY_LINK_DELAY")) { const int d = std::atoi(v); if (d >= 1 && d <= 12) g.delay = static_cast<uint32_t>(d); }
     if (const char* v = std::getenv("ARMPLAY_LINK_BUILD")) { uint32_t h = 2166136261u; for (const char* c = v; *c; ++c) h = (h ^ static_cast<uint8_t>(*c)) * 16777619u; g.build = h; }
@@ -539,6 +544,14 @@ void BindGuestControllers(CpuContext* ctx) {
         saved.Restore(ctx);
         LogShared("controllers: player %u (id %03x) tied to Wii controller %u (%08x, was %08x, now %08x)", p + 1, id, chan + 1, controller, had, Memory::Read32(holder + 4));
     }
+}
+
+// the 1-screen section of a split-screen race section (VS 2-4P -> VS1P, team VS -> TeamVS1P, battle -> Battle1P; mkw-sp SectionId)
+uint32_t OnePlayerSection(uint32_t s) {
+    if (s >= 0x21 && s <= 0x23) return 0x20;
+    if (s >= 0x25 && s <= 0x27) return 0x24;
+    if (s >= 0x29 && s <= 0x2B) return 0x28;
+    return s;
 }
 
 void SetNextSection(CpuContext* ctx, uint32_t section) {
@@ -771,6 +784,14 @@ void OnInputFrame(CpuContext* ctx) {
         return;
     }
 
+    if (g.host && g.ownScreen && g.phase == Phase::Idle) {
+        // the host's menus chose a split-screen race: it goes to the 1-screen section of it instead (the next section is an id)
+        uint32_t sm = 0;
+        if (Memory::TryRead32(kSectionManagerPtr, sm) && sm != 0) {
+            const uint32_t next = Memory::Read32(sm + kSectionNext);
+            if (OnePlayerSection(next) != next) { Memory::Write32(sm + kSectionNext, OnePlayerSection(next)); LogShared("own screen: section %02x instead of %02x", OnePlayerSection(next), next); }
+        }
+    }
     if (g.host) {
         // a race appeared on the host: its settings go to the guest, then both meet
         uint32_t rm = 0;
@@ -842,6 +863,7 @@ void OnInputFrame(CpuContext* ctx) {
         }
         LogShared("race %u from the host: section %02x", epoch, section);
         BindGuestControllers(ctx);
+        if (g.ownScreen && OnePlayerSection(section) != section) { LogShared("own screen: section %02x instead of %02x", OnePlayerSection(section), section); section = OnePlayerSection(section); }
         SetNextSection(ctx, section);
         g.phase = Phase::RaceComing;
     }
@@ -855,7 +877,7 @@ void OnInputFrame(CpuContext* ctx) {
                 const uint8_t* mine = Memory::GetPointer(cfg + kRaceScenario, kScenarioSize);
                 uint32_t diff = 0;
                 std::string where;
-                for (uint32_t i = 0; i < kScenarioSize; ++i) if ((i < kScenarioGhostBuffer || i >= kScenarioGhostBuffer + 4) && mine[i] != hostRace[i]) {
+                for (uint32_t i = 0; i < kScenarioSize; ++i) if ((i < kScenarioGhostBuffer || i >= kScenarioGhostBuffer + 4) && !(g.ownScreen && (i == 5 || (i >= 0xB64 && i < 0xB68))) && mine[i] != hostRace[i]) {
                     ++diff;
                     if (diff <= 16) { char w[24]; std::snprintf(w, sizeof(w), " +%03x %02x/%02x", i, mine[i], hostRace[i]); where += w; }
                 }
@@ -879,6 +901,13 @@ void HostRaceSeeds(uint32_t scenario, uint32_t& seed1, uint32_t& seed2) {
     const char* which = cfg == 0 ? "?" : scenario == cfg + kRaceScenario ? "race" : scenario == cfg + kMenuScenario ? "menu" : "other";
     if (asks < 40) { ++asks; LogShared("race seeds asked for (%s settings %08x, phase %d): %08x %08x", which, scenario, static_cast<int>(g.phase), seed1, seed2); }
     if (cfg == 0 || (scenario != cfg + kRaceScenario && scenario != cfg + kMenuScenario)) return;
+    // own screen: one screen (scenario +5, the screen count) showing this phone's player (the settings' screen players, +0xB64), with
+    // both players still local (+6)
+    if (g.ownScreen && Memory::Read8(scenario + 5) == 2 && Memory::Read8(scenario + 6) == 2) {
+        Memory::Write8(scenario + 5, 1);
+        Memory::Write8(scenario + 0xB64, static_cast<uint8_t>(g.me));
+        LogShared("own screen: 1 screen, showing player %u", g.me + 1);
+    }
     if (g.host) { LogShared("race seeds (the host's own): %08x %08x", seed1, seed2); return; }
     if (g.phase != Phase::RaceComing) { Log("race seeds: this phone's own (%08x %08x): no race from the host coming", seed1, seed2); return; }
     uint8_t b[8];
@@ -1009,7 +1038,10 @@ void AfterInitRace(uint32_t raceConfig) {
     if (scen.size() < 4 + kRegisteredPadsSize + kScenarioSize * 2) return;
     uint32_t ghost = 0;
     std::memcpy(&ghost, race + kScenarioGhostBuffer, 4);
+    uint8_t screens = race[5], shown[4];
+    std::memcpy(shown, race + 0xB64, 4);
     std::memcpy(race, scen.data() + 4 + kRegisteredPadsSize + kScenarioSize, kScenarioSize);
+    if (g.ownScreen) { race[5] = screens; std::memcpy(race + 0xB64, shown, 4); }          // (this phone's own screen: its own player)
     std::memcpy(race + kScenarioGhostBuffer, &ghost, 4);
     LogShared("race %u: the host's settings in place (%u players)", g.epoch, race[4]);
 }
