@@ -82,3 +82,5 @@ linkFirstFramePads
 linkCodeDump
 linkBindControllers
 linkWaitStats
+linkReseedRandoms
+linkHashParts

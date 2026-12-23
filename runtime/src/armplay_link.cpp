@@ -381,6 +381,61 @@ uint32_t RaceHash() {
     return h;
 }
 
+// Every Util::Random in the game besides the RaceManager's two (each computer racer's driving, items, course objects...) is made at
+// load time with a seed from the phone's own clock, so the two phones' races went different ways from the first frame (user,
+// 2026-12-22: "my character on one phone is in a completely different spot than the other"; OUT OF STEP at frame 0 every race).
+// At the meeting point both phones find every Random (its vtable is the RaceManager's dynamic Random's first word) in MEM1/MEM2,
+// in address order, and give the i-th one the same seed on both (from the host's time base): x and seed (u64 at +8 and +0x10).
+uint32_t ReseedRandoms(uint64_t base) {
+    uint32_t race = 0, dyn = 0, sta = 0, vt = 0;
+    if (!Memory::TryRead32(kRaceManagerPtr, race) || race == 0) return 0;
+    Memory::TryRead32(race + kRaceDynamicRandom, dyn);
+    Memory::TryRead32(race + kRaceStaticRandom, sta);
+    if (dyn == 0 || !Memory::TryRead32(dyn, vt) || vt < 0x80000000u || vt >= 0x81800000u) return 0;
+    uint32_t n = 0;
+    const struct { uint32_t start, size; } areas[] = {{0x80000000u, 24u << 20}, {0x90000000u, 64u << 20}};
+    for (const auto& a : areas) {
+        if (!Memory::Contains(a.start, a.size)) continue;
+        const uint8_t* mem = Memory::GetPointer(a.start, a.size);
+        const uint8_t want[4] = {uint8_t(vt >> 24), uint8_t(vt >> 16), uint8_t(vt >> 8), uint8_t(vt)};
+        for (uint32_t off = 0; off + kRandomSize <= a.size; off += 4) {
+            if (mem[off] != want[0] || mem[off + 1] != want[1] || mem[off + 2] != want[2] || mem[off + 3] != want[3]) continue;
+            const uint32_t addr = a.start + off;
+            if (addr == dyn || addr == sta) continue;
+            uint64_t z = base + 0x9E3779B97F4A7C15ull * (n + 1);          // (splitmix64)
+            z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull; z = (z ^ (z >> 27)) * 0x94D049BB133111EBull; z ^= z >> 31;
+            Memory::Write32(addr + 8, uint32_t(z >> 32)); Memory::Write32(addr + 12, uint32_t(z));
+            Memory::Write32(addr + 16, uint32_t(z >> 32)); Memory::Write32(addr + 20, uint32_t(z));
+            ++n;
+        }
+    }
+    return n;
+}
+
+// the parts of RaceHash, for the log: the two Randoms and each player (compare both phones' logs line by line)
+void LogHashParts(const char* when) {
+    uint32_t race = 0, cfg = 0, players = 0;
+    if (!Memory::TryRead32(kRaceManagerPtr, race) || race == 0) return;
+    std::string line;
+    char w[16];
+    for (uint32_t off : {kRaceDynamicRandom, kRaceStaticRandom}) {
+        uint32_t rnd = 0;
+        uint32_t h = 2166136261u;
+        if (Memory::TryRead32(race + off, rnd) && rnd != 0 && Memory::Contains(rnd, kRandomSize)) h = Fnv(h, Memory::GetPointer(rnd + 4, kRandomSize - 4), kRandomSize - 4);
+        std::snprintf(w, sizeof(w), "r%08x ", h); line += w;
+    }
+    uint8_t count = 0;
+    if (Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0) count = Memory::Read8(cfg + kRaceScenario + 4);
+    if (count > 12) count = 12;
+    if (Memory::TryRead32(race + kRacePlayers, players) && players != 0)
+        for (uint32_t i = 0; i < count; ++i) {
+            uint32_t pl = 0, h = 2166136261u;
+            if (Memory::TryRead32(players + i * 4, pl) && pl != 0 && Memory::Contains(pl, kRacePlayerSize)) h = Fnv(h, Memory::GetPointer(pl + 0x08, 0x40), 0x40);
+            std::snprintf(w, sizeof(w), "p%u:%08x ", i + 1, h); line += w;
+        }
+    Log("hash parts (%s): %s", when, line.c_str());
+}
+
 bool RacePresent() { uint32_t r = 0; return Memory::TryRead32(kRaceManagerPtr, r) && r != 0; }
 // the section on screen (0x1E-0x2B: a race); 0 if unknown
 uint32_t CurrentSection() {
@@ -549,6 +604,8 @@ void StartSyncedRace() {
         }
         for (int i = 0; i < 3; ++i) Send(GO_ACK, g.epoch);
     }
+    {   const uint32_t n = ReseedRandoms(g.baseTime); Log("race %u: %u other random number makers given the same seeds", g.epoch, n); }
+    LogHashParts("meeting point");
     g.frame = 0;
     for (uint32_t i = 0; i < kRing; ++i) { g.localFrame[i] = 0; g.myHashFrame[i] = 0; }
     // the pads until the first in-step frame fills them: players 1 and 2 there and idle, 3 and 4 nobody (they were left over or
@@ -604,6 +661,7 @@ void RunSyncedFrame() {
             const uint32_t f = (g.frame - back) / 60 * 60;
             if (g.peerHashFrame[f % kRing] == f + 1 && g.myHashFrame[f % kRing] == f + 1 && g.peerHash[f % kRing] != g.myHash[f % kRing]) {
                 Log("OUT OF STEP at frame %u (mine %08x, theirs %08x)", f, g.myHash[f % kRing], g.peerHash[f % kRing]);
+                LogHashParts("now, after OUT OF STEP");
                 g.desyncSaid = true;
                 break;
             }
@@ -616,6 +674,7 @@ void RunSyncedFrame() {
         else Log("frame %u: %.1f fps; waited for the other phone %.0f ms in all (%u frames waited, %u over a frame, longest %.0f ms)", g.frame,
                  secs > 0 ? 600.0 / secs : 0.0, g.waitMs, g.waitCount, g.waitLong, g.waitMax);
         g.statAt = now; g.waitMs = 0; g.waitMax = 0; g.waitCount = 0; g.waitLong = 0;
+        if (g.frame > 0 && g.frame <= 3600) { char when[24]; std::snprintf(when, sizeof(when), "frame %u", g.frame); LogHashParts(when); }
     }
     ++g.frame;
 }
