@@ -448,6 +448,36 @@ void LogHashParts(const char* when) {
     LogShared("hash parts (%s): %s", when, line.c_str());
 }
 
+// TEMP (2026-12-23, "Communication with the controller has been interrupted" on the Fold even with both players tied): the controller
+// state of players 1-2 on both phones (each shows in both logs), to compare a working phone's with the guest's: the controller list,
+// each player's holder (0xEC bytes) and the controller it points at (0x100 bytes)
+std::string Hex(uint32_t addr, uint32_t n) {
+    std::string out;
+    if (!Memory::Contains(addr, n)) return "(not readable)";
+    const uint8_t* m = Memory::GetPointer(addr, n);
+    char w[4];
+    for (uint32_t i = 0; i < n; ++i) { std::snprintf(w, sizeof(w), "%02x", m[i]); out += w; if (i % 4 == 3) out += ' '; }
+    return out;
+}
+void DumpInput(const char* when) {
+    uint32_t sm = 0;
+    if (!Memory::TryRead32(kSectionManagerPtr, sm) || sm == 0) return;
+    const uint32_t list = sm + kRegisteredPads;
+    LogShared("input (%s) list: %s", when, Hex(list, kRegisteredPadsSize).c_str());
+    uint32_t mgr = 0;
+    for (uint32_t p = 0; p < 5 && mgr == 0; ++p) {
+        const uint32_t h = Memory::Read32(list + 0x10 + p * 0x10);
+        if (h >= 0x80000004u + p * 0xEC && h < 0x94000000u) mgr = h - 4 - p * 0xEC;
+    }
+    if (mgr == 0) return;
+    for (uint32_t p = 0; p < 2; ++p) {
+        const uint32_t holder = mgr + 4 + p * 0xEC;
+        LogShared("input (%s) holder %u at %08x: %s", when, p + 1, holder, Hex(holder, 0xEC).c_str());
+        const uint32_t c = Memory::Read32(holder + 4);
+        LogShared("input (%s) controller of %u at %08x (offset %x): %s", when, p + 1, c, c - mgr, Hex(c, 0x100).c_str());
+    }
+}
+
 bool RacePresent() { uint32_t r = 0; return Memory::TryRead32(kRaceManagerPtr, r) && r != 0; }
 // the section on screen (0x1E-0x2B: a race); 0 if unknown
 uint32_t CurrentSection() {
@@ -631,6 +661,7 @@ void StartSyncedRace() {
     }
     {   const uint32_t n = ReseedRandoms(g.baseTime); LogShared("race %u: %u other random number makers given the same seeds", g.epoch, n); }
     LogHashParts("meeting point");
+    DumpInput("meeting point");
     g.frame = 0;
     for (uint32_t i = 0; i < kRing; ++i) { g.localFrame[i] = 0; g.myHashFrame[i] = 0; }
     // the pads until the first in-step frame fills them: players 1 and 2 there and idle, 3 and 4 nobody (they were left over or
@@ -672,6 +703,7 @@ void RunSyncedFrame() {
     Unpack(g.host ? mine : theirs, g.framePads[0]);
     Unpack(g.host ? theirs : mine, g.framePads[1]);
 
+    if (g.frame == 120) DumpInput("frame 120");
     // the in-step check, every second: both phones hash the race at the same frame
     if (g.frame % 60 == 0) {
         const uint32_t h = RaceHash();
@@ -704,6 +736,7 @@ void RunSyncedFrame() {
         else Log("frame %u: %.1f fps; waited for the other phone %.0f ms in all (%u frames waited, %u over a frame, longest %.0f ms)", g.frame,
                  secs > 0 ? 600.0 / secs : 0.0, g.waitMs, g.waitCount, g.waitLong, g.waitMax);
         g.statAt = now; g.waitMs = 0; g.waitMax = 0; g.waitCount = 0; g.waitLong = 0;
+        if (g.frame == 600) DumpInput("frame 600");
         if (g.frame <= 3600) { char when[24]; std::snprintf(when, sizeof(when), "frame %u", g.frame); LogHashParts(when); }
     }
     ++g.frame;
