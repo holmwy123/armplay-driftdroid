@@ -490,6 +490,7 @@ uint32_t CurrentSection() {
     if (Memory::TryRead32(kSectionManagerPtr, sm) && sm != 0 && Memory::TryRead32(sm + kSectionCurrent, cur) && cur != 0) Memory::TryRead32(cur, id);
     return id;
 }
+bool InRaceSectionId(uint32_t s) { return s >= 0x1E && s <= 0x2B; }
 bool InRaceSection() { const uint32_t s = CurrentSection(); return s >= 0x1E && s <= 0x2B; }
 
 // ---------------------------------------------------------------- calling the game
@@ -544,6 +545,17 @@ void BindGuestControllers(CpuContext* ctx) {
         saved.Restore(ctx);
         LogShared("controllers: player %u (id %03x) tied to Wii controller %u (%08x, was %08x, now %08x)", p + 1, id, chan + 1, controller, had, Memory::Read32(holder + 4));
     }
+}
+
+// own screen on a scenario: one screen (+5, the screen count) showing this phone's player (the settings' screen players, +0xB64), both
+// players still local (+6). (2026-12-23: done only from initRng, the host kept 2 screens: the game's player set-up calls initRng and
+// writes the counts right after it; so it is also done on the menu scenario as the race is chosen, before the race is built from it)
+bool OwnScreenScenario(uint32_t scenario, const char* when) {
+    if (!g.ownScreen || Memory::Read8(scenario + 5) != 2 || Memory::Read8(scenario + 6) != 2) return false;
+    Memory::Write8(scenario + 5, 1);
+    Memory::Write8(scenario + 0xB64, static_cast<uint8_t>(g.me));
+    LogShared("own screen (%s): 1 screen, showing player %u", when, g.me + 1);
+    return true;
 }
 
 // the 1-screen section of a split-screen race section (VS 2-4P -> VS1P, team VS -> TeamVS1P, battle -> Battle1P; mkw-sp SectionId)
@@ -790,6 +802,8 @@ void OnInputFrame(CpuContext* ctx) {
         if (Memory::TryRead32(kSectionManagerPtr, sm) && sm != 0) {
             const uint32_t next = Memory::Read32(sm + kSectionNext);
             if (OnePlayerSection(next) != next) { Memory::Write32(sm + kSectionNext, OnePlayerSection(next)); LogShared("own screen: section %02x instead of %02x", OnePlayerSection(next), next); }
+            uint32_t cfg = 0;
+            if (InRaceSectionId(OnePlayerSection(next)) && Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0) OwnScreenScenario(cfg + kMenuScenario, "race chosen");
         }
     }
     if (g.host) {
@@ -863,6 +877,7 @@ void OnInputFrame(CpuContext* ctx) {
         }
         LogShared("race %u from the host: section %02x", epoch, section);
         BindGuestControllers(ctx);
+        {   uint32_t cfg = 0; if (Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0) OwnScreenScenario(cfg + kMenuScenario, "race from the host"); }
         if (g.ownScreen && OnePlayerSection(section) != section) { LogShared("own screen: section %02x instead of %02x", OnePlayerSection(section), section); section = OnePlayerSection(section); }
         SetNextSection(ctx, section);
         g.phase = Phase::RaceComing;
@@ -903,11 +918,7 @@ void HostRaceSeeds(uint32_t scenario, uint32_t& seed1, uint32_t& seed2) {
     if (cfg == 0 || (scenario != cfg + kRaceScenario && scenario != cfg + kMenuScenario)) return;
     // own screen: one screen (scenario +5, the screen count) showing this phone's player (the settings' screen players, +0xB64), with
     // both players still local (+6)
-    if (g.ownScreen && Memory::Read8(scenario + 5) == 2 && Memory::Read8(scenario + 6) == 2) {
-        Memory::Write8(scenario + 5, 1);
-        Memory::Write8(scenario + 0xB64, static_cast<uint8_t>(g.me));
-        LogShared("own screen: 1 screen, showing player %u", g.me + 1);
-    }
+    OwnScreenScenario(scenario, "race seeds");
     if (g.host) { LogShared("race seeds (the host's own): %08x %08x", seed1, seed2); return; }
     if (g.phase != Phase::RaceComing) { Log("race seeds: this phone's own (%08x %08x): no race from the host coming", seed1, seed2); return; }
     uint8_t b[8];
