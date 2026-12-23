@@ -1274,6 +1274,9 @@ static bool ArmPlayPaneShows(uint32_t pane) {
     return true;
 }
 
+extern "C" int ArmPlayHudBandOn();
+extern "C" int ArmPlayLinkViewHalf();
+extern "C" float g_armplayProjScaleY;
 static void ArmPlayLoadPaneMtx(CpuContext* ctx, bool textBox) {
     const uint32_t pane = ctx->gpr[3];
     const uint32_t drawInfo = ctx->gpr[4];
@@ -1425,6 +1428,28 @@ static void ArmPlayLoadPaneMtx(CpuContext* ctx, bool textBox) {
                     }
                 }
             }
+        }
+    }
+    // ArmPlay Link race, each phone full screen (gx_transform.cpp): the 2-player HUD is laid out for half the screen. Each piece of
+    // this phone's player's HUD keeps its size but its place is spread from the middle of its half to the whole screen (its layout's
+    // distance from the half's middle doubled), so it lands where the 3D view, also stretched from the half, puts things (name tags
+    // too). The other player's pieces, and the thin line between the halves, go off the screen. (2026-12-23 13:18, user's screenshots)
+    if (ArmPlayHudBandOn() && g_armplayProjScaleY > 1e-6f) {
+        const int half = ArmPlayLinkViewHalf();
+        const float H = 1.0f / g_armplayProjScaleY;           // (the screen's half height in layout units)
+        uint32_t root = pane;
+        for (int i = 0; i < 64; ++i) { const uint32_t parent = Memory::Read32(root + 0x0Cu); if (parent == 0) break; root = parent; }
+        const float rgx = Memory::ReadFloat32(root + 0x84u + 12u), rgy = Memory::ReadFloat32(root + 0x84u + 28u);
+        float ry = rgy;
+        if (view) ry = Memory::ReadFloat32(drawInfo + 4u + 16u) * rgx + Memory::ReadFloat32(drawInfo + 4u + 20u) * rgy + Memory::ReadFloat32(drawInfo + 4u + 28u);
+        const float yc = half == 0 ? 0.5f * H : -0.5f * H;
+        const float eps = 0.04f * H;
+        const float ph = Memory::ReadFloat32(pane + 0x50u), pw = Memory::ReadFloat32(pane + 0x4Cu);
+        if (std::fabs(m[1][3]) < eps && ph > 0.0f && ph < 0.03f * H && g_armplayProjScaleX > 1e-6f && pw > 0.5f / g_armplayProjScaleX) {
+            m[1][3] += 100.0f * H;          // (the line between the halves)
+        } else if (std::fabs(ry) >= eps) {
+            if ((ry > 0.0f) == (half == 0)) m[1][3] += ry - yc;          // (this phone's player's: spread to the whole screen)
+            else m[1][3] += 100.0f * H;                                   // (the other player's)
         }
     }
     const uint32_t callerSp = ctx->gpr[1];

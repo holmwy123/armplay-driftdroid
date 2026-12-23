@@ -98,3 +98,4 @@ linkOwnScreenKeepModels
 linkOwnScreenOff
 linkOwnView
 linkOwnViewHud
+linkOwnViewHudPlace

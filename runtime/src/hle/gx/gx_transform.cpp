@@ -70,7 +70,7 @@ void IssueScissor() {
     const int view = ArmPlayLinkViewHalf();
     if (view < 0) { if (s_hudBand) { s_hudBand = false; GXSetScissor(g_scissorLeft, g_scissorTop, g_scissorWidth, g_scissorHeight); } return; }
     if (s_vpClass == 2) { GXSetScissor(0, 0, 1, 1); return; }
-    if (s_hudBand) { GXSetScissor((uint32_t)g_scissorLeft, (uint32_t)(s_fullH * 0.25f), (uint32_t)g_scissorWidth, (uint32_t)(s_fullH * 0.5f)); return; }
+    if (s_hudBand) { GXSetScissor(g_scissorLeft, g_scissorTop, g_scissorWidth, g_scissorHeight); return; }          // (13:18: the band cut nothing useful; the HUD pieces are now placed one by one, dynamic_aspect.cpp ArmPlayLoadPaneMtx)
     const int half = HalfOf((float)g_scissorTop, (float)g_scissorHeight);
     if (half == view) {
         const float top = half == 0 ? 0.0f : s_fullH * 0.5f;
@@ -95,6 +95,7 @@ bool OwnViewViewport(float l, float t, float w, float h, float nz, float fz) {
     return false;
 }
 }
+extern "C" int ArmPlayHudBandOn() { return s_hudBand && ArmPlayLinkViewHalf() >= 0 ? 1 : 0; }
 
 // ============================================================================
 // Viewport
@@ -217,11 +218,13 @@ extern "C" {
 float g_armplayProjScaleX = 0.0f;
 float g_armplayProjOffsetX = 0.0f;
 int g_armplayProjOrtho = 0;
+float g_armplayProjScaleY = 0.0f;
 }
 static void ArmPlayNoteProjection(const float* m, GXProjectionType pt) {
     g_armplayProjOrtho = pt == GX_ORTHOGRAPHIC ? 1 : 0;
     g_armplayProjScaleX = m[0];
     g_armplayProjOffsetX = m[3];
+    g_armplayProjScaleY = m[5];
     if (g_armplayAwardClip || s_awardCut) ArmPlayAwardScissorApply();
 }
 
