@@ -355,7 +355,10 @@ void Configure() {
     // again whatever the app's setting says; the next try draws one player full screen without changing the race itself)
     g.ownScreen = false;
     g.ownView = false;
-    if (const char* v = std::getenv("ARMPLAY_LINK_SCREENS")) { g.ownScreen = std::strcmp(v, "own-test") == 0; g.ownView = std::strcmp(v, "own") == 0; }
+    // (15:00, user: "as long as it feels just like a local multiplayer race, but each player has their own full screen": each phone
+    // runs a real 1-player race (the 1P section, one screen, the 1P HUD and camera) with the other person as a second human with no
+    // screen, driven by their inputs. "own" (the app's Full screen) is that now; the drawing-only way stays as "own-view")
+    if (const char* v = std::getenv("ARMPLAY_LINK_SCREENS")) { g.ownScreen = std::strcmp(v, "own") == 0 || std::strcmp(v, "own-test") == 0; g.ownView = std::strcmp(v, "own-view") == 0; }
     if (const char* v = std::getenv("ARMPLAY_LINK_PORT")) g.port = std::atoi(v) > 0 ? std::atoi(v) : g.port;
     if (const char* v = std::getenv("ARMPLAY_LINK_DELAY")) { const int d = std::atoi(v); if (d >= 1 && d <= 12) g.delay = static_cast<uint32_t>(d); }
     if (const char* v = std::getenv("ARMPLAY_LINK_BUILD")) { uint32_t h = 2166136261u; for (const char* c = v; *c; ++c) h = (h ^ static_cast<uint8_t>(*c)) * 16777619u; g.build = h; }
@@ -940,6 +943,7 @@ void OnInputFrame(CpuContext* ctx) {
 // RaceConfig::Scenario::initRng (hle/race_seeds.cpp) asks here as each race is set up: the guest's race takes the host's two seeds
 // (the race the host sent, +0xB74 / +0xB78), so both phones build the same course objects and computer racers (2026-12-23)
 void OwnScreenSetup(CpuContext* ctx, uint32_t scenario) { OwnScreenSetupImpl(ctx, scenario); }
+bool OwnScreenOn() { return Active() && g.ownScreen; }
 
 void HostRaceSeeds(uint32_t scenario, uint32_t& seed1, uint32_t& seed2) {
     if (!Active()) return;

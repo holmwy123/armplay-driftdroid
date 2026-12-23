@@ -44,5 +44,7 @@ void AfterInitRace(uint32_t raceConfig);
 void HostRaceSeeds(uint32_t scenario, uint32_t& seed1, uint32_t& seed2);
 // RaceConfig::Scenario::initRng, first: a Link race with each phone full screen sets the game's player set-up to one screen
 void OwnScreenSetup(struct CpuContext* ctx, uint32_t scenario);
+// a Link race where each phone runs a 1-player race (one screen, the other person a second human with no screen)
+bool OwnScreenOn();
 
 } // namespace ArmLink

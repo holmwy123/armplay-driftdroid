@@ -1,0 +1,51 @@
+// ArmPlay: the game's "does this racer get the full driver model (arm animations)" check (USA 0x807AEB5C, PAL 0x807BD5BC),
+// reimplemented whole, step by step as the game does it (read from the Fold's memory, 2026-12-23).
+//
+// The game: in game mode 0xC every racer does; otherwise a human on this console (type 0), and types 2 and 3, always do; a
+// computer racer, type 4 or 5 only with a screen (player +5 >= 0). Player 4 (index 3) with screen 3 has a special case for
+// players 3 and 4's types.
+//
+// Why: a Link race with each phone full screen (one screen, two humans on the console, ArmLink::OwnScreenOn) crashed both phones
+// while the race was built: the human without a screen got DriverLimbs (DriverController::Load reads this check into +0xC8), but
+// its arm animations are only loaded for racers with a screen (g3d_resnode_ac.h panic, 2026-12-23 12:20 / 12:56). So, only when
+// asked from DriverController::Load during such a race, a human with no screen on this phone gets no arm animations. Everything
+// else gets the game's own answer.
+
+#include "armplay_link.h"
+#include "guest_abi/guest_region.h"
+#include "hle_stubs.h"
+#include "memory.h"
+#include "ppc_runtime.h"
+
+#include <cstdint>
+
+namespace {
+bool TypeIsCpuLike(uint32_t type) {          // (the game: type - 1 in 0..4 with bit 0x19: types 1, 4 and 5)
+    const uint32_t t = type - 1u;
+    return t <= 4u && ((1u << t) & 0x19u) != 0u;
+}
+} // namespace
+
+extern "C" void Race_PlayerFullDriver_HLE_807bd5bc(CpuContext* ctx)
+{
+    if (!ctx) return;
+    const uint32_t idx = ctx->gpr[3];
+    const uint32_t cfg = Memory::Read32(MKW_GADDR(809BD728));          // RaceConfig::s_instance
+    if (Memory::Read32(cfg + 0xB70) == 0xC) { ctx->gpr[3] = 1; return; }
+    const int8_t screen = static_cast<int8_t>(Memory::Read8(cfg + idx * 0xF0 + 0x2D));          // (the race's player idx, +5)
+    if (idx == 3 && screen == 3) {
+        if (!TypeIsCpuLike(Memory::Read32(cfg + 0x218)) && TypeIsCpuLike(Memory::Read32(cfg + 0x308))) { ctx->gpr[3] = 0; return; }
+    }
+    const uint32_t type = Memory::Read32(cfg + idx * 0xF0 + 0x38);
+    uint32_t answer = 1;
+    if (TypeIsCpuLike(type) && screen < 0) answer = 0;
+    // (ArmPlay Link race, one screen per phone: the other human, with no screen here, gets no arm animations when the driver model
+    // is loaded: DriverController::Load's call returns to USA 0x807B9D58 = PAL 0x807C87B8)
+    if (answer && type == 0 && ctx->lr == MKW_GADDR(807C87B8) && ArmLink::OwnScreenOn()) {
+        const int8_t screens = static_cast<int8_t>(Memory::Read8(cfg + 0x25));
+        if (screen < 0 || screen >= screens) answer = 0;
+    }
+    ctx->gpr[3] = answer;
+}
+
+PPC_NATIVE_OVERRIDE_VOID(807BD5BC, Race_PlayerFullDriver_HLE_807bd5bc, (CpuContext* ctx), (ctx));
