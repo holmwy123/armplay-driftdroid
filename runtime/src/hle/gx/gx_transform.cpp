@@ -43,8 +43,14 @@ extern "C" int ArmPlayLinkViewHalf();
 namespace {
 float s_fullH = 0.0f;           // the full frame's height (the tallest viewport that starts at the top)
 int s_vpClass = -1;             // the current viewport: -1 not a half (or off), 1 this phone's half, 2 the other half
+// (2026-12-23 13:07, user's screenshots: the 3D view filled each phone, but the 2-player HUD is drawn over the whole frame in one
+// go (both players' place, lap, minimap, the dividing line). So a centred 2D projection (the HUD's; the effects' 2D is from the
+// corner) on the full frame is moved so this phone's half sits in the middle of the screen, same shape, and only that band is
+// drawn: the other player's HUD and the line are cut off)
+bool s_hudBand = false;
 float s_rawProj[16];
 int s_rawProjType = -1;
+void IssueScissor();
 int HalfOf(float t, float h) {
     if (s_fullH <= 0.0f || h <= 0.0f || h > s_fullH * 0.75f) return -1;
     return (t + h * 0.5f < s_fullH * 0.5f) ? 0 : 1;
@@ -53,13 +59,18 @@ void IssueProjection() {
     if (s_rawProjType < 0) return;
     float m[16];
     std::memcpy(m, s_rawProj, sizeof(m));
+    const int view = ArmPlayLinkViewHalf();
+    const bool band = view >= 0 && s_vpClass == -1 && s_rawProjType == GX_ORTHOGRAPHIC && std::fabs(m[3]) < 0.001f && s_fullH > 0.0f;
     if (s_vpClass == 1) { m[5] *= 0.5f; if (s_rawProjType == GX_PERSPECTIVE) m[6] *= 0.5f; else m[7] *= 0.5f; }
+    else if (band) m[7] += view == 0 ? -0.5f : 0.5f;          // (a quarter of the screen: the top half down, the bottom half up)
     GXSetProjection(m, (GXProjectionType)s_rawProjType);
+    if (band != s_hudBand) { s_hudBand = band; IssueScissor(); }
 }
 void IssueScissor() {
     const int view = ArmPlayLinkViewHalf();
-    if (view < 0) return;
+    if (view < 0) { if (s_hudBand) { s_hudBand = false; GXSetScissor(g_scissorLeft, g_scissorTop, g_scissorWidth, g_scissorHeight); } return; }
     if (s_vpClass == 2) { GXSetScissor(0, 0, 1, 1); return; }
+    if (s_hudBand) { GXSetScissor((uint32_t)g_scissorLeft, (uint32_t)(s_fullH * 0.25f), (uint32_t)g_scissorWidth, (uint32_t)(s_fullH * 0.5f)); return; }
     const int half = HalfOf((float)g_scissorTop, (float)g_scissorHeight);
     if (half == view) {
         const float top = half == 0 ? 0.0f : s_fullH * 0.5f;
@@ -218,7 +229,7 @@ extern "C" void GX__SetProjection_8017301c(uint32_t ma, uint32_t pt) {
     const uint32_t* raw=(const uint32_t*)GuestToHostPtr(ma, 64); float m[16];
     SwapBeF32ArrayToHost(raw, m, 16);
     std::memcpy(s_rawProj, m, sizeof(m)); s_rawProjType = (int)pt;
-    if (s_vpClass == 1) IssueProjection(); else
+    if (s_vpClass == 1 || ArmPlayLinkViewHalf() >= 0 || s_hudBand) IssueProjection(); else
     GXSetProjection(m, (GXProjectionType)pt);
     UpdateProjectionVectorFromMatrix(m, (GXProjectionType)pt);
     ArmPlayNoteProjection(m, (GXProjectionType)pt);
@@ -232,7 +243,7 @@ extern "C" void GX__SetProjectionv_80173080(uint32_t pa) {
     float m[16]={0.f}; m[0]=v[1]; m[5]=v[3]; m[10]=v[5]; m[11]=v[6];
     if(pt==GX_PERSPECTIVE){ m[2]=v[2]; m[6]=v[4]; m[14]=-1.f; } else { m[3]=v[2]; m[7]=v[4]; m[15]=1.f; }
     std::memcpy(s_rawProj, m, sizeof(m)); s_rawProjType = (int)pt;
-    if (s_vpClass == 1) IssueProjection(); else
+    if (s_vpClass == 1 || ArmPlayLinkViewHalf() >= 0 || s_hudBand) IssueProjection(); else
     GXSetProjection(m, pt);
     UpdateProjectionVectorFromProjV(v);
     ArmPlayNoteProjection(m, pt);
