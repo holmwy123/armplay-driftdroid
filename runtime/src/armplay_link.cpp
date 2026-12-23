@@ -821,6 +821,27 @@ void OnInputFrame(CpuContext* ctx) {
     }
 }
 
+// RaceConfig::Scenario::initRng (hle/race_seeds.cpp) asks here as each race is set up: the guest's race takes the host's two seeds
+// (the race the host sent, +0xB74 / +0xB78), so both phones build the same course objects and computer racers (2026-12-23)
+void HostRaceSeeds(uint32_t scenario, uint32_t& seed1, uint32_t& seed2) {
+    if (!Active()) return;
+    uint32_t cfg = 0;
+    if (!Memory::TryRead32(kRaceConfigPtr, cfg) || cfg == 0 || scenario != cfg + kRaceScenario) return;
+    if (g.host) { LogShared("race seeds (the host's own): %08x %08x", seed1, seed2); return; }
+    if (g.phase != Phase::RaceComing) { Log("race seeds: this phone's own (%08x %08x): no race from the host coming", seed1, seed2); return; }
+    uint8_t b[8];
+    {
+        std::lock_guard<std::mutex> lock(g.mutex);
+        const size_t at = 4 + kRegisteredPadsSize + kScenarioSize + 0xB74;
+        if (g.appliedEpoch != g.epoch || g.scen.size() < at + 8) { Log("race seeds: the host's are not here yet"); return; }
+        std::memcpy(b, g.scen.data() + at, 8);
+    }
+    const uint32_t mine1 = seed1, mine2 = seed2;
+    seed1 = (uint32_t(b[0]) << 24) | (uint32_t(b[1]) << 16) | (uint32_t(b[2]) << 8) | b[3];
+    seed2 = (uint32_t(b[4]) << 24) | (uint32_t(b[5]) << 16) | (uint32_t(b[6]) << 8) | b[7];
+    LogShared("race seeds: the host's %08x %08x in place of this phone's %08x %08x", seed1, seed2, mine1, mine2);
+}
+
 bool FramePads(PADStatus* statuses) {
     if (!Synced()) return false;
     for (uint32_t i = 0; i < PAD_CHANMAX; ++i) statuses[i] = g.framePads[i];

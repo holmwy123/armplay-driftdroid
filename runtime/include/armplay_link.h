@@ -40,5 +40,7 @@ bool LinkTime(uint64_t& timeBase);
 // RaceConfig::initRace (wrapped in armplay_link_hooks.cpp): before / after the game's own.
 void BeforeInitRace(uint32_t raceConfig);
 void AfterInitRace(uint32_t raceConfig);
+// RaceConfig::Scenario::initRng: in a Link race the guest's race takes the host's two race seeds (seed1/seed2 are changed then)
+void HostRaceSeeds(uint32_t scenario, uint32_t& seed1, uint32_t& seed2);
 
 } // namespace ArmLink
