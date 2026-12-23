@@ -910,6 +910,19 @@ bool FramePads(PADStatus* statuses) {
 
 void MenuPads(PADStatus* statuses) {
     if (!Active() || g.phase == Phase::Synced) return;
+    if (!g.host && !InRaceSection()) {
+        // (the guest, user 2026-12-23: with no button pressed on this phone before the race, its game never registered player 1 and
+        // the race said "Communication with the controller has been interrupted"; one press at the title or menus fixed it. So until
+        // player 1 is on this phone's controller list, A is tapped on its controller now and then, as the player would)
+        uint32_t sm = 0;
+        if (statuses[0].err == PAD_ERR_NONE && Memory::TryRead32(kSectionManagerPtr, sm) && sm != 0 && Memory::Read32(sm + kRegisteredPads + 0x04) == 0) {
+            static uint32_t tick = 0;
+            ++tick;
+            if (tick % 40 < 3) statuses[0].button |= PAD_BUTTON_A;
+            static bool said = false;
+            if (!said && tick % 40 == 0) { said = true; LogShared("controllers: player 1 not registered on this phone yet: pressing A for it"); }
+        }
+    }
     if (!g.host || InRaceSection()) {
         // (the guest: the host's controller list, copied in with the race, has player 2 on chan 1; with nothing there the guest's game
         // said the controller was disconnected and waited, 2026-12-18 on the Fold)
