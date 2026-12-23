@@ -84,3 +84,4 @@ linkBindControllers
 linkWaitStats
 linkReseedRandoms
 linkHashParts
+narrowScreen43

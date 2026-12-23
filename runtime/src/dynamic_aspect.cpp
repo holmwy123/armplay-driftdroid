@@ -24,6 +24,14 @@ extern "C" int g_gxFrameCount;
 namespace {
 
 bool g_widescreenConfigured = false;
+// ArmPlay: a screen not much wider than 4:3 (a folding phone's inner screen, about 1.1:1) plays the game's own 4:3 picture even with
+// widescreen on: the 16:9 picture stretched up for it got some menus and HUD wrong (user, 2026-12-23, Z Fold 8). Widescreen comes back by
+// itself when the screen gets wide again (the phone folded / turned). The player's widescreen setting is kept; SCGetAspectRatio asks here
+std::atomic<bool> g_armplayNarrow{false};
+constexpr float kArmPlayNarrowAspect = 1.42f;          // (4:3 is 1.333, 3:2 is 1.5; a 16:10 tablet, 1.6, keeps widescreen)
+bool ArmPlayNarrowSurface(uint32_t w, uint32_t h) {
+    return w != 0 && h != 0 && static_cast<float>(w) / static_cast<float>(h) < kArmPlayNarrowAspect;
+}
 uint32_t g_lastEggWidth43 = 0;
 uint32_t g_lastEggWidth169 = 0;
 
@@ -182,6 +190,8 @@ void AssertMkwOffscreenScreenBypass() {
     AssertOffscreenScreenBypass();
 }
 
+bool MkwArmPlayNarrowScreen() { return g_armplayNarrow.load(std::memory_order_acquire); }
+
 void RequestMkwAspectMode(bool widescreen) {
     g_pendingAspectMode.store(widescreen ? 1 : 0, std::memory_order_release);
 }
@@ -191,10 +201,15 @@ void RequestMkwAspectMode(bool widescreen) {
 // point ApplyEggScreenRecords already calls back into guest code from.
 void ApplyPendingMkwAspectMode(uint32_t surfaceWidth, uint32_t surfaceHeight) {
     const int requested = g_pendingAspectMode.exchange(-1, std::memory_order_acq_rel);
-    if (requested < 0 || (requested == 1) == g_widescreenConfigured) {
+    if (requested < 0) {
         return;
     }
-    const bool widescreen = requested == 1;
+    bool widescreen = requested == 1;
+    if (widescreen && ArmPlayNarrowSurface(surfaceWidth, surfaceHeight)) { widescreen = false; g_armplayNarrow.store(true, std::memory_order_release); }
+    else if (widescreen) g_armplayNarrow.store(false, std::memory_order_release);
+    if (widescreen == g_widescreenConfigured) {
+        return;
+    }
 
     const uint32_t systemManager = Memory::Read32(kSystemManagerInstance);
     if (systemManager != 0) {
@@ -226,6 +241,13 @@ void ApplySkipUnreadyPipelinesForScene() {
 
 void UpdateMkwDynamicAspectSurface(uint32_t surfaceWidth, uint32_t surfaceHeight) {
     ApplySkipUnreadyPipelinesForScene();
+    if (surfaceWidth != 0 && surfaceHeight != 0 && RuntimeConfigFile::WidescreenEnabled(true)) {
+        const bool wantWide = !ArmPlayNarrowSurface(surfaceWidth, surfaceHeight);
+        if (wantWide != g_widescreenConfigured && g_pendingAspectMode.load(std::memory_order_acquire) < 0) {
+            g_armplayNarrow.store(!wantWide, std::memory_order_release);          // (SCGetAspectRatio answers the new mode from here on)
+            RequestMkwAspectMode(wantWide);
+        }
+    }
     if (!g_widescreenConfigured || surfaceWidth == 0 || surfaceHeight == 0) {
         return;
     }
@@ -234,6 +256,8 @@ void UpdateMkwDynamicAspectSurface(uint32_t surfaceWidth, uint32_t surfaceHeight
 }
 
 void ConfigureMkwDynamicAspect(bool widescreen, uint32_t surfaceWidth, uint32_t surfaceHeight) {
+    if (widescreen && ArmPlayNarrowSurface(surfaceWidth, surfaceHeight)) { widescreen = false; g_armplayNarrow.store(true, std::memory_order_release); }
+    else if (widescreen) g_armplayNarrow.store(false, std::memory_order_release);
     g_widescreenConfigured = widescreen;
     g_dynamicAspectRatioEnabled = widescreen;
     g_lastEggWidth43 = 0;

@@ -50,9 +50,11 @@ PPC_NATIVE_OVERRIDE(801B0220, SCCheckStatus_HLE, uint32_t, (), ());
 
 // 0x801B1BE4 -> SCGetAspectRatio()
 // Returns: 0 = 4:3, 1 = 16:9
+bool MkwArmPlayNarrowScreen();
 extern "C" uint32_t SCGetAspectRatio_HLE()
 {
-    return RuntimeConfigFile::WidescreenEnabled(true) ? 1u : 0u;
+    // (ArmPlay: a screen about 4:3 or narrower plays the game's own 4:3 picture, dynamic_aspect.cpp)
+    return RuntimeConfigFile::WidescreenEnabled(true) && !MkwArmPlayNarrowScreen() ? 1u : 0u;
 }
 
 PPC_NATIVE_OVERRIDE(801B1BE4, SCGetAspectRatio_HLE, uint32_t, (), ());
