@@ -168,6 +168,8 @@ struct State {
     // phones race in the 1-player section of the race (VS1P 0x20 for VS2P 0x21) with one screen, still two local players, and each
     // phone's one screen follows its own player. ARMPLAY_LINK_SCREENS=split keeps the split screen
     bool ownScreen = false;
+    // each phone full screen by DRAWING only: the race stays the 2-player split screen (gx_transform.cpp, ArmPlayLinkViewHalf)
+    bool ownView = false;
     sockaddr_in peer{};
     std::atomic<bool> havePeer{false};
     std::mutex mutex;  // everything below that the receive thread touches
@@ -352,7 +354,8 @@ void Configure() {
     // model is only loaded for a player with a screen. Off unless asked for by name, so link races are the working split screen
     // again whatever the app's setting says; the next try draws one player full screen without changing the race itself)
     g.ownScreen = false;
-    if (const char* v = std::getenv("ARMPLAY_LINK_SCREENS")) g.ownScreen = std::strcmp(v, "own-test") == 0;
+    g.ownView = false;
+    if (const char* v = std::getenv("ARMPLAY_LINK_SCREENS")) { g.ownScreen = std::strcmp(v, "own-test") == 0; g.ownView = std::strcmp(v, "own") == 0; }
     if (const char* v = std::getenv("ARMPLAY_LINK_PORT")) g.port = std::atoi(v) > 0 ? std::atoi(v) : g.port;
     if (const char* v = std::getenv("ARMPLAY_LINK_DELAY")) { const int d = std::atoi(v); if (d >= 1 && d <= 12) g.delay = static_cast<uint32_t>(d); }
     if (const char* v = std::getenv("ARMPLAY_LINK_BUILD")) { uint32_t h = 2166136261u; for (const char* c = v; *c; ++c) h = (h ^ static_cast<uint8_t>(*c)) * 16777619u; g.build = h; }
@@ -1091,3 +1094,13 @@ void AfterInitRace(uint32_t raceConfig) {
 }
 
 } // namespace ArmLink
+
+// the half of the split screen this phone shows full screen (0 top = player 1, 1 bottom = player 2), -1 when drawing is unchanged:
+// a Link race in step, "own view" on (ARMPLAY_LINK_SCREENS=own, the app's default), two screens
+extern "C" int ArmPlayLinkViewHalf() {
+    using namespace ArmLink;
+    if (!ArmLink::Active() || !g.ownView || g.phase != Phase::Synced) return -1;
+    uint32_t cfg = 0;
+    if (!Memory::TryRead32(kRaceConfigPtr, cfg) || cfg == 0 || Memory::Read8(cfg + kRaceScenario + 5) != 2) return -1;
+    return g.me == 0 ? 0 : 1;
+}

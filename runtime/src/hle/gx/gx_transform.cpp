@@ -34,6 +34,58 @@ namespace {
 }
 
 // ============================================================================
+// ArmPlay Link race, each phone full screen ("own view", 2026-12-23): the race stays the game's 2-player split screen on both phones
+// (the same race, so nothing changes for the lockstep), and only the drawing changes: this phone's player's half (player 1 the top
+// half, player 2 the bottom) is drawn over the whole screen, the projection's height halved so it isn't stretched, and the other
+// half isn't drawn (a 1x1 scissor in the corner). ArmPlayLinkViewHalf (armplay_link.cpp): -1 off, else the half to show.
+// ============================================================================
+extern "C" int ArmPlayLinkViewHalf();
+namespace {
+float s_fullH = 0.0f;           // the full frame's height (the tallest viewport that starts at the top)
+int s_vpClass = -1;             // the current viewport: -1 not a half (or off), 1 this phone's half, 2 the other half
+float s_rawProj[16];
+int s_rawProjType = -1;
+int HalfOf(float t, float h) {
+    if (s_fullH <= 0.0f || h <= 0.0f || h > s_fullH * 0.75f) return -1;
+    return (t + h * 0.5f < s_fullH * 0.5f) ? 0 : 1;
+}
+void IssueProjection() {
+    if (s_rawProjType < 0) return;
+    float m[16];
+    std::memcpy(m, s_rawProj, sizeof(m));
+    if (s_vpClass == 1) { m[5] *= 0.5f; if (s_rawProjType == GX_PERSPECTIVE) m[6] *= 0.5f; else m[7] *= 0.5f; }
+    GXSetProjection(m, (GXProjectionType)s_rawProjType);
+}
+void IssueScissor() {
+    const int view = ArmPlayLinkViewHalf();
+    if (view < 0) return;
+    if (s_vpClass == 2) { GXSetScissor(0, 0, 1, 1); return; }
+    const int half = HalfOf((float)g_scissorTop, (float)g_scissorHeight);
+    if (half == view) {
+        const float top = half == 0 ? 0.0f : s_fullH * 0.5f;
+        GXSetScissor((uint32_t)g_scissorLeft, (uint32_t)std::max(0.0f, ((float)g_scissorTop - top) * 2.0f), (uint32_t)g_scissorWidth, (uint32_t)(g_scissorHeight * 2));
+    } else if (half >= 0) {
+        GXSetScissor(0, 0, 1, 1);
+    }
+}
+// the viewport the game asked for, drawn this phone's way: true when it changed it
+bool OwnViewViewport(float l, float t, float w, float h, float nz, float fz) {
+    if (t < 1.0f && h > s_fullH) s_fullH = h;
+    const int view = ArmPlayLinkViewHalf();
+    const int was = s_vpClass;
+    const int half = view < 0 ? -1 : HalfOf(t, h);
+    s_vpClass = half < 0 ? -1 : (half == view ? 1 : 2);
+    if (s_vpClass != was) { IssueProjection(); IssueScissor(); }
+    if (s_vpClass == 1) {
+        const float top = half == 0 ? 0.0f : s_fullH * 0.5f;
+        GXSetViewport(l, (t - top) * 2.0f, w, h * 2.0f, nz, fz);
+        return true;
+    }
+    return false;
+}
+}
+
+// ============================================================================
 // Viewport
 // ============================================================================
 
@@ -42,12 +94,14 @@ namespace {
 // transform double-transformed menu viewports and broke 640x480 overscan, so it was removed.
 extern "C" void GX__SetViewportJitter_80173378(float l, float t, float w, float h, float nz, float fz, uint32_t f) {
     g_viewportState[0]=l; g_viewportState[1]=t; g_viewportState[2]=w; g_viewportState[3]=h; g_viewportState[4]=nz; g_viewportState[5]=fz;
+    if (OwnViewViewport(l, t, w, h, nz, fz)) return;
     GXSetViewportJitter(l, t, w, h, nz, fz, f);
 }
 PPC_NATIVE_OVERRIDE_VOID(80173378, GX__SetViewportJitter_80173378, (float l, float t, float w, float h, float nz, float fz, uint32_t f), (l, t, w, h, nz, fz, f));
 
 extern "C" void GX__SetViewport_801733b4(float l, float t, float w, float h, float nz, float fz) {
     g_viewportState[0]=l; g_viewportState[1]=t; g_viewportState[2]=w; g_viewportState[3]=h; g_viewportState[4]=nz; g_viewportState[5]=fz;
+    if (OwnViewViewport(l, t, w, h, nz, fz)) return;
     GXSetViewport(l, t, w, h, nz, fz);
 }
 PPC_NATIVE_OVERRIDE_VOID(801733b4, GX__SetViewport_801733b4, (float l, float t, float w, float h, float nz, float fz), (l, t, w, h, nz, fz));
@@ -138,6 +192,7 @@ extern "C" void GX__SetScissor_80173430(uint32_t l, uint32_t t, uint32_t w, uint
     // on every scissor change (set_logical_scissor -> apply_logical_render_state),
     // so re-issuing the current viewport would be duplicate work.
     GXSetScissor(l, t, w, h);
+    IssueScissor();          // (Link race, own view: this phone's half over the whole screen, the other half not drawn)
     ArmPlayAwardScissorApply();
 }
 PPC_NATIVE_OVERRIDE_VOID(80173430, GX__SetScissor_80173430, (uint32_t l, uint32_t t, uint32_t w, uint32_t h), (l, t, w, h));
@@ -162,6 +217,8 @@ static void ArmPlayNoteProjection(const float* m, GXProjectionType pt) {
 extern "C" void GX__SetProjection_8017301c(uint32_t ma, uint32_t pt) {
     const uint32_t* raw=(const uint32_t*)GuestToHostPtr(ma, 64); float m[16];
     SwapBeF32ArrayToHost(raw, m, 16);
+    std::memcpy(s_rawProj, m, sizeof(m)); s_rawProjType = (int)pt;
+    if (s_vpClass == 1) IssueProjection(); else
     GXSetProjection(m, (GXProjectionType)pt);
     UpdateProjectionVectorFromMatrix(m, (GXProjectionType)pt);
     ArmPlayNoteProjection(m, (GXProjectionType)pt);
@@ -174,6 +231,8 @@ extern "C" void GX__SetProjectionv_80173080(uint32_t pa) {
     GXProjectionType pt=(v[0]!=0.f)?GX_ORTHOGRAPHIC:GX_PERSPECTIVE;
     float m[16]={0.f}; m[0]=v[1]; m[5]=v[3]; m[10]=v[5]; m[11]=v[6];
     if(pt==GX_PERSPECTIVE){ m[2]=v[2]; m[6]=v[4]; m[14]=-1.f; } else { m[3]=v[2]; m[7]=v[4]; m[15]=1.f; }
+    std::memcpy(s_rawProj, m, sizeof(m)); s_rawProjType = (int)pt;
+    if (s_vpClass == 1) IssueProjection(); else
     GXSetProjection(m, pt);
     UpdateProjectionVectorFromProjV(v);
     ArmPlayNoteProjection(m, pt);
