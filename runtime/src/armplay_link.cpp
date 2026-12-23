@@ -580,16 +580,16 @@ void OwnScreenSetupImpl(CpuContext* ctx, uint32_t scenario) {
     const uint32_t sp = ctx->gpr[1];
     if (!Memory::Contains(sp, 0x10) || Memory::Read8(sp + 9) != 2 || Memory::Read8(sp + 8) != 2) return;
     Memory::Write8(sp + 9, 1);
-    // (2026-12-23 12:19: giving the other local player no screen (+0xD = 0xFF) crashed both phones while the race was built: its
-    // driver model wasn't loaded (g3d_resnode_ac.h panic in Kart::Player::CreateModel / DriverController::Load). So both local
-    // players keep a screen number: this phone's player gets screen 0, the other screen 1, which is not drawn with one screen)
-    const uint8_t other = g.me == 0 ? 1 : 0;
+        // (15:12: with screen 1 the race was built, then the name tags over the karts (CtrlRaceNameBalloon::UpdatePosition) asked for
+    // screen 1's projection and crashed (a screen that doesn't exist). The driver models no longer need a screen (race_driver.cpp),
+    // so the other human has no screen now (0xFF), like a computer racer)
+    // (linkOwnScreenKeepModels, before: const uint8_t other = g.me == 0 ? 1 : 0; this phone's player screen 0, the other screen 1)
     Memory::Write8(scenario + 0xB64, static_cast<uint8_t>(g.me));
-    Memory::Write8(scenario + 0xB65, other);
+    for (uint32_t k = 1; k < 4; ++k) Memory::Write8(scenario + 0xB64 + k, 0xFF);
     for (uint32_t i = 0; i < 12; ++i) {
         const uint32_t pl = scenario + kScenarioPlayers + i * kPlayerSize;
         const uint8_t d = Memory::Read8(pl + 0xD);
-        if (d == 0 || d == 1) Memory::Write8(pl + 0xD, i == g.me ? 0 : 1);
+        if (d == 0 || d == 1) Memory::Write8(pl + 0xD, i == g.me ? 0 : 0xFF);
     }
     LogShared("own screen (set-up, %s settings, lr %08x): 1 screen, showing player %u", scenario == cfg + kRaceScenario ? "race" : "menu", ctx->lr, g.me + 1);
 }
