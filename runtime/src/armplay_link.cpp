@@ -475,14 +475,14 @@ void BindGuestControllers(CpuContext* ctx) {
     if (!ctx || !Memory::TryRead32(kSectionManagerPtr, sm) || sm == 0) return;
     const uint32_t list = sm + kRegisteredPads;
     const uint32_t holder0 = Memory::Read32(list + 0x10);
-    if (holder0 < 0x80000004u || holder0 >= 0x94000000u) { Log("controllers: no player 1 holder (%08x)", holder0); return; }
+    if (holder0 < 0x80000004u || holder0 >= 0x94000000u) { LogShared("controllers: no player 1 holder (%08x)", holder0); return; }
     const uint32_t mgr = holder0 - 4;
     for (uint32_t p = 0; p < 4; ++p) {
         const uint32_t id = Memory::Read32(list + 0x04 + p * 0x10);
         const uint32_t holder = Memory::Read32(list + 0x10 + p * 0x10);
         if (id == 0 || holder != mgr + 4 + p * 0xEC) continue;
         const uint32_t chan = ((id >> 8) & 0xF) - 1;
-        if ((id & 0xFF) != 0x13 || chan > 3) { Log("controllers: player %u has id %08x: left as it is", p + 1, id); continue; }
+        if ((id & 0xFF) != 0x13 || chan > 3) { LogShared("controllers: player %u has id %08x: left as it is", p + 1, id); continue; }
         const uint32_t controller = mgr + 0x1720 + chan * 0x920;
         const uint32_t had = Memory::Read32(holder + 4);
         if (had == controller) continue;
@@ -494,7 +494,7 @@ void BindGuestControllers(CpuContext* ctx) {
         ctx->gpr[3] = holder + 0xC8; ctx->gpr[4] = Memory::Read32(holder + 4);
         MKW_GUEST_FUNC(80522364)(ctx);          // Input::ControllerParams::Fill
         saved.Restore(ctx);
-        Log("controllers: player %u (id %03x) tied to Wii controller %u (%08x, was %08x, now %08x)", p + 1, id, chan + 1, controller, had, Memory::Read32(holder + 4));
+        LogShared("controllers: player %u (id %03x) tied to Wii controller %u (%08x, was %08x, now %08x)", p + 1, id, chan + 1, controller, had, Memory::Read32(holder + 4));
     }
 }
 
@@ -516,7 +516,7 @@ void SetNextSection(CpuContext* ctx, uint32_t section) {
     ctx->gpr[5] = 0x000000FFu;
     MKW_GUEST_FUNC(80635AC8)(ctx);
     saved.Restore(ctx);
-    Log("going to section %02x", section);
+    LogShared("going to section %02x", section);
 }
 
 // ---------------------------------------------------------------- waiting for the other phone
@@ -772,8 +772,8 @@ void OnInputFrame(CpuContext* ctx) {
                     std::snprintf(w, sizeof(w), "%02x%02x%02x%02x ", own[i], own[i + 1], own[i + 2], own[i + 3]); a += w;
                     std::snprintf(w, sizeof(w), "%02x%02x%02x%02x ", scen[4 + i], scen[5 + i], scen[6 + i], scen[7 + i]); b += w;
                 }
-                Log("controllers, this phone's: %s", a.c_str());
-                Log("controllers, the host's:   %s", b.c_str());
+                LogShared("controllers, this phone's: %s", a.c_str());
+                LogShared("controllers, the host's:   %s", b.c_str());
             }
             // the host's list word by word, except the words that point into the game's memory: each player's entry starts with a
             // pointer to that player's controller object on the host's own heap (0x9025afb4 there, 0x90364754 on the guest, 2026-12-20).
@@ -794,7 +794,7 @@ void OnInputFrame(CpuContext* ctx) {
             std::memcpy(menu, scen.data() + 4 + kRegisteredPadsSize, kScenarioSize);
             std::memcpy(menu + kScenarioGhostBuffer, &ghost, 4);
         }
-        Log("race %u from the host: section %02x", epoch, section);
+        LogShared("race %u from the host: section %02x", epoch, section);
         BindGuestControllers(ctx);
         SetNextSection(ctx, section);
         g.phase = Phase::RaceComing;
@@ -813,7 +813,7 @@ void OnInputFrame(CpuContext* ctx) {
                     ++diff;
                     if (diff <= 16) { char w[24]; std::snprintf(w, sizeof(w), " +%03x %02x/%02x", i, mine[i], hostRace[i]); where += w; }
                 }
-                Log("race settings: %u bytes differ from the host's (offset mine/host:%s)", diff, where.c_str());
+                LogShared("race settings: %u bytes differ from the host's (offset mine/host:%s)", diff, where.c_str());
             }
             AfterInitRace(cfg);
         }
@@ -826,7 +826,13 @@ void OnInputFrame(CpuContext* ctx) {
 void HostRaceSeeds(uint32_t scenario, uint32_t& seed1, uint32_t& seed2) {
     if (!Active()) return;
     uint32_t cfg = 0;
-    if (!Memory::TryRead32(kRaceConfigPtr, cfg) || cfg == 0 || scenario != cfg + kRaceScenario) return;
+    Memory::TryRead32(kRaceConfigPtr, cfg);
+    // (2026-12-23: no seeds line at all in the first test: every ask is logged now; the game may make them on its menu copy of the
+    // race and copy that to the race, so both copies take the host's)
+    static int asks = 0;
+    const char* which = cfg == 0 ? "?" : scenario == cfg + kRaceScenario ? "race" : scenario == cfg + kMenuScenario ? "menu" : "other";
+    if (asks < 40) { ++asks; LogShared("race seeds asked for (%s settings %08x, phase %d): %08x %08x", which, scenario, static_cast<int>(g.phase), seed1, seed2); }
+    if (cfg == 0 || (scenario != cfg + kRaceScenario && scenario != cfg + kMenuScenario)) return;
     if (g.host) { LogShared("race seeds (the host's own): %08x %08x", seed1, seed2); return; }
     if (g.phase != Phase::RaceComing) { Log("race seeds: this phone's own (%08x %08x): no race from the host coming", seed1, seed2); return; }
     uint8_t b[8];
@@ -938,7 +944,7 @@ void AfterInitRace(uint32_t raceConfig) {
     std::memcpy(&ghost, race + kScenarioGhostBuffer, 4);
     std::memcpy(race, scen.data() + 4 + kRegisteredPadsSize + kScenarioSize, kScenarioSize);
     std::memcpy(race + kScenarioGhostBuffer, &ghost, 4);
-    Log("race %u: the host's settings in place (%u players)", g.epoch, race[4]);
+    LogShared("race %u: the host's settings in place (%u players)", g.epoch, race[4]);
 }
 
 } // namespace ArmLink

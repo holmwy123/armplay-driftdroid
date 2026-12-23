@@ -87,3 +87,4 @@ linkHashParts
 narrowScreen43
 linkSharedLog
 linkRaceSeeds
+linkSeedsBothCopies
