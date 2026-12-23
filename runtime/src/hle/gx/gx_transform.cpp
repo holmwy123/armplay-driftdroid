@@ -61,7 +61,9 @@ void IssueProjection() {
     std::memcpy(m, s_rawProj, sizeof(m));
     const int view = ArmPlayLinkViewHalf();
     const bool band = view >= 0 && s_vpClass == -1 && s_rawProjType == GX_ORTHOGRAPHIC && std::fabs(m[3]) < 0.001f && s_fullH > 0.0f;
-    if (s_vpClass == 1) { m[5] *= 0.5f; if (s_rawProjType == GX_PERSPECTIVE) m[6] *= 0.5f; else m[7] *= 0.5f; }
+    // (13:50, user: "zoomed out from the default": halving the height showed more above and below than the camera means to. Now the
+    // half's own height fills the screen and the sides are trimmed (x doubled): the camera's own framing, like a 1-player race)
+    if (s_vpClass == 1) { m[0] *= 2.0f; if (s_rawProjType == GX_PERSPECTIVE) m[2] *= 2.0f; else m[3] *= 2.0f; }
     else if (band) m[7] += view == 0 ? -0.5f : 0.5f;          // (a quarter of the screen: the top half down, the bottom half up)
     GXSetProjection(m, (GXProjectionType)s_rawProjType);
     if (band != s_hudBand) { s_hudBand = band; IssueScissor(); }
