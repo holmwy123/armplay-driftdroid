@@ -6,6 +6,7 @@
 #include "i18n.h"
 #include "runtime_config.h"
 #include "runtime_log.h"
+#include "hle/storage/disc_image.h"
 
 #include <aurora/imgui.h>
 
@@ -53,12 +54,24 @@ void LoadOnce() {
         return;
     }
     const std::filesystem::path path = root / "files" / "opening.bnr";
+    std::vector<uint8_t> file;
+    std::error_code imageEc;
+    if (std::filesystem::is_regular_file(root, imageEc) && !imageEc) {
+        // (armplayDiscImage) dvd_root is the disc image: the banner comes out of it
+        std::string error;
+        if (!DiscImage::Mount(root.string(), error) || !DiscImage::ReadAll("files/opening.bnr", file)) {
+            RT_LOG(RT_TAG_RUNTIME) << "boot banner: no opening.bnr in the disc image" << (error.empty() ? "" : " (" + error + ")")
+                                   << ", showing the plain splash" << std::endl;
+            return;
+        }
+    } else {
     std::ifstream in(path, std::ios::binary);
     if (!in) {
         RT_LOG(RT_TAG_RUNTIME) << "boot banner: no " << path.string() << ", showing the plain splash" << std::endl;
         return;
     }
-    const std::vector<uint8_t> file{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    file.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
     std::string error;
     if (!g_banner.Load(file, error, BannerLanguage())) {
         RT_LOG(RT_TAG_RUNTIME) << "boot banner: " << path.string() << " could not be shown (" << error

@@ -26,7 +26,7 @@ if(EXISTS "${GUEST_REGION_FILE}")
 endif()
 if(EXISTS "${DATA_INIT_BLOB_ASM}")
     enable_language(ASM)
-    set_source_files_properties("${DATA_INIT_BLOB_ASM}" PROPERTIES LANGUAGE ASM SKIP_UNITY_BUILD_INCLUSION ON)
+    set_source_files_properties("${DATA_INIT_BLOB_ASM}" PROPERTIES LANGUAGE ASM SKIP_UNITY_BUILD_INCLUSION ON SKIP_PRECOMPILE_HEADERS ON)
     list(APPEND SOURCES "${DATA_INIT_BLOB_ASM}")
 endif()
 # Game-derived sources compile on their own, outside the runtime's unity batches and its
@@ -127,7 +127,12 @@ target_compile_definitions(mkw_runtime_common PRIVATE
     _DISABLE_STRING_ANNOTATION _DISABLE_VECTOR_ANNOTATION)
 target_link_libraries(mkw_runtime_common PRIVATE
     aurora::gx aurora::pad aurora::si aurora::vi aurora::mtx aurora::thp TracyClient)
-target_link_libraries(mkw_runtime_common PRIVATE mkw::pugixml mkw::toml11 mkw::cryptopp mkw::mbedtls)
+target_link_libraries(mkw_runtime_common PRIVATE mkw::pugixml mkw::toml11 mkw::cryptopp mkw::mbedtls mkw::zstd)
+if(ANDROID AND CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+    # (armplayDiscImage) the disc image reader decrypts ISO / WBFS game partitions with the ARMv8 AES instructions (every phone
+    # ArmPlay runs on has them); only this file is built for them, the rest keeps the NDK's defaults
+    set_source_files_properties("${MKW_RUNTIME_SOURCE_DIR}/src/hle/storage/disc_image.cpp" PROPERTIES COMPILE_OPTIONS "-march=armv8-a+crypto" SKIP_UNITY_BUILD_INCLUSION ON SKIP_PRECOMPILE_HEADERS ON)
+endif()
 if(TARGET adrenotools)
     # Custom Vulkan driver loading (android_gpu_driver.cpp). Scoped to this target so the define
     # does not touch the translated shards' compile lines.
@@ -278,7 +283,7 @@ function(mkw_configure_product target)
     # include the same fat translated headers; bound them by the same pool.
     mkw_bound_translated_compiles(${target})
     target_link_libraries(${target} PRIVATE
-        mkw_base_shared mkw::pugixml mkw::toml11 mkw::cryptopp mkw::mbedtls)
+        mkw_base_shared mkw::pugixml mkw::toml11 mkw::cryptopp mkw::mbedtls mkw::zstd)
 
     target_link_libraries(${target} PRIVATE
         aurora::gx aurora::pad aurora::si aurora::vi aurora::mtx aurora::thp)

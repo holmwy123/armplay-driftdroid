@@ -1,3 +1,4 @@
+#include "disc_image.h"          // (armplayDiscImage: the game read from the player's own disc image, 2026-12-24)
 #include "hle_stubs.h"
 #include "guest_abi/guest_region.h"
 #include "isa/big_endian.h"
@@ -138,6 +139,20 @@ struct HostReadScope {
 static bool ReadHost(const std::filesystem::path& hostPath, uint64_t offset, uint32_t length,
                      std::vector<uint8_t>& destination, DvdReadContract::HostReadFailure& failure) {
     HostReadScope scope;
+    // (armplayDiscImage) a file of the mounted disc image: from the image's game partition, with ReadExact's failures
+    if (DiscImage::Mounted()) {
+        if (const auto rel = DiscImage::Relative(hostPath.string())) {
+            failure = DvdReadContract::HostReadFailure::None;
+            const auto size = DiscImage::Size(*rel);
+            if (!size) { failure = DvdReadContract::HostReadFailure::MissingFile; return false; }
+            if (offset >= *size) { failure = DvdReadContract::HostReadFailure::BadOffset; return false; }
+            if (static_cast<uint64_t>(length) > *size - offset) { failure = DvdReadContract::HostReadFailure::ShortRead; return false; }
+            std::vector<uint8_t> staged(length);
+            if (!DiscImage::Read(*rel, offset, length, staged.data())) { failure = DvdReadContract::HostReadFailure::ShortRead; return false; }
+            destination = std::move(staged);
+            return true;
+        }
+    }
     return DvdReadContract::ReadExact(hostPath, offset, length, destination, failure);
 }
 
@@ -227,6 +242,29 @@ static const std::string& GetDvdRoot() {
         const fs::path path = RuntimeConfigFile::ResolvedDvdRoot();
         if (path.empty()) {
             FailDvdRoot("No DVD root is configured");
+        }
+        {
+            // (armplayDiscImage) dvd_root is the disc image itself (.iso, .wbfs, .rvz): it's read in place, nothing is extracted
+            std::error_code ec;
+            if (fs::is_regular_file(path, ec) && !ec) {
+                std::string error;
+                if (!DiscImage::Mount(path.string(), error)) {
+                    const std::string message = "The disc image couldn't be read: " + error;
+                    FailDvdRoot(message.c_str(), path);
+                }
+                char id[7] = {};
+                if (DiscImage::Read("sys/boot.bin", 0, 6, reinterpret_cast<uint8_t*>(id)) && std::memcmp(id, "RMC", 3) == 0 &&
+                    id[3] != ::GuestRegion::CurrentFacts().letter) {
+                    const std::string message = std::string("The disc image has disc ID '") + id +
+                        "', but this game code was made from " + ::GuestRegion::CurrentFacts().gameId +
+                        ". The disc must be the same region as the game code.";
+                    FailDvdRoot(message.c_str(), path);
+                }
+                RT_LOG(RT_TAG_DVD) << "reading the game straight from the disc image " << path.string() << " ("
+                                   << DiscImage::Files().size() << " files)" << std::endl;
+                g_dvdRoot = NormalizeDvdHostPath(DiscImage::Root());
+                return;
+            }
         }
 #if defined(__ANDROID__)
         WaitForAndroidDvdRoot(path);
@@ -327,6 +365,8 @@ static void LoadFstIndex() {
     }
     g_fstLoaded = true;
 
+    std::vector<uint8_t> data;
+    if (GetDvdRoot().empty() || !DiscImage::Mounted()) {
     fs::path fstPath = fs::path(GetDvdRoot()) / "sys" / "fst.bin";
     std::ifstream fstFile(fstPath, std::ios::binary);
     if (!fstFile.is_open()) {
@@ -340,9 +380,12 @@ static void LoadFstIndex() {
         return;
     }
 
-    std::vector<uint8_t> data(static_cast<size_t>(size));
+    data.resize(static_cast<size_t>(size));
     fstFile.read(reinterpret_cast<char*>(data.data()), size);
     if (!fstFile) {
+        return;
+    }
+    } else if (!DiscImage::ReadAll("sys/fst.bin", data) || data.size() < 12) {          // (armplayDiscImage: the image's own file table)
         return;
     }
 
@@ -916,11 +959,26 @@ extern "C" void DVDInit_8015EA1C()
     const auto scanStarted = std::chrono::steady_clock::now();
     fs::path rootPath(GetDvdRoot());
     
+    if (DiscImage::Mounted()) {
+        // (armplayDiscImage) the disc image's own files, as the extracted folder's would be: "<image>/files/x" -> "/x", the
+        // partition's boot.bin, bi2.bin, apploader.img, main.dol and fst.bin -> "/sys/..."
+        size_t n = 0;
+        for (const auto& [rel, size] : DiscImage::Files()) {
+            RegisterFileEntry("/" + rel, rootPath / "files" / fs::path(rel), static_cast<uint32_t>(size));
+            if ((++n & 255) == 0) VI_HLE_PresentBootFrame();
+        }
+        for (const char* name : {"apploader.img", "bi2.bin", "boot.bin", "fst.bin", "main.dol"}) {
+            if (const auto size = DiscImage::Size(std::string("sys/") + name)) {
+                RegisterFileEntry(std::string("/sys/") + name, rootPath / "sys" / name, static_cast<uint32_t>(*size));
+            }
+        }
+    } else {
     // Map "<dvd_root>/files" -> "/"
     ScanDirectory(rootPath / "files", "/");
 
     // Map "<dvd_root>/sys" -> "/sys/" (e.g. main.dol, bi2.bin)
     ScanDirectory(rootPath / "sys", "/sys/");
+    }
 
     const auto& overlays = RuntimeRiivolution::Overlays();
     if (overlays.empty() && RuntimeProduct::IsRetroRewind()) {

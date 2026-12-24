@@ -294,6 +294,15 @@ target_compile_features(mkw_mbedtls PUBLIC c_std_99)
 target_compile_options(mkw_mbedtls PRIVATE -w)
 set_target_properties(mkw_mbedtls PROPERTIES UNITY_BUILD OFF)
 
+# ArmPlay (armplayDiscImage, 2026-12-24): zstd for reading RVZ disc images in place (hle/storage/disc_image.cpp), the
+# single-file amalgamation vendored as the other C libraries are. Decompression is all the engine uses.
+add_library(mkw_zstd STATIC "${CMAKE_CURRENT_LIST_DIR}/third_party/zstd/zstd.c")
+add_library(mkw::zstd ALIAS mkw_zstd)
+target_include_directories(mkw_zstd SYSTEM PUBLIC "${CMAKE_CURRENT_LIST_DIR}/third_party/zstd")
+target_compile_definitions(mkw_zstd PRIVATE ZSTD_DISABLE_ASM=1 ZSTD_MULTITHREAD=0)
+target_compile_options(mkw_zstd PRIVATE -w -O2)
+set_target_properties(mkw_zstd PROPERTIES UNITY_BUILD OFF)
+
 set(MKW_TRANSLATED_COMPILE_JOBS 0 CACHE STRING
     "Cap on concurrently compiling translated shard TUs via a Ninja job pool (0 = uncapped). \
 Scheduling only - never affects output bytes, so it is deliberately outside the canonical flag fingerprint.")

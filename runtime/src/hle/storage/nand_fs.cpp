@@ -7,6 +7,7 @@
 #include "isa/big_endian.h"
 #include "hle/storage/riivolution.h"
 #include "runtime_log.h"
+#include "hle/storage/disc_image.h"
 #include "guest_abi/guest_region.h"
 
 #include <array>
@@ -478,7 +479,20 @@ bool SeedFaceLibResource(const std::string& hostPath) {
     if (const auto dvdRoot = RuntimeConfigFile::ResolvedDvdRoot(); !dvdRoot.empty()) {
         const auto arcPath = dvdRoot / "files" / "contents" / "RFLRes01.arc";
         std::error_code ec;
-        if (std::filesystem::exists(arcPath, ec)) {
+        if (std::filesystem::is_regular_file(dvdRoot, ec) && !ec) {
+            // (armplayDiscImage) dvd_root is the disc image: the archive is read out of it into a scratch file for a moment
+            std::string error;
+            std::vector<uint8_t> arc;
+            if (DiscImage::Mount(dvdRoot.string(), error) && DiscImage::ReadAll("files/contents/RFLRes01.arc", arc)) {
+                const auto scratch = RuntimeConfigFile::ApplicationDataDirectory() / "armplay_rflres.tmp";
+                {
+                    std::ofstream out(scratch, std::ios::binary);
+                    out.write(reinterpret_cast<const char*>(arc.data()), static_cast<std::streamsize>(arc.size()));
+                }
+                ExtractFromU8(scratch.string(), kFaceLibResourceName, payload);
+                std::filesystem::remove(scratch, ec);
+            }
+        } else if (std::filesystem::exists(arcPath, ec)) {
             ExtractFromU8(arcPath.string(), kFaceLibResourceName, payload);
         }
     }

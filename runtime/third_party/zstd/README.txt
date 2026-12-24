@@ -1,0 +1,1 @@
+zstd 1.5.6, single-file amalgamation as shipped in python-zstandard 0.23.0 (BSD-3-Clause or GPL-2.0, see LICENSE/COPYING). ArmPlay: the engine reads RVZ disc images with it (hle/storage/disc_image.cpp).
