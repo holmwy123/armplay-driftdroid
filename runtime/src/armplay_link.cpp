@@ -170,6 +170,10 @@ struct State {
     int myAdvQ = 0;
     double advAvg = 0;
     uint32_t easeCount = 0;
+    // (linkFrameWork) this phone's own slow frames: frame to frame time minus the time it waited for the other phone
+    Clock::time_point lastFrameAt{};
+    double lastWaitMs = 0, workMax = 0;
+    uint32_t slowFrames = 0;
     // waiting for the other phone, since the last "frame N" line (RunSyncedFrame)
     Clock::time_point statAt{};
     double waitMs = 0, waitMax = 0;
@@ -841,6 +845,7 @@ void RunSyncedFrame() {
         {   // how long the frames waited for the other phone (logged every 600 frames with the frame rate: "quite laggy", 2026-12-20)
             const double ms = std::chrono::duration<double, std::milli>(Clock::now() - w0).count();
             g.waitMs += ms; if (ms > g.waitMax) g.waitMax = ms; if (ms > 2.0) ++g.waitCount; if (ms > 16.7) ++g.waitLong;
+            g.lastWaitMs = ms;
         }
         if (!got) {
             Log("the other phone stopped answering at frame %u", g.frame);
@@ -885,14 +890,23 @@ void RunSyncedFrame() {
             g.desyncSaid = true;
         }
     }
+    {   // (linkFrameWork, 2026-12-24: after time sync the waits were small but both phones still ran 53-56 fps at times; which phone is slow by itself?)
+        const auto t = Clock::now();
+        if (g.frame > 0 && g.lastFrameAt != Clock::time_point{}) {
+            const double work = std::chrono::duration<double, std::milli>(t - g.lastFrameAt).count() - g.lastWaitMs;
+            if (work > g.workMax) g.workMax = work;
+            if (work > 18.5) ++g.slowFrames;
+        }
+        g.lastFrameAt = t; g.lastWaitMs = 0;
+    }
     if (g.frame % 600 == 0) {
         const auto now = Clock::now();
         const double secs = g.frame == 0 ? 0.0 : std::chrono::duration<double>(now - g.statAt).count();
         if (g.frame == 0) Log("frame 0");
         else LogShared("frame %u: %.1f fps; waited for the other phone %.0f ms in all (%u frames waited, %u over a frame, longest %.0f ms); "
-                 "ahead by %.2f frames, eased back %u ms", g.frame,
-                 secs > 0 ? 600.0 / secs : 0.0, g.waitMs, g.waitCount, g.waitLong, g.waitMax, g.advAvg, g.easeCount);
-        g.statAt = now; g.waitMs = 0; g.waitMax = 0; g.waitCount = 0; g.waitLong = 0; g.easeCount = 0;
+                 "ahead by %.2f frames, eased back %u ms; own slow frames %u (longest %.0f ms, not counting waits)", g.frame,
+                 secs > 0 ? 600.0 / secs : 0.0, g.waitMs, g.waitCount, g.waitLong, g.waitMax, g.advAvg, g.easeCount, g.slowFrames, g.workMax);
+        g.statAt = now; g.waitMs = 0; g.waitMax = 0; g.waitCount = 0; g.waitLong = 0; g.easeCount = 0; g.slowFrames = 0; g.workMax = 0;
         if (g.frame == 600) DumpInput("frame 600");
         if (g.frame <= 3600) { char when[24]; std::snprintf(when, sizeof(when), "frame %u", g.frame); LogHashParts(when); }
     }
