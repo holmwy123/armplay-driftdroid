@@ -488,6 +488,26 @@ std::string Hex(uint32_t addr, uint32_t n) {
     for (uint32_t i = 0; i < n; ++i) { std::snprintf(w, sizeof(w), "%02x", m[i]); out += w; if (i % 4 == 3) out += ' '; }
     return out;
 }
+// TEMP (linkKartFlagsLog, 23:12, "each bot is getting its own line and label like they are actual players"): the name tags
+// (RaceBalloons::Update, USA 0x807E6D04) go to racers whose kart state (Kart::Manager, PAL *0x809C18F8 = USA *0x809BD110, +0x20 list, player [0] -> [4])
+// has +8 bit 0x80000000 or +0xC bits 0x8000 / 0x08000000 / 0x20000000. Each racer's state words +4..+0x10, to both logs
+void LogKartFlags(const char* when) {
+    uint32_t mgr = 0, list = 0, cfg = 0;
+    if (!Memory::TryRead32(MKW_GADDR(809C18F8), mgr) || mgr == 0 || !Memory::TryRead32(mgr + 0x20, list) || list == 0) return;
+    uint8_t count = 0;
+    if (Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0) count = Memory::Read8(cfg + kRaceScenario + 4);
+    if (count > 12) count = 12;
+    std::string line;
+    char w[64];
+    for (uint32_t i = 0; i < count; ++i) {
+        uint32_t kp = 0, ptrs = 0, st = 0;
+        if (!Memory::TryRead32(list + i * 4, kp) || kp == 0 || !Memory::TryRead32(kp, ptrs) || ptrs == 0 || !Memory::TryRead32(ptrs + 4, st) || st == 0 || !Memory::Contains(st, 0x14)) continue;
+        std::snprintf(w, sizeof(w), "p%u:%08x/%08x/%08x/%08x ", i + 1, Memory::Read32(st + 4), Memory::Read32(st + 8), Memory::Read32(st + 0xC), Memory::Read32(st + 0x10));
+        line += w;
+    }
+    LogShared("kart flags (%s): %s", when, line.c_str());
+}
+
 void DumpInput(const char* when) {
     uint32_t sm = 0;
     if (!Memory::TryRead32(kSectionManagerPtr, sm) || sm == 0) return;
@@ -755,6 +775,7 @@ void StartSyncedRace() {
     {   const uint32_t n = ReseedRandoms(g.baseTime); LogShared("race %u: %u other random number makers given the same seeds", g.epoch, n); }
     LogHashParts("meeting point");
     DumpInput("meeting point");
+    LogKartFlags("meeting point");
     g.frame = 0;
     for (uint32_t i = 0; i < kRing; ++i) { g.localFrame[i] = 0; g.myHashFrame[i] = 0; }
     // the pads until the first in-step frame fills them: players 1 and 2 there and idle, 3 and 4 nobody (they were left over or
@@ -799,6 +820,7 @@ void RunSyncedFrame() {
     Unpack(mineFirst ? theirs : mine, g.framePads[1]);
 
     if (g.frame == 120) DumpInput("frame 120");
+    if (g.frame == 300 || g.frame == 900) LogKartFlags(g.frame == 300 ? "frame 300" : "frame 900");
     // the in-step check, every second: both phones hash the race at the same frame
     if (g.frame % 60 == 0) {
         const uint32_t h = RaceHash();
