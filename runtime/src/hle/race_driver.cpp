@@ -41,10 +41,10 @@ extern "C" void Race_PlayerFullDriver_HLE_807bd5bc(CpuContext* ctx)
     if (TypeIsCpuLike(type) && screen < 0) answer = 0;
     // (ArmPlay Link race, one screen per phone: the other human, with no screen here, gets no arm animations when the driver model
     // is loaded: DriverController::Load's call returns to USA 0x807B9D58 = PAL 0x807C87B8)
-    if (answer && type == 0 && ctx->lr == MKW_GADDR(807C87B8) && ArmLink::OwnScreenOn()) {
-        const int8_t screens = static_cast<int8_t>(Memory::Read8(cfg + 0x25));
-        if (screen < 0 || screen >= screens) answer = 0;
-    }
+    // (21:53: the guest still crashed in DriverLimbs for its own, screen racer even as local player 0: whatever decides which arm
+    // animations get loaded, it doesn't follow this phone's screen. So in these races no human gets arm animations at all (the
+    // own driver's arms don't turn the wheel); everything else is the game's own)
+    if (answer && type == 0 && ctx->lr == MKW_GADDR(807C87B8) && ArmLink::OwnScreenOn()) answer = 0;
     ctx->gpr[3] = answer;
 }
 
