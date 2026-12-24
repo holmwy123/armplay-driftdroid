@@ -868,7 +868,15 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
             }
         }
         static uint32_t pinFrames = 0;
-        if ((pinFrames++ % 30) == 10) {
+        // (armplayNoPinSwitch, 2026-12-24: a test switch: while WiiCompiled/armplay_nopin exists the threads are never moved, left to
+        // Android's own scheduling and the speed hint, as normal Android games are; on the Xiaomi something moved them back 18 times a second)
+        static int noPin = -1;
+        if (noPin < 0) {
+            FILE* f = std::fopen((RuntimeConfigFile::ApplicationDataDirectory() / "armplay_nopin").string().c_str(), "r");
+            noPin = f != nullptr ? 1 : 0;
+            if (f) { std::fclose(f); __android_log_print(ANDROID_LOG_INFO, "DriftDroidPerfHint", "threads not moved to the fastest cores (armplay_nopin)"); }
+        }
+        if (!noPin && (pinFrames++ % 30) == 10) {
             g_armplayRepinned += ArmPlayKeepFastCores();  // (TEMP-FPS: how often they were off them, in the frame log)
         }
         // (armplayFastCoresEveryFrame, off again the same night: on the Xiaomi the threads were back on all 8 cores at every look, a solo

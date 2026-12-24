@@ -121,3 +121,4 @@ linkOwnScreenSameLocals
 linkFrameBlame
 armplayFastCoresEveryFrame
 armplayPhoneResDefault
+armplayNoPinSwitch
