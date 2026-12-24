@@ -2738,7 +2738,14 @@ int RuntimeMain(int argc, char** argv) {
                                          RuntimeConfigFile::TextureDumps(false);
         // No vsync knob: aurora always configures a non-blocking present mode.
         auroraConfig.desiredBackend = BACKEND_AUTO;
+#if defined(__ANDROID__)
+        // (armplayPhoneResDefault, 2026-12-24: with nothing saved yet (a fresh install, or a new build's first start) this took 1x while
+        // ArmPlay's menu (settings_overlay, ResolutionMultiplier(0)) showed "Phone resolution": the user saw 2.5x in the menu and a
+        // 1x picture. 0 is aurora's "the window's own size", the phone's resolution, as the menu says)
+        const float resolutionMultiplier = RuntimeConfigFile::ResolutionMultiplier(0.0f);
+#else
         const float resolutionMultiplier = RuntimeConfigFile::ResolutionMultiplier(1.0f);
+#endif
         ConfigureMkwDynamicAspect(configWidescreen, auroraConfig.windowWidth, auroraConfig.windowHeight);
         VISetFrameBufferScale(resolutionMultiplier);
         // One table for both directions. RuntimeConfigFile::IsSupportedGraphicsApi

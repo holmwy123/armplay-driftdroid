@@ -120,3 +120,4 @@ linkHashKartPos
 linkOwnScreenSameLocals
 linkFrameBlame
 armplayFastCoresEveryFrame
+armplayPhoneResDefault
