@@ -166,8 +166,33 @@ return command switch
     "emit-build-shards" => RunEmitBuildShards(tail),
     "emit-base-manifest" => RunEmitBaseManifest(tail),
     "check-base-mod-awareness" => RunCheckBaseModAwareness(tail),
+    "native-digest" => RunNativeDigest(),
     _ => ShowHelp(command)
 };
+
+/// <summary>
+/// ArmPlay (armplayTranslateSkip, 2026-12-24): everything the translation takes from the engine's C++ is this project's regional
+/// native index (registrations, void-stub ABIs, guest effects). Printed as one SHA-256, so a phone can skip translating again
+/// when the index, the translator, the disc's code and the project are all as they were last time (only the compile is redone).
+/// </summary>
+int RunNativeDigest()
+{
+    var index = runtimeNativeIndex.Value;
+    var text = new System.Text.StringBuilder();
+    foreach (var r in index.Registrations)
+        text.Append("R ").Append(r.Address.ToString("X8")).Append(' ').Append(r.Symbol).Append(' ').Append(r.SourceFile)
+            .Append(' ').Append(r.IsTranslatedOverride).Append(' ').Append(r.ExcludesBaseTranslation).Append('\n');
+    foreach (var a in index.VoidStubAbis)
+        text.Append("A ").Append(a.Address.ToString("X8")).Append(' ').Append(string.Join(",", a.ArgumentRegisters))
+            .Append(' ').Append(string.Join(",", a.ScalarFloatArgumentRegisters)).Append('\n');
+    foreach (var e in index.Effects)
+        text.Append("E ").Append(e.Address.ToString("X8")).Append(' ').Append(e.IsPrecise).Append(' ')
+            .Append((e.Contract with { DirectCallTargets = Array.Empty<uint>() }).ToString()).Append(' ')
+            .Append(string.Join(",", e.Contract.DirectCallTargets.Select(static t => t.ToString("X8")))).Append('\n');
+    var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text.ToString()));
+    Console.WriteLine($"native-digest {Convert.ToHexString(hash).ToLowerInvariant()} {index.Registrations.Length} {index.VoidStubAbis.Length} {index.Effects.Length}");
+    return 0;
+}
 
 /// <summary>
 /// May the workspace's completed base translation be reused for the Code.pul about to build?
@@ -3590,7 +3615,8 @@ static string[] KnownCommands() => new[]
     "translate-mod",
     "emit-base-manifest",
     "emit-build-shards",
-    "check-base-mod-awareness"
+    "check-base-mod-awareness",
+    "native-digest"
 };
 
 /// <summary>
@@ -3603,6 +3629,7 @@ static (string? Positional, CommandOption[] Options)? CommandSpec(string command
     "info" or "--info" or "--version" =>
         (null, Array.Empty<CommandOption>()),
     "generate-data-init" => (null, Array.Empty<CommandOption>()),
+    "native-digest" => (null, Array.Empty<CommandOption>()),
     "translate-recursive" => ("<start_addr>", new CommandOption[]
     {
         new("--outdir", "path"),

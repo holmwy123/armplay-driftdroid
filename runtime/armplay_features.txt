@@ -122,3 +122,4 @@ linkFrameBlame
 armplayFastCoresEveryFrame
 armplayPhoneResDefault
 armplayNoPinSwitch
+armplayTranslateSkip
