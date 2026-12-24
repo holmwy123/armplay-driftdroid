@@ -29,6 +29,7 @@
 
 #if defined(__ANDROID__)
 extern "C" int ArmPlayKeepFastCores() noexcept;  // main.cpp
+extern "C" int ArmPlayKeepFastCoresQuick() noexcept;  // main.cpp (armplayFastCoresEveryFrame)
 extern int g_armplayUclamp;  // main.cpp
 #include <sched.h>
 #include <time.h>
@@ -869,6 +870,8 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
         static uint32_t pinFrames = 0;
         if ((pinFrames++ % 30) == 10) {
             g_armplayRepinned += ArmPlayKeepFastCores();  // (TEMP-FPS: how often they were off them, in the frame log)
+        } else {
+            g_armplayRepinned += ArmPlayKeepFastCoresQuick();          // (armplayFastCoresEveryFrame: the threads found above, every frame)
         }
     }
     {

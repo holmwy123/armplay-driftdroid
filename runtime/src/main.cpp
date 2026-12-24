@@ -2407,9 +2407,29 @@ void ArmPlayFloorThread(int tid) {
     g_armplayUclamp = syscall(SYS_sched_setattr, tid, &attr, 0) == 0 ? 0 : errno;
 }
 } // namespace
+namespace {
+// (armplayFastCoresEveryFrame, 2026-12-24: on the Xiaomi host in a Link race the frame file said "allowed on 8 cores, put back on the
+// fast ones 20 times" every second, the game thread on cores 0-5 running 22 ms frames: something resets the threads' core list a
+// couple of times a second, and the look every 30 frames left them off the fast cores for up to half a second each time. The threads
+// found by the full look are kept here and checked every frame: one sched_getaffinity each, and a move only when they are off)
+cpu_set_t g_armplayFast;
+int g_armplayFastState = 0;
+std::vector<int> g_armplayFastTids;
+} // namespace
+extern "C" int ArmPlayKeepFastCoresQuick() noexcept {
+    if (g_armplayFastState <= 0) return 0;
+    int moved = 0;
+    for (const int tid : g_armplayFastTids) {
+        cpu_set_t now;
+        CPU_ZERO(&now);
+        if (sched_getaffinity(tid, sizeof(now), &now) != 0 || CPU_EQUAL(&now, &g_armplayFast)) continue;
+        if (sched_setaffinity(tid, sizeof(g_armplayFast), &g_armplayFast) == 0) ++moved;
+    }
+    return moved;
+}
 extern "C" int ArmPlayKeepFastCores() noexcept {
-    static cpu_set_t fast;
-    static int state = 0;  // 0 not worked out yet, 1 a fast set, -1 nothing to do (one tier of cores)
+    cpu_set_t& fast = g_armplayFast;
+    int& state = g_armplayFastState;  // 0 not worked out yet, 1 a fast set, -1 nothing to do (one tier of cores)
     if (state == 0) {
         long best = 0, slowest = 0;
         std::vector<std::pair<int, long>> freqs;
@@ -2443,6 +2463,7 @@ extern "C" int ArmPlayKeepFastCores() noexcept {
     }
     int moved = 0;
     static int logged = 0;
+    g_armplayFastTids.clear();
     while (dirent* entry = readdir(dir)) {
         const int tid = std::atoi(entry->d_name);
         if (tid <= 0) {
@@ -2461,6 +2482,7 @@ extern "C" int ArmPlayKeepFastCores() noexcept {
             std::strncmp(name, "Presenter", 9) != 0) {
             continue;
         }
+        g_armplayFastTids.push_back(tid);
         cpu_set_t now;
         CPU_ZERO(&now);
         if (sched_getaffinity(tid, sizeof(now), &now) == 0 && CPU_EQUAL(&now, &fast)) {
