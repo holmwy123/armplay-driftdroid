@@ -870,9 +870,10 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
         static uint32_t pinFrames = 0;
         if ((pinFrames++ % 30) == 10) {
             g_armplayRepinned += ArmPlayKeepFastCores();  // (TEMP-FPS: how often they were off them, in the frame log)
-        } else {
-            g_armplayRepinned += ArmPlayKeepFastCoresQuick();          // (armplayFastCoresEveryFrame: the threads found above, every frame)
         }
+        // (armplayFastCoresEveryFrame, off again the same night: on the Xiaomi the threads were back on all 8 cores at every look, a solo
+        // race too: Xiaomi's Game Turbo had ArmPlay on its games list (gamebooster_perf_level_cross_process_com.armplay) and keeps
+        // resetting them, so moving them every frame would only fight it. ArmPlayKeepFastCoresQuick stays in main.cpp, unused)
     }
     {
         // ArmPlay (TEMP-FPS 2026-12-14): every second with a dropped frame goes to WiiCompiled/armplay_fps.txt (time, frames in that
