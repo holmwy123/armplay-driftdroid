@@ -116,3 +116,5 @@ linkTimeSync
 linkDelay4
 linkOwnMinimapHead
 linkFrameWork
+linkHashKartPos
+linkOwnScreenSameLocals

@@ -416,6 +416,37 @@ uint32_t FnvNoPointers(uint32_t h, uint32_t addr, uint32_t n) {
     return h;
 }
 
+// (linkHashKartPos, 2026-12-24, user: "the karts are slightly off from each other after the lap", then "I have completely disappeared
+// from the host's phone": the hash only had the two Randoms and each racer's rank/laps bytes, so a drift in where the karts are went
+// unseen. Now each racer's kart position is in it too (Kart::Manager list -> KartPlayer [0] -> +8 -> +0x90 -> +4 -> +0x68, three
+// floats, as Kart::Link::GetKartPosition, USA 0x805899E8) and is logged by LogKartPositions
+bool KartPos(uint32_t i, uint32_t& at) {
+    uint32_t mgr = 0, list = 0, kp = 0, a = 0, b = 0, c = 0, d = 0;
+    if (!Memory::TryRead32(MKW_GADDR(809C18F8), mgr) || mgr == 0 || !Memory::TryRead32(mgr + 0x20, list) || list == 0) return false;
+    if (!Memory::TryRead32(list + i * 4, kp) || kp == 0 || !Memory::TryRead32(kp, a) || a == 0 || !Memory::TryRead32(a + 8, b) || b == 0) return false;
+    if (!Memory::TryRead32(b + 0x90, c) || c == 0 || !Memory::TryRead32(c + 4, d) || d == 0 || !Memory::Contains(d + 0x68, 12)) return false;
+    at = d + 0x68;
+    return true;
+}
+
+void LogKartPositions(const char* when) {
+    uint32_t cfg = 0;
+    uint8_t count = 0;
+    if (Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0) count = Memory::Read8(cfg + kRaceScenario + 4);
+    if (count > 12) count = 12;
+    std::string line;
+    char w[64];
+    for (uint32_t i = 0; i < count; ++i) {
+        uint32_t at = 0;
+        if (!KartPos(i, at)) continue;
+        float x, y, z; uint32_t v;
+        v = Memory::Read32(at); std::memcpy(&x, &v, 4); v = Memory::Read32(at + 4); std::memcpy(&y, &v, 4); v = Memory::Read32(at + 8); std::memcpy(&z, &v, 4);
+        std::snprintf(w, sizeof(w), "p%u:%.1f,%.1f,%.1f ", i + 1, x, y, z);
+        line += w;
+    }
+    LogShared("kart positions (%s, frame %u): %s", when, g.frame, line.c_str());
+}
+
 uint32_t RaceHash() {
     uint32_t race = 0;
     if (!Memory::TryRead32(kRaceManagerPtr, race) || race == 0) return 0;
@@ -434,6 +465,8 @@ uint32_t RaceHash() {
             uint32_t pl = 0;
             if (Memory::TryRead32(players + i * 4, pl) && pl != 0 && Memory::Contains(pl, kRacePlayerSize))
                 h = FnvNoPointers(h, pl + 0x08, 0x40);  // rank, laps, progress (not the pointers at 0x48)
+            uint32_t at = 0;
+            if (KartPos(i, at)) h = Fnv(h, Memory::GetPointer(at, 12), 12);
         }
     }
     return h;
@@ -653,7 +686,11 @@ void OwnScreenSetupImpl(CpuContext* ctx, uint32_t scenario) {
     // (21:42: the guest still crashed in DriverLimbs while its race was built: the full driver resources go to the console's FIRST
     // local player (local index +0xE == 0), which on the guest is the host's racer. So on the guest the two local indices swap: its
     // own racer (player 2) is local player 0 here, the host's local player 1; FramePads swaps the two inputs to match)
-    if (g.me == 1) {
+    // (linkOwnScreenSameLocals, 2026-12-24: the two phones drifted apart in a long race. The swap made the two phones' races differ
+    // in more than the screen: undone, both phones have the host's racer as local player 0 and the guest's as local player 1, as in
+    // the split-screen race that stayed in step; the screen (player +5, +0xB64) alone differs. The HUD follows +0xB64 (Racedata::
+    // GetPlayerIdOfLocalPlayer = settings +0xB64[n]), not the local index)
+    if (false && g.me == 1) {
         for (uint32_t i = 0; i < 12; ++i) {
             const uint32_t pl = scenario + kScenarioPlayers + i * kPlayerSize;
             const uint8_t e = Memory::Read8(pl + kPlayerLocal);
@@ -859,7 +896,8 @@ void RunSyncedFrame() {
     // the frame's pads: chan 0 the host's player, chan 1 the guest's, 2 and 3 nobody
     for (auto& s : g.framePads) { s = PADStatus{}; s.err = PAD_ERR_NO_CONTROLLER; }
     // (own screen, the guest: its own racer is local player 0 here (OwnScreenSetupImpl), so its own input is chan 0 and the host's chan 1)
-    const bool mineFirst = g.host || g.ownScreen;
+    // (linkOwnScreenGuestFirst, undone 2026-12-24: was "const bool mineFirst = g.host || g.ownScreen;")
+    const bool mineFirst = g.host;
     Unpack(mineFirst ? mine : theirs, g.framePads[0]);
     Unpack(mineFirst ? theirs : mine, g.framePads[1]);
 
@@ -887,6 +925,7 @@ void RunSyncedFrame() {
         if (out) {
             LogShared("OUT OF STEP at frame %u (mine %08x, theirs %08x)", outF, mineH, theirH);
             LogHashParts("now, after OUT OF STEP");
+            LogKartPositions("after OUT OF STEP");
             g.desyncSaid = true;
         }
     }
@@ -909,6 +948,7 @@ void RunSyncedFrame() {
         g.statAt = now; g.waitMs = 0; g.waitMax = 0; g.waitCount = 0; g.waitLong = 0; g.easeCount = 0; g.slowFrames = 0; g.workMax = 0;
         if (g.frame == 600) DumpInput("frame 600");
         if (g.frame <= 3600) { char when[24]; std::snprintf(when, sizeof(when), "frame %u", g.frame); LogHashParts(when); }
+        if (g.frame % 1800 == 0) LogKartPositions("every 30 s");
     }
     ++g.frame;
 }
