@@ -10,6 +10,7 @@
 #include "runtime_log.h"
 
 #include <dolphin/vi.h>
+#include <dolphin/gx/GXAurora.h>
 
 #include <algorithm>
 #include <array>
@@ -67,6 +68,7 @@ std::atomic_bool g_auroraFrameActive{false};
 std::atomic_bool g_auroraFrameHadWork{false};
 
 #if defined(__ANDROID__)
+double ArmPlayLinkTakeWaitMs();
 int g_armplayRepinned = 0;  // ArmPlay (TEMP-FPS): threads put back on the fastest cores this second
 namespace {
 // Wall time this thread spent in VI pacing sleeps; the hint subtracts it to get the frame's work.
@@ -911,6 +913,15 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
                     char when[16];
                     std::strftime(when, sizeof(when), "%H:%M:%S", std::localtime(&t));
                     if (!full) {
+                        // (linkFrameBlame, 2026-12-24: slow frames in a Link race only, with the game running about half of the
+                        // frame: how much of this second went to waiting for the GPU thread (GX syncs) and to waiting for the other phone)
+                        static u64 prevSyncNanos = 0;
+                        u64 syncWaits = 0, syncNanos = 0;
+                        AuroraGxSyncSite sites[1];
+                        AuroraGetGxSyncStats(&syncWaits, &syncNanos, sites, 0);
+                        const double syncMs = (syncNanos - prevSyncNanos) / 1e6;
+                        prevSyncNanos = syncNanos;
+                        std::fprintf(f, "%s   GX syncs %.0f ms, the other phone %.0f ms this second\n", when, syncMs, ArmPlayLinkTakeWaitMs());
                         cpu_set_t allowed;
                         CPU_ZERO(&allowed);
                         sched_getaffinity(0, sizeof(allowed), &allowed);

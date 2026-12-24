@@ -155,6 +155,8 @@ constexpr uint32_t kRing = 512;  // frames kept for inputs and hashes
 // ---------------------------------------------------------------- state
 enum class Phase { Idle, RaceComing, Synced };
 
+std::atomic<double> g_linkWaitMsSecond{0.0};          // (linkFrameBlame: waits for the other phone, taken by vi.cpp's frame file)
+
 struct State {
     bool configured = false;
     bool active = false;
@@ -883,6 +885,7 @@ void RunSyncedFrame() {
             const double ms = std::chrono::duration<double, std::milli>(Clock::now() - w0).count();
             g.waitMs += ms; if (ms > g.waitMax) g.waitMax = ms; if (ms > 2.0) ++g.waitCount; if (ms > 16.7) ++g.waitLong;
             g.lastWaitMs = ms;
+            g_linkWaitMsSecond.store(g_linkWaitMsSecond.load(std::memory_order_relaxed) + ms, std::memory_order_relaxed);
         }
         if (!got) {
             Log("the other phone stopped answering at frame %u", g.frame);
@@ -1265,3 +1268,6 @@ extern "C" int ArmPlayLinkViewHalf() {
     if (!Memory::TryRead32(kRaceConfigPtr, cfg) || cfg == 0 || Memory::Read8(cfg + kRaceScenario + 5) != 2) return -1;
     return g.me == 0 ? 0 : 1;
 }
+
+// (linkFrameBlame) the waits for the other phone since the last call, for vi.cpp's per-second frame file
+double ArmPlayLinkTakeWaitMs() { return ArmLink::g_linkWaitMsSecond.exchange(0.0, std::memory_order_relaxed); }

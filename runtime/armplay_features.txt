@@ -118,3 +118,4 @@ linkOwnMinimapHead
 linkFrameWork
 linkHashKartPos
 linkOwnScreenSameLocals
+linkFrameBlame
