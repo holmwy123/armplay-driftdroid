@@ -46,5 +46,7 @@ void HostRaceSeeds(uint32_t scenario, uint32_t& seed1, uint32_t& seed2);
 void OwnScreenSetup(struct CpuContext* ctx, uint32_t scenario);
 // a Link race where each phone runs a 1-player race (one screen, the other person a second human with no screen)
 bool OwnScreenOn();
+// a line in this phone's log and the other phone's
+void Note(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 
 } // namespace ArmLink

@@ -44,7 +44,21 @@ extern "C" void Race_PlayerFullDriver_HLE_807bd5bc(CpuContext* ctx)
     // (21:53: the guest still crashed in DriverLimbs for its own, screen racer even as local player 0: whatever decides which arm
     // animations get loaded, it doesn't follow this phone's screen. So in these races no human gets arm animations at all (the
     // own driver's arms don't turn the wheel); everything else is the game's own)
-    if (answer && type == 0 && ctx->lr == MKW_GADDR(807C87B8) && ArmLink::OwnScreenOn()) answer = 0;
+    // (linkOwnScreenNoLimbs, 21:53, undone: "So in these races no human gets arm animations at all")
+    // (22:28: with no arms for anyone, the race got further and then crashed setting up the screen's models (ModelDirector::
+    // SetScnMdlOptions: a kart's second model missing), so back to: no arms only for a human without a screen here)
+    const uint32_t lr = ctx->lr;
+    const bool fromLoad = lr == MKW_GADDR(807C87B8);
+    if (answer && type == 0 && fromLoad && ArmLink::OwnScreenOn()) {
+        const int8_t screens = static_cast<int8_t>(Memory::Read8(cfg + 0x25));
+        if (screen < 0 || screen >= screens) answer = 0;
+    }
+    // TEMP: every ask in an own-screen race, to both phones' logs (which racers, from where, what they got)
+    if (ArmLink::OwnScreenOn()) {
+        static int asks = 0;
+        if (asks < 60) { ++asks; ArmLink::Note("full driver? player %u type %u screen %d local %d -> %u (lr %08x%s)", idx, type, screen,
+            static_cast<int8_t>(Memory::Read8(cfg + idx * 0xF0 + 0x2E)), answer, lr, fromLoad ? ", DriverController::Load" : ""); }
+    }
     ctx->gpr[3] = answer;
 }
 

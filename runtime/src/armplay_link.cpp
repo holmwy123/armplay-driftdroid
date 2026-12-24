@@ -956,6 +956,12 @@ void OnInputFrame(CpuContext* ctx) {
 // (the race the host sent, +0xB74 / +0xB78), so both phones build the same course objects and computer racers (2026-12-23)
 void OwnScreenSetup(CpuContext* ctx, uint32_t scenario) { OwnScreenSetupImpl(ctx, scenario); }
 bool OwnScreenOn() { return Active() && g.ownScreen; }
+// a line in this phone's log and the other phone's (for the engine's own HLE files)
+void Note(const char* fmt, ...) {
+    char text[1000];
+    va_list ap; va_start(ap, fmt); std::vsnprintf(text, sizeof(text), fmt, ap); va_end(ap);
+    LogShared("%s", text);
+}
 
 void HostRaceSeeds(uint32_t scenario, uint32_t& seed1, uint32_t& seed2) {
     if (!Active()) return;
