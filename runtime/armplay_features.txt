@@ -102,3 +102,4 @@ linkOwnViewHudPlace
 linkOwnViewFraming
 linkOwnScreenDriver
 linkOwnScreenNoScreen
+linkOwnScreenGuestFirst

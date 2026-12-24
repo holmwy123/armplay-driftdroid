@@ -591,6 +591,16 @@ void OwnScreenSetupImpl(CpuContext* ctx, uint32_t scenario) {
         const uint8_t d = Memory::Read8(pl + 0xD);
         if (d == 0 || d == 1) Memory::Write8(pl + 0xD, i == g.me ? 0 : 0xFF);
     }
+    // (21:42: the guest still crashed in DriverLimbs while its race was built: the full driver resources go to the console's FIRST
+    // local player (local index +0xE == 0), which on the guest is the host's racer. So on the guest the two local indices swap: its
+    // own racer (player 2) is local player 0 here, the host's local player 1; FramePads swaps the two inputs to match)
+    if (g.me == 1) {
+        for (uint32_t i = 0; i < 12; ++i) {
+            const uint32_t pl = scenario + kScenarioPlayers + i * kPlayerSize;
+            const uint8_t e = Memory::Read8(pl + 0xE);
+            if (e == 0 || e == 1) Memory::Write8(pl + 0xE, e ^ 1u);
+        }
+    }
     LogShared("own screen (set-up, %s settings, lr %08x): 1 screen, showing player %u", scenario == cfg + kRaceScenario ? "race" : "menu", ctx->lr, g.me + 1);
 }
 
@@ -761,8 +771,10 @@ void RunSyncedFrame() {
     }
     // the frame's pads: chan 0 the host's player, chan 1 the guest's, 2 and 3 nobody
     for (auto& s : g.framePads) { s = PADStatus{}; s.err = PAD_ERR_NO_CONTROLLER; }
-    Unpack(g.host ? mine : theirs, g.framePads[0]);
-    Unpack(g.host ? theirs : mine, g.framePads[1]);
+    // (own screen, the guest: its own racer is local player 0 here (OwnScreenSetupImpl), so its own input is chan 0 and the host's chan 1)
+    const bool mineFirst = g.host || g.ownScreen;
+    Unpack(mineFirst ? mine : theirs, g.framePads[0]);
+    Unpack(mineFirst ? theirs : mine, g.framePads[1]);
 
     if (g.frame == 120) DumpInput("frame 120");
     // the in-step check, every second: both phones hash the race at the same frame
@@ -928,7 +940,7 @@ void OnInputFrame(CpuContext* ctx) {
                 const uint8_t* mine = Memory::GetPointer(cfg + kRaceScenario, kScenarioSize);
                 uint32_t diff = 0;
                 std::string where;
-                for (uint32_t i = 0; i < kScenarioSize; ++i) if ((i < kScenarioGhostBuffer || i >= kScenarioGhostBuffer + 4) && !(g.ownScreen && (i == 5 || (i >= 0xB64 && i < 0xB68) || (i >= kScenarioPlayers && i < kScenarioPlayers + 12 * kPlayerSize && (i - kScenarioPlayers) % kPlayerSize == 0xD))) && mine[i] != hostRace[i]) {
+                for (uint32_t i = 0; i < kScenarioSize; ++i) if ((i < kScenarioGhostBuffer || i >= kScenarioGhostBuffer + 4) && !(g.ownScreen && (i == 5 || (i >= 0xB64 && i < 0xB68) || (i >= kScenarioPlayers && i < kScenarioPlayers + 12 * kPlayerSize && ((i - kScenarioPlayers) % kPlayerSize == 0xD || (i - kScenarioPlayers) % kPlayerSize == 0xE)))) && mine[i] != hostRace[i]) {
                     ++diff;
                     if (diff <= 16) { char w[24]; std::snprintf(w, sizeof(w), " +%03x %02x/%02x", i, mine[i], hostRace[i]); where += w; }
                 }
@@ -1090,9 +1102,10 @@ void AfterInitRace(uint32_t raceConfig) {
     std::memcpy(&ghost, race + kScenarioGhostBuffer, 4);
     uint8_t screens = race[5], shown[4], screenOf[12];
     std::memcpy(shown, race + 0xB64, 4);
-    for (uint32_t i = 0; i < 12; ++i) screenOf[i] = race[kScenarioPlayers + i * kPlayerSize + 0xD];
+    uint8_t localOf[12];
+    for (uint32_t i = 0; i < 12; ++i) { screenOf[i] = race[kScenarioPlayers + i * kPlayerSize + 0xD]; localOf[i] = race[kScenarioPlayers + i * kPlayerSize + 0xE]; }
     std::memcpy(race, scen.data() + 4 + kRegisteredPadsSize + kScenarioSize, kScenarioSize);
-    if (g.ownScreen) { race[5] = screens; std::memcpy(race + 0xB64, shown, 4); for (uint32_t i = 0; i < 12; ++i) race[kScenarioPlayers + i * kPlayerSize + 0xD] = screenOf[i]; }          // (this phone's own screen: its own player)
+    if (g.ownScreen) { race[5] = screens; std::memcpy(race + 0xB64, shown, 4); for (uint32_t i = 0; i < 12; ++i) { race[kScenarioPlayers + i * kPlayerSize + 0xD] = screenOf[i]; race[kScenarioPlayers + i * kPlayerSize + 0xE] = localOf[i]; } }          // (this phone's own screen: its own player)
     std::memcpy(race + kScenarioGhostBuffer, &ghost, 4);
     LogShared("race %u: the host's settings in place (%u players)", g.epoch, race[4]);
 }
