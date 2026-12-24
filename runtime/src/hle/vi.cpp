@@ -744,8 +744,10 @@ void PaceToRetraceBoundary(Clock::time_point deadline) {
 // Single owner of the Aurora frame presentation sequence: seals the active frame, optionally paces the
 // producer to the VI retrace boundary, and pre-warms the next frame. Paced from GXCopyDisp; unpaced for
 // the retrace-context black/boot present path in AdvanceRetrace.
+extern "C" void ArmPlayStuckWatch_Frame() noexcept;  // armplay_stuck.cpp (armplayStuckTrace)
 void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
     ZoneScopedN("VI_HLE_PresentFrame");
+    ArmPlayStuckWatch_Frame();
     if (s_presentSequenceActive.exchange(true, std::memory_order_acq_rel)) {
         return;
     }

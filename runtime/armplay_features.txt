@@ -125,3 +125,4 @@ armplayNoPinSwitch
 armplayTranslateSkip
 armplayPinEverySwitch
 armplayDiscImage
+armplayStuckTrace
