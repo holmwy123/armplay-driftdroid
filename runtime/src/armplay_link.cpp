@@ -11,7 +11,7 @@
 //   ARMPLAY_LINK_ROLE   host | guest
 //   ARMPLAY_LINK_PEER   the host's IPv4 address (guest; the host learns the guest's from its first packet)
 //   ARMPLAY_LINK_PORT   UDP port (default 47994)
-//   ARMPLAY_LINK_DELAY  input delay in frames (default 3)
+//   ARMPLAY_LINK_DELAY  input delay in frames (default 4; 3 before 2026-12-23)
 //   ARMPLAY_LINK_BUILD  the game build's id: both phones must run the same build, or the race can't stay in step
 //   ARMPLAY_LINK_PICK   the guest's character and vehicle ids, "c,v" (optional)
 
@@ -20,6 +20,7 @@
 #include "guest_abi/guest_region.h"
 #include "guest_function_imports.h"
 #include "memory.h"
+#include "hle_stubs.h"
 #include "runtime_config.h"
 
 #include <dolphin/pad.h>
@@ -31,7 +32,9 @@
 #include <fcntl.h>
 #include <poll.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <chrono>
 #include <cstdarg>
 #include <cstdio>
@@ -158,7 +161,15 @@ struct State {
     bool host = false;
     int me = 0;
     int port = 47994;
-    uint32_t delay = 3;
+    // (linkDelay4, 23:45: 3 -> 4, more room for a Wi-Fi hiccup before a phone has to wait; user: "It needs to be at a constant 60")
+    uint32_t delay = 4;
+    // time sync (linkTimeSync): the newest frame of the other phone's inputs (+1, 0 = none yet), how far ahead each phone thinks it is
+    // (in 1/16 frames; its own count includes the network's delay, which the two counts cancel), and the smoothed difference
+    uint32_t peerNewest = 0;
+    int peerAdvQ = 0;
+    int myAdvQ = 0;
+    double advAvg = 0;
+    uint32_t easeCount = 0;
     // waiting for the other phone, since the last "frame N" line (RunSyncedFrame)
     Clock::time_point statAt{};
     double waitMs = 0, waitMax = 0;
@@ -273,6 +284,8 @@ void Receive(const uint8_t* data, size_t len, const sockaddr_in& from) {
             g.remote[f % kRing] = pad;
             g.remoteFrame[f % kRing] = f + 1;
         }
+        if (n > 0 && first + n > g.peerNewest) g.peerNewest = first + n;
+        if (body >= 5 + n * sizeof(Pad12) + 2) { int16_t a; std::memcpy(&a, p, 2); g.peerAdvQ = a; }
         break;
     }
     case SCEN: {
@@ -288,7 +301,7 @@ void Receive(const uint8_t* data, size_t len, const sockaddr_in& from) {
             g.scenComplete = false;
             g.peerReady = false;
             g.goReceived = false;
-            for (uint32_t i = 0; i < kRing; ++i) { g.remoteFrame[i] = 0; g.peerHashFrame[i] = 0; }
+            for (uint32_t i = 0; i < kRing; ++i) { g.remoteFrame[i] = 0; g.peerHashFrame[i] = 0; } g.peerNewest = 0; g.peerAdvQ = 0; g.myAdvQ = 0; g.advAvg = 0;
         }
         if (index < count && n <= 1024) {
             std::memcpy(g.scen.data() + static_cast<size_t>(index) * 1024, p, n);
@@ -699,7 +712,7 @@ void SendInputs() {
     // the newest few of this phone's inputs (each is sent several times: a lost packet costs nothing)
     const uint32_t newest = g.frame + g.delay;
     const uint32_t first = newest >= 7 ? newest - 7 : 0;
-    uint8_t body[5 + 8 * sizeof(Pad12)];
+    uint8_t body[5 + 8 * sizeof(Pad12) + 2];
     uint8_t n = 0;
     for (uint32_t f = first; f <= newest; ++f) {
         if (g.localFrame[f % kRing] != f + 1) continue;
@@ -709,7 +722,9 @@ void SendInputs() {
     }
     if (n == 0) return;
     body[4] = n;
-    Send(INPUT, g.epoch, body, 5 + n * sizeof(Pad12));
+    const int16_t adv = static_cast<int16_t>(g.myAdvQ);
+    std::memcpy(body + 5 + n * sizeof(Pad12), &adv, 2);
+    Send(INPUT, g.epoch, body, 5 + n * sizeof(Pad12) + 2);
 }
 
 void SendScenario() {
@@ -777,6 +792,7 @@ void StartSyncedRace() {
     DumpInput("meeting point");
     LogKartFlags("meeting point");
     g.frame = 0;
+    g.advAvg = 0;
     for (uint32_t i = 0; i < kRing; ++i) { g.localFrame[i] = 0; g.myHashFrame[i] = 0; }
     // the pads until the first in-step frame fills them: players 1 and 2 there and idle, 3 and 4 nobody (they were left over or
     // zero, so 3 and 4 seemed to plug in for one frame and come out again, 2026-12-20 logs)
@@ -790,6 +806,29 @@ void RunSyncedFrame() {
     // this phone's input now is for frame + delay; the frame itself waits for the other phone's
     PADStatus local[PAD_CHANMAX]{};
     if (g.reader) g.reader(local);
+    // (linkTimeSync, 23:45: the dips came from the two phones not being lined up: the one ahead kept stopping a few ms to wait for the
+    // other's input and its retrace clock then caught up again, over and over ("waited for the other phone ... 81 frames waited").
+    // Each phone counts how far ahead of the other it is (its frame minus the other's newest input frame minus the delay: includes
+    // the network's delay), sends that count, and the difference of the two counts halved is how far ahead it really is. The one ahead
+    // by more than half a frame eases its retrace clock back 1 ms a frame (a frame of 17.7 ms instead of 16.7, not a stop) until the
+    // two are lined up. Bigger gaps (a phone stalling) are left to the retrace clock's own catching up)
+    {
+        int myAdvQ = 0;
+        double rel = 0;
+        {   std::lock_guard<std::mutex> lock(g.mutex);
+            if (g.peerNewest > 0) {
+                const double remoteNow = static_cast<double>(g.peerNewest - 1) - static_cast<double>(g.delay);
+                const double mine = static_cast<double>(g.frame) - remoteNow;
+                myAdvQ = static_cast<int>(std::lround(std::clamp(mine, -1000.0, 1000.0) * 16.0));
+                rel = (mine - g.peerAdvQ / 16.0) / 2.0;
+            }
+            g.myAdvQ = myAdvQ;
+        }
+        if (g.frame > g.delay + 30) {
+            g.advAvg = g.advAvg * 0.9 + rel * 0.1;
+            if (g.advAvg > 0.5 && g.advAvg < 6.0) { VI_HLE_DelaySchedule(1000); ++g.easeCount; }
+        }
+    }
     g.local[(g.frame + g.delay) % kRing] = Pack(local[0]);
     g.localFrame[(g.frame + g.delay) % kRing] = g.frame + g.delay + 1;
     SendInputs();
@@ -850,9 +889,10 @@ void RunSyncedFrame() {
         const auto now = Clock::now();
         const double secs = g.frame == 0 ? 0.0 : std::chrono::duration<double>(now - g.statAt).count();
         if (g.frame == 0) Log("frame 0");
-        else Log("frame %u: %.1f fps; waited for the other phone %.0f ms in all (%u frames waited, %u over a frame, longest %.0f ms)", g.frame,
-                 secs > 0 ? 600.0 / secs : 0.0, g.waitMs, g.waitCount, g.waitLong, g.waitMax);
-        g.statAt = now; g.waitMs = 0; g.waitMax = 0; g.waitCount = 0; g.waitLong = 0;
+        else LogShared("frame %u: %.1f fps; waited for the other phone %.0f ms in all (%u frames waited, %u over a frame, longest %.0f ms); "
+                 "ahead by %.2f frames, eased back %u ms", g.frame,
+                 secs > 0 ? 600.0 / secs : 0.0, g.waitMs, g.waitCount, g.waitLong, g.waitMax, g.advAvg, g.easeCount);
+        g.statAt = now; g.waitMs = 0; g.waitMax = 0; g.waitCount = 0; g.waitLong = 0; g.easeCount = 0;
         if (g.frame == 600) DumpInput("frame 600");
         if (g.frame <= 3600) { char when[24]; std::snprintf(when, sizeof(when), "frame %u", g.frame); LogHashParts(when); }
     }
@@ -1132,7 +1172,7 @@ void AfterInitRace(uint32_t raceConfig) {
             g.scenAcked = false;
             g.peerReady = false;
             g.goAcked = false;
-            for (uint32_t i = 0; i < kRing; ++i) { g.remoteFrame[i] = 0; g.peerHashFrame[i] = 0; }
+            for (uint32_t i = 0; i < kRing; ++i) { g.remoteFrame[i] = 0; g.peerHashFrame[i] = 0; } g.peerNewest = 0; g.peerAdvQ = 0; g.myAdvQ = 0; g.advAvg = 0;
         }
         g.hostScen = std::move(blob);
         g.phase = Phase::RaceComing;

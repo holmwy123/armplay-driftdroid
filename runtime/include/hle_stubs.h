@@ -9,6 +9,7 @@
 
 // VI Utils
 void VI_HLE_ForceRetrace(CpuContext* ctx);
+void VI_HLE_DelaySchedule(int64_t micros);
 void VI_HLE_PollRetrace(CpuContext* ctx);
 void VI_HLE_ProcessRetracesDeferred(int maxToProcess);
 void VI_HLE_WaitForNextRetracePoll();

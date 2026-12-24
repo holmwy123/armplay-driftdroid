@@ -12,9 +12,8 @@
 // Why (linkOwnMinimap, 2026-12-23 23:26, user: "the direction of the other players on the minimap are showing for the other
 // players, when I'm pretty sure it should only show for the current player"): in a Link race with each phone full screen
 // (ArmLink::OwnScreenOn), the other phone's person is a human on this console too (type 0) but has no screen here. So only while
-// its icon is placed, that racer's type reads as 3 (a racer from elsewhere, as online), then goes straight back: the icon is drawn
-// like an online racer's and nothing else in the race sees the change (the race itself never runs inside this). Everything else
-// is the game's own.
+// its icon is placed... (first version: its type read as 3 for that call; now see linkOwnMinimapHead below: the arrow alone is
+// hidden after the game placed the icon). UI only: the race itself never runs inside this. Everything else is the game's own.
 
 #include "armplay_link.h"
 #include "guest_abi/guest_region.h"
@@ -80,13 +79,18 @@ extern "C" void Race_MapCharacterUpdate_HLE_807eb250(CpuContext* ctx)
     // (the other phone's person: a human on this console with no screen here)
     const int8_t screen = static_cast<int8_t>(Memory::Read8(cfg + idx * 0xF0 + 0x2D));
     const bool otherPerson = ArmLink::OwnScreenOn() && type == 0 && screen < 0;
-    if (otherPerson) Memory::Write32(typeAddr, 3);
     ctx->gpr[3] = self;
     ctx->gpr[4] = pos;
     ctx->gpr[5] = frame + 8;
     ctx->gpr[6] = MKW_GADDR(802A4100);
     CallVirtual(ctx, self, 0x50);                                       // CalculatePosition
-    if (otherPerson) Memory::Write32(typeAddr, type);
+    // (linkOwnMinimapHead, 23:45, user: keep "the big player head with the black outline, but then not have the arrow": first the
+    // type read as 3 while placed (an online racer's small icon); now the game places it as the human it is and only the arrow
+    // (pane +0x1C4, which CalculatePosition just turned on and pointed) is hidden again: its visible bit, +0xBB bit 0)
+    if (otherPerson) {
+        const uint32_t arrow = Memory::Read32(self + 0x1C4);
+        if (arrow != 0) Memory::Write8(arrow + 0xBB, Memory::Read8(arrow + 0xBB) & 0xFEu);
+    }
 
     const uint32_t anims = self + 0x98;
     ctx->gpr[3] = anims; ctx->gpr[4] = 0;

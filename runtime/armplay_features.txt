@@ -112,3 +112,6 @@ linkHashNoPointers
 linkOwnScreenArmsBack
 linkKartFlagsLog
 linkOwnMinimap
+linkTimeSync
+linkDelay4
+linkOwnMinimapHead

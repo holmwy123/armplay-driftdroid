@@ -567,6 +567,14 @@ bool AdvanceDueRetraces(CpuContext* ctx, int maxToProcess, bool serviceAurora)
 // Force one retrace boundary to pass, whether or not its wall-clock deadline
 // has arrived, so the guest's retrace callbacks (AsyncDisplay's counters and
 // friends) run. VI_HLE_PollRetrace below is the time-driven counterpart.
+// ArmPlay Link (linkTimeSync, 2026-12-23): move the retrace schedule later by a little (the phone that is ahead of the other in a
+// Link race eases back a fraction of a frame at a time, so the two stay lined up and neither has to stop and wait).
+void VI_HLE_DelaySchedule(int64_t micros) {
+    if (micros <= 0) return;
+    std::lock_guard<std::mutex> lock(g_viMutex);
+    if (g_vi.initialized) g_vi.lastRetrace += std::chrono::microseconds(micros);
+}
+
 void VI_HLE_ForceRetrace(CpuContext* ctx) {
     Clock::time_point target;
     {
