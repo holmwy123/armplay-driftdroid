@@ -49,7 +49,9 @@ extern "C" void Race_PlayerFullDriver_HLE_807bd5bc(CpuContext* ctx)
     // SetScnMdlOptions: a kart's second model missing), so back to: no arms only for a human without a screen here)
     const uint32_t lr = ctx->lr;
     const bool fromLoad = lr == MKW_GADDR(807C87B8);
-    if (answer && type == 0 && fromLoad && ArmLink::OwnScreenOn()) {
+    // (linkOwnScreenDriverAll, 22:47: asked from DriverController::Load the other human got 0 but from the other caller (USA
+    // 8078e710, the kart's models) 1, so its models expected parts that weren't made. Now the same answer for every caller)
+    if (answer && type == 0 && ArmLink::OwnScreenOn()) {
         const int8_t screens = static_cast<int8_t>(Memory::Read8(cfg + 0x25));
         if (screen < 0 || screen >= screens) answer = 0;
     }
