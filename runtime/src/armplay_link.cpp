@@ -386,6 +386,18 @@ void Configure() {
 
 // ---------------------------------------------------------------- the race's state, for the in-step check
 uint32_t Fnv(uint32_t h, const uint8_t* p, size_t n) { for (size_t i = 0; i < n; ++i) h = (h ^ p[i]) * 16777619u; return h; }
+// (linkHashNoPointers, 22:57: a one-screen race was OUT OF STEP from the meeting point for all 12 racers, likely a false alarm: each
+// phone makes the full driver for a different racer, so the two heaps differ and so do any pointers among a racer's bytes. Words
+// that look like MEM1 / MEM2 addresses are left out of the hash)
+uint32_t FnvNoPointers(uint32_t h, uint32_t addr, uint32_t n) {
+    const uint8_t* p = Memory::GetPointer(addr, n);
+    for (uint32_t i = 0; i + 4 <= n; i += 4) {
+        const uint32_t w = (uint32_t(p[i]) << 24) | (uint32_t(p[i + 1]) << 16) | (uint32_t(p[i + 2]) << 8) | p[i + 3];
+        if ((w >= 0x80000000u && w < 0x81800000u) || (w >= 0x90000000u && w < 0x94000000u)) continue;
+        h = Fnv(h, p + i, 4);
+    }
+    return h;
+}
 
 uint32_t RaceHash() {
     uint32_t race = 0;
@@ -404,7 +416,7 @@ uint32_t RaceHash() {
         for (uint32_t i = 0; i < count; ++i) {
             uint32_t pl = 0;
             if (Memory::TryRead32(players + i * 4, pl) && pl != 0 && Memory::Contains(pl, kRacePlayerSize))
-                h = Fnv(h, Memory::GetPointer(pl + 0x08, 0x40), 0x40);  // rank, laps, progress (not the pointers at 0x48)
+                h = FnvNoPointers(h, pl + 0x08, 0x40);  // rank, laps, progress (not the pointers at 0x48)
         }
     }
     return h;
@@ -459,7 +471,7 @@ void LogHashParts(const char* when) {
     if (Memory::TryRead32(race + kRacePlayers, players) && players != 0)
         for (uint32_t i = 0; i < count; ++i) {
             uint32_t pl = 0, h = 2166136261u;
-            if (Memory::TryRead32(players + i * 4, pl) && pl != 0 && Memory::Contains(pl, kRacePlayerSize)) h = Fnv(h, Memory::GetPointer(pl + 0x08, 0x40), 0x40);
+            if (Memory::TryRead32(players + i * 4, pl) && pl != 0 && Memory::Contains(pl, kRacePlayerSize)) h = FnvNoPointers(h, pl + 0x08, 0x40);
             std::snprintf(w, sizeof(w), "p%u:%08x ", i + 1, h); line += w;
         }
     LogShared("hash parts (%s): %s", when, line.c_str());
@@ -582,6 +594,11 @@ void OwnScreenSetupImpl(CpuContext* ctx, uint32_t scenario) {
     const uint32_t sp = ctx->gpr[1];
     if (!Memory::Contains(sp, 0x10) || Memory::Read8(sp + 9) != 2 || Memory::Read8(sp + 8) != 2) return;
     Memory::Write8(sp + 9, 1);
+    // (linkOwnScreenOneLocal, 22:57: with 2 local players the race HUD (Pages::RaceHUD, its race balloons, reading the race settings'
+    // local player count +0x26 inline in many places) was still the 2-player one over the full screen (two "12th", two countdowns)
+    // and crashed after ~10 s in RaceBalloons::Update asking for screen 1. So the count of local players is 1 too: the other human
+    // keeps its local index (1) and type, its inputs still come over the link)
+    Memory::Write8(sp + 8, 1);
         // (15:12: with screen 1 the race was built, then the name tags over the karts (CtrlRaceNameBalloon::UpdatePosition) asked for
     // screen 1's projection and crashed (a screen that doesn't exist). The driver models no longer need a screen (race_driver.cpp),
     // so the other human has no screen now (0xFF), like a computer racer)
