@@ -2478,6 +2478,7 @@ extern "C" int ArmPlayKeepFastCores() noexcept {
             }
             std::fclose(file);
         }
+        name[std::strcspn(name, "\n")] = 0;
         if (std::strncmp(name, "SDLThread", 9) != 0 && std::strncmp(name, "FrameWorker", 11) != 0 &&
             std::strncmp(name, "Presenter", 9) != 0) {
             continue;
@@ -2491,10 +2492,19 @@ extern "C" int ArmPlayKeepFastCores() noexcept {
         const int rc = sched_setaffinity(tid, sizeof(fast), &fast);
         moved += rc == 0 ? 1 : 0;
         ArmPlayFloorThread(tid);
-        if (logged < 12) {
+        if (logged < 12 || (logged < 60 && (logged++ % 4) == 0)) {
             ++logged;
+            // (armplayPinReadback, 2026-12-24: on the Xiaomi the thread read back on all 8 cores at every look, even right after being
+            // moved every frame) what the kernel says right after the move, and what it said before
+            auto cpus = [](const cpu_set_t& set) { std::string out; for (int c = 0; c < 32; ++c) if (CPU_ISSET(c, &set)) { if (!out.empty()) out += ","; out += std::to_string(c); } return out; };
+            cpu_set_t after;
+            CPU_ZERO(&after);
+            const int rb = sched_getaffinity(tid, sizeof(after), &after);
             RT_LOG(RT_TAG_RUNTIME) << "ArmPlayKeepFastCores: thread " << tid << " (" << name << ") to the fastest cores: "
-                                   << (rc == 0 ? "done" : std::strerror(errno)) << std::endl;
+                                   << (rc == 0 ? "done" : std::strerror(errno)) << ", was " << cpus(now) << ", reads back "
+                                   << (rb == 0 ? cpus(after) : std::string("?")) << std::endl;
+            __android_log_print(ANDROID_LOG_INFO, "DriftDroidPerfHint", "pin %d (%s): rc %d, was %s, reads back %s", tid, name, rc, cpus(now).c_str(),
+                                rb == 0 ? cpus(after).c_str() : "?");
         }
     }
     closedir(dir);

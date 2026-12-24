@@ -126,3 +126,4 @@ armplayTranslateSkip
 armplayPinEverySwitch
 armplayDiscImage
 armplayStuckTrace
+armplayPinReadback
