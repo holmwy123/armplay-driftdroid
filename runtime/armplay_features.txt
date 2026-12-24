@@ -111,3 +111,4 @@ linkOwnScreenOneLocal
 linkHashNoPointers
 linkOwnScreenArmsBack
 linkKartFlagsLog
+linkOwnMinimap
