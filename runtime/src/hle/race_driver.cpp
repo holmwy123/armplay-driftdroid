@@ -51,10 +51,10 @@ extern "C" void Race_PlayerFullDriver_HLE_807bd5bc(CpuContext* ctx)
     const bool fromLoad = lr == MKW_GADDR(807C87B8);
     // (linkOwnScreenDriverAll, 22:47: asked from DriverController::Load the other human got 0 but from the other caller (USA
     // 8078e710, the kart's models) 1, so its models expected parts that weren't made. Now the same answer for every caller)
-    if (answer && type == 0 && ArmLink::OwnScreenOn()) {
-        const int8_t screens = static_cast<int8_t>(Memory::Read8(cfg + 0x25));
-        if (screen < 0 || screen >= screens) answer = 0;
-    }
+    // (linkOwnScreenArmsBack, 23:09: the one-screen race works (c95892e / 80fa745 put the right player bytes in place, the earlier
+    // arm crashes came from the wrong ones), but the other human held its arms straight out (no arm animations). So now the game's
+    // own answer for every racer again: a human, screen or not, gets the full driver, like an online racer)
+    // (before: if (answer && type == 0 && ArmLink::OwnScreenOn()) { screens = cfg + 0x25; if (screen < 0 || screen >= screens) answer = 0; })
     // TEMP: every ask in an own-screen race, to both phones' logs (which racers, from where, what they got)
     if (ArmLink::OwnScreenOn()) {
         static int asks = 0;
