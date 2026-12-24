@@ -123,3 +123,4 @@ armplayFastCoresEveryFrame
 armplayPhoneResDefault
 armplayNoPinSwitch
 armplayTranslateSkip
+armplayPinEverySwitch

@@ -876,8 +876,19 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
             noPin = f != nullptr ? 1 : 0;
             if (f) { std::fclose(f); __android_log_print(ANDROID_LOG_INFO, "DriftDroidPerfHint", "threads not moved to the fastest cores (armplay_nopin)"); }
         }
+        // (armplayPinEverySwitch, 2026-12-24: while WiiCompiled/armplay_pinevery exists the threads found at the look are put back on
+        // the fast cores every frame too (ArmPlayKeepFastCoresQuick): the Xiaomi still resets them with Game Turbo gone, and leaving
+        // them to Android was worse (21 of 60 seconds on time against 35); never measured before)
+        static int pinEvery = -1;
+        if (pinEvery < 0) {
+            FILE* f = std::fopen((RuntimeConfigFile::ApplicationDataDirectory() / "armplay_pinevery").string().c_str(), "r");
+            pinEvery = f != nullptr ? 1 : 0;
+            if (f) { std::fclose(f); __android_log_print(ANDROID_LOG_INFO, "DriftDroidPerfHint", "threads put back on the fastest cores every frame (armplay_pinevery)"); }
+        }
         if (!noPin && (pinFrames++ % 30) == 10) {
             g_armplayRepinned += ArmPlayKeepFastCores();  // (TEMP-FPS: how often they were off them, in the frame log)
+        } else if (!noPin && pinEvery) {
+            g_armplayRepinned += ArmPlayKeepFastCoresQuick();
         }
         // (armplayFastCoresEveryFrame, off again the same night: on the Xiaomi the threads were back on all 8 cores at every look, a solo
         // race too: Xiaomi's Game Turbo had ArmPlay on its games list (gamebooster_perf_level_cross_process_com.armplay) and keeps
