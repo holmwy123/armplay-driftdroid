@@ -1009,8 +1009,16 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
                         cpu_set_t allowed;
                         CPU_ZERO(&allowed);
                         sched_getaffinity(0, sizeof(allowed), &allowed);
-                        std::fprintf(f, "%s %d frames, longest gap %.0f ms%s, allowed on %d cores, put back on the fast ones %d times, floor %d\n", when,
-                                     frames, longest, worst, CPU_COUNT(&allowed), g_armplayRepinned, g_armplayUclamp);
+                        // (armplayClockLog, 2026-12-25: the Xiaomi ran the first lap and a half at 40-50 ms frames, the game needing 35 ms of
+                        // CPU, then 17 ms on the same cores: the clock of the core the game is on now, against its top, to tell a slow
+                        // clock from more work)
+                        long curKhz = 0, maxKhz = 0;
+                        const int core = sched_getcpu();
+                        auto readKhz = [](int c, const char* what) { long v = 0; char pth[96]; std::snprintf(pth, sizeof(pth), "/sys/devices/system/cpu/cpu%d/cpufreq/%s", c, what);
+                            if (FILE* q = std::fopen(pth, "r")) { if (std::fscanf(q, "%ld", &v) != 1) v = 0; std::fclose(q); } return v; };
+                        if (core >= 0) { curKhz = readKhz(core, "scaling_cur_freq"); maxKhz = readKhz(core, "cpuinfo_max_freq"); }
+                        std::fprintf(f, "%s %d frames, longest gap %.0f ms%s, allowed on %d cores, put back on the fast ones %d times, floor %d, now core %d at %ld of %ld MHz\n", when,
+                                     frames, longest, worst, CPU_COUNT(&allowed), g_armplayRepinned, g_armplayUclamp, core, curKhz / 1000, maxKhz / 1000);
                     }
                     if (seconds % 60 == 0) {
                         std::fprintf(f, "%s -- %d of %d seconds with every frame on time\n", when, fullSeconds, seconds);

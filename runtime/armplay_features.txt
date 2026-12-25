@@ -128,3 +128,4 @@ armplayDiscImage
 armplayStuckTrace
 armplayPinReadback
 armplayPinAuto
+armplayClockLog
