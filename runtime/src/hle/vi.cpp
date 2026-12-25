@@ -23,6 +23,8 @@
 #include <cstdlib>
 #include <ctime>
 #include <cstring>
+#include <filesystem>
+#include <system_error>
 #include <string>
 #include <thread>
 #include <vector>
@@ -71,7 +73,47 @@ std::atomic_bool g_auroraFrameHadWork{false};
 #if defined(__ANDROID__)
 double ArmPlayLinkTakeWaitMs();
 int g_armplayRepinned = 0;  // ArmPlay (TEMP-FPS): threads put back on the fastest cores this second
+// (armplayPinAuto, 2026-12-24) does this phone keep the game's threads where the engine puts them? -1 not known yet, 0 yes, 1 no.
+// On the Xiaomi 17 Pro Max (HyperOS) every move is undone within a second and the fight cost frames: with no moves and no speed hint
+// the same race ran 42 of 60 seconds on time against 21. So where moves don't hold, the engine stops moving the threads and drops the
+// hint session, and Android/Xiaomi place them by their own game rules. Phones that keep the moves (the Fold) are left as they were.
+// Remembered in WiiCompiled/armplay_pinauto (the time it was found) for 7 days, then looked at again
+int g_armplayPinAuto = -1;
 namespace {
+std::filesystem::path ArmPlayPinAutoFile() { return RuntimeConfigFile::ApplicationDataDirectory() / "armplay_pinauto"; }
+void ArmPlayPinAutoLoad() {
+    static bool loaded = false;
+    if (loaded) return;
+    loaded = true;
+    if (FILE* f = std::fopen(ArmPlayPinAutoFile().string().c_str(), "r")) {
+        long long t = 0;
+        const bool ok = std::fscanf(f, "%lld", &t) == 1;
+        std::fclose(f);
+        const long long now = static_cast<long long>(std::time(nullptr));
+        if (ok && now >= t && now - t < 7LL * 24 * 3600) {
+            g_armplayPinAuto = 1;
+            __android_log_print(ANDROID_LOG_INFO, "DriftDroidPerfHint", "this phone undoes core moves (found %lld s ago): no moves, no hint session", now - t);
+        }
+    }
+}
+/** one look's result (threads it had to move again): after the first two looks (the start-up pin), 12 looks (about 6 s) decide */
+void ArmPlayPinAutoLook(int moved) {
+    static int looks = 0, movedLooks = 0;
+    if (g_armplayPinAuto != -1) return;
+    if (++looks <= 2) return;
+    if (moved > 0) ++movedLooks;
+    if (looks < 14) return;
+    if (movedLooks >= 10) {
+        g_armplayPinAuto = 1;
+        if (FILE* f = std::fopen(ArmPlayPinAutoFile().string().c_str(), "w")) { std::fprintf(f, "%lld\n", static_cast<long long>(std::time(nullptr))); std::fclose(f); }
+        __android_log_print(ANDROID_LOG_INFO, "DriftDroidPerfHint", "core moves undone at %d of 12 looks: this phone places the threads itself; no moves, no hint session", movedLooks);
+    } else {
+        g_armplayPinAuto = 0;
+        std::error_code ec;
+        std::filesystem::remove(ArmPlayPinAutoFile(), ec);          // (an old finding that no longer holds)
+        __android_log_print(ANDROID_LOG_INFO, "DriftDroidPerfHint", "core moves hold (%d of 12 looks moved again): moves and hint stay", movedLooks);
+    }
+}
 // Wall time this thread spent in VI pacing sleeps; the hint subtracts it to get the frame's work.
 thread_local int64_t t_paceSleepNanos = 0;
 
@@ -83,6 +125,8 @@ struct PerformanceHintApi {
     using GetManager = void* (*)();
     using CreateSession = void* (*)(void*, const int32_t*, size_t, int64_t);
     using ReportActual = int (*)(void*, int64_t);
+    using CloseSession = void (*)(void*);
+    CloseSession closeSession = nullptr;
     GetManager getManager = nullptr;
     CreateSession createSession = nullptr;
     ReportActual reportActual = nullptr;
@@ -101,6 +145,16 @@ bool IsFrameHelperThreadName(const char* name) {
 
 void ReportGameThreadFrameWork(uint64_t intervalNanos) {
     static PerformanceHintApi api;
+    ArmPlayPinAutoLoad();
+    if (g_armplayPinAuto == 1) {          // (armplayPinAuto: this phone places the threads itself; the session only fought it)
+        if (api.session && api.closeSession) {
+            api.closeSession(api.session);
+            __android_log_print(ANDROID_LOG_INFO, "DriftDroidPerfHint", "frame hint session closed (armplayPinAuto)");
+        }
+        api.session = nullptr;
+        api.attempted = true;
+        return;
+    }
     if (!api.attempted) {
         api.attempted = true;
         // ArmPlay (TEMP-FPS test): no hint session while WiiCompiled/armplay_nohint exists, to see whether the session is what
@@ -117,6 +171,7 @@ void ReportGameThreadFrameWork(uint64_t intervalNanos) {
                 dlsym(library, "APerformanceHint_createSession"));
             api.reportActual = reinterpret_cast<PerformanceHintApi::ReportActual>(
                 dlsym(library, "APerformanceHint_reportActualWorkDuration"));
+            api.closeSession = reinterpret_cast<PerformanceHintApi::CloseSession>(dlsym(library, "APerformanceHint_closeSession"));
         }
         void* manager = api.getManager && api.createSession && api.reportActual ? api.getManager() : nullptr;
         std::vector<int32_t> threads{static_cast<int32_t>(gettid())};
@@ -887,9 +942,13 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
             pinEvery = f != nullptr ? 1 : 0;
             if (f) { std::fclose(f); __android_log_print(ANDROID_LOG_INFO, "DriftDroidPerfHint", "threads put back on the fastest cores every frame (armplay_pinevery)"); }
         }
-        if (!noPin && (pinFrames++ % 30) == 10) {
-            g_armplayRepinned += ArmPlayKeepFastCores();  // (TEMP-FPS: how often they were off them, in the frame log)
-        } else if (!noPin && pinEvery) {
+        ArmPlayPinAutoLoad();
+        const bool autoOff = g_armplayPinAuto == 1;          // (armplayPinAuto: this phone undoes the moves)
+        if (!noPin && !autoOff && (pinFrames++ % 30) == 10) {
+            const int moved = ArmPlayKeepFastCores();
+            g_armplayRepinned += moved;  // (TEMP-FPS: how often they were off them, in the frame log)
+            ArmPlayPinAutoLook(moved);
+        } else if (!noPin && !autoOff && pinEvery) {
             g_armplayRepinned += ArmPlayKeepFastCoresQuick();
         }
         // (armplayFastCoresEveryFrame, off again the same night: on the Xiaomi the threads were back on all 8 cores at every look, a solo

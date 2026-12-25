@@ -127,3 +127,4 @@ armplayPinEverySwitch
 armplayDiscImage
 armplayStuckTrace
 armplayPinReadback
+armplayPinAuto
