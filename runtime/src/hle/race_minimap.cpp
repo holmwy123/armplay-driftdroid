@@ -33,7 +33,14 @@ struct Saved {
 };
 
 void CallAt(CpuContext* ctx, uint32_t addr) {
-    if (const GuestFunctions::Entry e = GuestFunctions::BaseTranslation(addr)) e(ctx);
+    // (armplayMinimapCallCache, 2026-12-25: BaseTranslation walks the whole function list each time; called for every racer's map
+    // icon every frame it was 7.5% of the Xiaomi's game thread. The answer for an address never changes once the game runs, so the
+    // last few are kept here: the same function is called)
+    struct Slot { uint32_t addr; GuestFunctions::Entry e; };
+    thread_local Slot cache[32] = {};
+    Slot& slot = cache[(addr >> 2) & 31u];
+    if (slot.e == nullptr || slot.addr != addr) { slot.addr = addr; slot.e = GuestFunctions::BaseTranslation(addr); }
+    if (slot.e) slot.e(ctx);
 }
 
 void CallVirtual(CpuContext* ctx, uint32_t obj, uint32_t slot) {
