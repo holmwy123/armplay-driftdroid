@@ -647,6 +647,18 @@ void BindGuestControllers(CpuContext* ctx) {
 // players still local (+6). (2026-12-23: done only from initRng, the host kept 2 screens: the game's player set-up calls initRng and
 // writes the counts right after it; so it is also done on the menu scenario as the race is chosen, before the race is built from it)
 bool OwnScreenScenario(uint32_t scenario, const char* when) {
+    // (linkHostOnePlayer: a host that chose in the 1-player menus sends 1 screen and 2 local players; the guest's one screen then
+    // still has to show its own player, and its player the screen)
+    if (g.ownScreen && !g.host && Memory::Read8(scenario + 5) == 1 && Memory::Read8(scenario + 6) == 2) {
+        Memory::Write8(scenario + 0xB64, static_cast<uint8_t>(g.me));
+        for (uint32_t i = 0; i < 12; ++i) {
+            const uint32_t pl = scenario + kScenarioPlayers + i * kPlayerSize;
+            const uint8_t local = Memory::Read8(pl + kPlayerLocal);
+            if (local == 0 || local == 1) Memory::Write8(pl + kPlayerScreen, i == static_cast<uint32_t>(g.me) ? 0 : 0xFF);
+        }
+        LogShared("own screen (%s, from 1-player menus): showing player %u", when, g.me + 1);
+        return true;
+    }
     if (!g.ownScreen || Memory::Read8(scenario + 5) != 2 || Memory::Read8(scenario + 6) != 2) return false;
     Memory::Write8(scenario + 5, 1);
     Memory::Write8(scenario + 0xB64, static_cast<uint8_t>(g.me));
@@ -664,7 +676,49 @@ void OwnScreenSetupImpl(CpuContext* ctx, uint32_t scenario) {
     uint32_t cfg = 0;
     if (!Memory::TryRead32(kRaceConfigPtr, cfg) || cfg == 0 || (scenario != cfg + kRaceScenario && scenario != cfg + kMenuScenario)) return;
     const uint32_t sp = ctx->gpr[1];
-    if (!Memory::Contains(sp, 0x10) || Memory::Read8(sp + 9) != 2 || Memory::Read8(sp + 8) != 2) return;
+    if (!Memory::Contains(sp, 0x10)) return;
+    // (linkHostOnePlayer, 2026-12-25, user: the host's character and kart menus should look like a 1-player game) the host chose in
+    // the game's 1-player menus (Single player VS / Grand Prix): one local player, one screen. Here, inside the game's player set-up,
+    // player 2 becomes the guest's human racer: a local player (index 1) with no screen, the guest's own pick of character and
+    // vehicle, a controller on this phone's list (Wii controller 2, whose inputs come over the link); the local player count on the
+    // set-up's stack becomes 2 (the game writes it to the settings right after initRng)
+    const int32_t gameMode = static_cast<int32_t>(Memory::Read32(scenario + 0xB50));
+    if (g.host && Memory::Read8(sp + 9) == 1 && Memory::Read8(sp + 8) == 1 && gameMode >= 0 && gameMode <= 1) {
+        const uint32_t pl = scenario + kScenarioPlayers + kPlayerSize * 1;
+        Memory::Write32(pl + kPlayerType, 0);
+        Memory::Write8(pl + kPlayerLocal, 1);
+        Memory::Write8(pl + kPlayerScreen, 0xFF);
+        uint32_t pick;
+        { std::lock_guard<std::mutex> lock(g.mutex); pick = g.peerPick; }
+        if (pick != 0xFFFFFFFFu) { Memory::Write32(pl + kPlayerCharacter, pick >> 16); Memory::Write32(pl + kPlayerVehicle, pick & 0xFFFF); }
+        Memory::Write8(sp + 8, 2);
+        Memory::Write8(scenario + 0xB64, 0);
+        for (uint32_t k = 1; k < 4; ++k) Memory::Write8(scenario + 0xB64 + k, 0xFF);
+        uint32_t sm = 0;
+        if (Memory::TryRead32(kSectionManagerPtr, sm) && sm != 0) {
+            const uint32_t list = sm + kRegisteredPads;
+            if (Memory::Read32(list + 0x04 + 0x10) == 0) {          // player 2 on this phone's controller list: like player 1's entry, Wii controller 2
+                for (uint32_t w = 0; w < 0x10; w += 4) Memory::Write32(list + 0x04 + 0x10 + w, Memory::Read32(list + 0x04 + w));
+                Memory::Write32(list + 0x04 + 0x10, 0x213);
+                Memory::Write32(list + 0x10 + 0x10, 0);          // (its holder: BindGuestControllers gives it this phone's)
+            }
+        }
+        BindGuestControllers(ctx);
+        LogShared("1-player menus: player 2 is the guest (%s), 2 local players, 1 screen", pick != 0xFFFFFFFFu ? "its own pick" : "no pick yet: the computer's character");
+        return;
+    }
+    if (!g.host && Memory::Read8(sp + 9) == 1 && Memory::Read8(sp + 8) == 2) {          // (the guest, a race from a 1-player-menus host)
+        Memory::Write8(scenario + 0xB64, static_cast<uint8_t>(g.me));
+        for (uint32_t k = 1; k < 4; ++k) Memory::Write8(scenario + 0xB64 + k, 0xFF);
+        for (uint32_t i = 0; i < 12; ++i) {
+            const uint32_t pl = scenario + kScenarioPlayers + i * kPlayerSize;
+            const uint8_t local = Memory::Read8(pl + kPlayerLocal);
+            if (local == 0 || local == 1) Memory::Write8(pl + kPlayerScreen, i == static_cast<uint32_t>(g.me) ? 0 : 0xFF);
+        }
+        LogShared("own screen (set-up, from 1-player menus): showing player %u", g.me + 1);
+        return;
+    }
+    if (Memory::Read8(sp + 9) != 2 || Memory::Read8(sp + 8) != 2) return;
     Memory::Write8(sp + 9, 1);
     // (linkOwnScreenOneLocal, 22:57: with 2 local players the race HUD (Pages::RaceHUD, its race balloons, reading the race settings'
     // local player count +0x26 inline in many places) was still the 2-player one over the full screen (two "12th", two countdowns)

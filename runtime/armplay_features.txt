@@ -139,3 +139,4 @@ armplayWaitLog
 linkResultRowSlot
 linkOwnPicks
 linkNameDump
+linkHostOnePlayer
