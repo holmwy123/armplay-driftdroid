@@ -140,3 +140,4 @@ linkResultRowSlot
 linkOwnPicks
 linkNameDump
 linkHostOnePlayer
+linkHostOnePlayerRaceOnly

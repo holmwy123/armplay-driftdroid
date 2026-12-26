@@ -683,7 +683,12 @@ void OwnScreenSetupImpl(CpuContext* ctx, uint32_t scenario) {
     // vehicle, a controller on this phone's list (Wii controller 2, whose inputs come over the link); the local player count on the
     // set-up's stack becomes 2 (the game writes it to the settings right after initRng)
     const int32_t gameMode = static_cast<int32_t>(Memory::Read32(scenario + 0xB50));
-    if (g.host && Memory::Read8(sp + 9) == 1 && Memory::Read8(sp + 8) == 1 && gameMode >= 0 && gameMode <= 1) {
+    // (linkHostOnePlayerRaceOnly, 2026-12-25: the game also runs this set-up as it boots, on its menu settings: done then, the menus
+    // took the game for a 2-player one: "press A on controller 2", two players on the character screen. Only when the next section
+    // is a race, i.e. the host has chosen the course)
+    uint32_t smNow = 0;
+    const bool raceNext = (Memory::TryRead32(kSectionManagerPtr, smNow) && smNow != 0 && InRaceSectionId(OnePlayerSection(Memory::Read32(smNow + kSectionNext)))) || InRaceSection();
+    if (g.host && raceNext && Memory::Read8(sp + 9) == 1 && Memory::Read8(sp + 8) == 1 && gameMode >= 0 && gameMode <= 1) {
         const uint32_t pl = scenario + kScenarioPlayers + kPlayerSize * 1;
         Memory::Write32(pl + kPlayerType, 0);
         Memory::Write8(pl + kPlayerLocal, 1);
