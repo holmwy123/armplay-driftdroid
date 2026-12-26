@@ -259,6 +259,9 @@ jobs:
           mkdir -p pack/src
           cp -a runtime aurora-main projects pack/src/
           rm -rf pack/src/runtime/tests
+          # ArmPlay (2026-12-26, armplayTranslatorDigest): the translator's own source tree (git's id for translator/), so the phone
+          # translates again only when the translator really changed, not each time CI rebuilt the same program with other bytes
+          git rev-parse HEAD:translator > pack/src/TRANSLATOR_TREE
           mkdir -p pack/src/deps
           for d in deps/*-src; do cp -a "$d" pack/src/deps/; done
           find pack/src -name .git -prune -exec rm -rf {} +
