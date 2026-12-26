@@ -599,7 +599,6 @@ void AdvanceRetrace(CpuContext* ctx, Clock::time_point retraceStamp, bool servic
         const bool shouldSubmit = frameActive && (shouldPresentXfb || shouldPresentBlack);
 
         if (shouldSubmit) {
-            if (shouldPresentXfb) settings_overlay::NotifyGamePicturePresented();          // (ArmPlay: armplayMidnightNoStrap)
             if (!isBlack || settings_overlay::StartupScreenVisible()) {
                 // Normal presentation: draw overlay on top of GX content
                 settings_overlay::Draw();
@@ -863,6 +862,9 @@ extern "C" void ArmPlayStuckWatch_Frame() noexcept;  // armplay_stuck.cpp (armpl
 void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
     ZoneScopedN("VI_HLE_PresentFrame");
     ArmPlayStuckWatch_Frame();
+    // ArmPlay (armplayMidnightFirstPicture): a real game picture is being shown (the game's own frames come through here from
+    // GXCopyDisp, gx_copy.cpp; the retrace path above only for black and start-up frames)
+    if (presentedXfb) settings_overlay::NotifyGamePicturePresented();
     if (s_presentSequenceActive.exchange(true, std::memory_order_acq_rel)) {
         return;
     }

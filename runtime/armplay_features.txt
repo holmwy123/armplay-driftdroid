@@ -186,3 +186,5 @@ armplayMidnightTitleBlack
 armplayMidnightTitleSides
 armplayMidnightFirstPicture
 armplayTexelGuard
+armplayMidnightFirstFrame
+armplayPlainCover
