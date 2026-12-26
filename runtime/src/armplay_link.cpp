@@ -672,6 +672,38 @@ bool OwnScreenScenario(uint32_t scenario, const char* when) {
 // (player +0xD) and the screens their players (+0xB64), calls initRng, and writes the counts to the scenario right after it returns
 // (2026-12-23: a change made before that was always written back to 2 screens). So here, inside that call, the screen count on its
 // stack becomes 1, the one screen shows this phone's player, and the other local player has no screen.
+// (linkHostOnePlayer) the host chose in the 1-player menus: player 2 becomes the guest's racer, in the given settings and in both of
+// RaceConfig's (menu, race): a local player (index 1) with no screen, the guest's own pick, a controller on this phone's list (Wii
+// controller 2, inputs over the link). The counted local players stay 1 (linkOnePlayerOneLocal). (linkGuestBeforeBuild, 21:58: done
+// from the set-up alone, the host's race had already built player 2's kart as the computer's Wario, AI-driven, while the 2D HUD showed
+// the guest's Yoshi: now also as soon as the course is chosen, before the race is built from the menu settings)
+void HostGuestIntoPlayer2(CpuContext* ctx, uint32_t cfg, uint32_t scenario, const char* when) {
+    uint32_t pick;
+    { std::lock_guard<std::mutex> lock(g.mutex); pick = g.peerPick; }
+    const bool was = Memory::Read32(cfg + kMenuScenario + kScenarioPlayers + kPlayerSize + kPlayerType) == 0;
+    for (const uint32_t sc : {scenario, cfg + kRaceScenario, cfg + kMenuScenario}) {
+        const uint32_t pl = sc + kScenarioPlayers + kPlayerSize * 1;
+        Memory::Write32(pl + kPlayerType, 0);
+        Memory::Write8(pl + kPlayerLocal, 1);
+        Memory::Write8(pl + kPlayerScreen, 0xFF);
+        if (pick != 0xFFFFFFFFu) { Memory::Write32(pl + kPlayerCharacter, pick >> 16); Memory::Write32(pl + kPlayerVehicle, pick & 0xFFFF); }
+        Memory::Write8(sc + 0xB64, 0);
+        for (uint32_t k = 1; k < 4; ++k) Memory::Write8(sc + 0xB64 + k, 0xFF);
+    }
+    uint32_t sm = 0;
+    if (Memory::TryRead32(kSectionManagerPtr, sm) && sm != 0) {
+        const uint32_t list = sm + kRegisteredPads;
+        if (Memory::Read32(list + 0x04 + 0x10) == 0) {          // player 2 on this phone's controller list: like player 1's entry, Wii controller 2
+            for (uint32_t w = 0; w < 0x10; w += 4) Memory::Write32(list + 0x04 + 0x10 + w, Memory::Read32(list + 0x04 + w));
+            Memory::Write32(list + 0x04 + 0x10, 0x213);
+            Memory::Write32(list + 0x10 + 0x10, 0);          // (its holder: BindGuestControllers gives it this phone's)
+        }
+    }
+    BindGuestControllers(ctx);
+    if (!was || std::strcmp(when, "set-up") == 0)
+        LogShared("1-player menus (%s): player 2 is the guest (%s), 1 local player counted, 1 screen", when, pick != 0xFFFFFFFFu ? "its own pick" : "no pick yet: the computer's character");
+}
+
 uint32_t OnePlayerSection(uint32_t s);          // (below)
 void OwnScreenSetupImpl(CpuContext* ctx, uint32_t scenario) {
     if (!ctx || !Active() || !g.ownScreen) return;
@@ -690,30 +722,16 @@ void OwnScreenSetupImpl(CpuContext* ctx, uint32_t scenario) {
     // is a race, i.e. the host has chosen the course)
     uint32_t smNow = 0;
     const bool raceNext = (Memory::TryRead32(kSectionManagerPtr, smNow) && smNow != 0 && InRaceSectionId(OnePlayerSection(Memory::Read32(smNow + kSectionNext)))) || InRaceSection();
+    {   // (linkSetupLog, 21:56: the host showed the computer's Wario for the guest, who had picked Yoshi, and it didn't move with the
+        // Fold: every call of this set-up, which settings, its counts, and player 2 as it stands)
+        const uint32_t p2 = scenario + kScenarioPlayers + kPlayerSize;
+        LogShared("set-up (%s settings): screens %u, local %u, race next %d, player 2 type %u character %u vehicle %u local %d screen %d",
+                  scenario == cfg + kRaceScenario ? "race" : "menu", Memory::Read8(sp + 9), Memory::Read8(sp + 8), raceNext ? 1 : 0,
+                  Memory::Read32(p2 + kPlayerType), Memory::Read32(p2 + kPlayerCharacter), Memory::Read32(p2 + kPlayerVehicle),
+                  static_cast<int8_t>(Memory::Read8(p2 + kPlayerLocal)), static_cast<int8_t>(Memory::Read8(p2 + kPlayerScreen)));
+    }
     if (g.host && raceNext && Memory::Read8(sp + 9) == 1 && Memory::Read8(sp + 8) == 1 && gameMode >= 0 && gameMode <= 1) {
-        const uint32_t pl = scenario + kScenarioPlayers + kPlayerSize * 1;
-        Memory::Write32(pl + kPlayerType, 0);
-        Memory::Write8(pl + kPlayerLocal, 1);
-        Memory::Write8(pl + kPlayerScreen, 0xFF);
-        uint32_t pick;
-        { std::lock_guard<std::mutex> lock(g.mutex); pick = g.peerPick; }
-        if (pick != 0xFFFFFFFFu) { Memory::Write32(pl + kPlayerCharacter, pick >> 16); Memory::Write32(pl + kPlayerVehicle, pick & 0xFFFF); }
-        // (linkOnePlayerOneLocal, 21:37: with the local player count 2 both phones crashed in RaceBalloons::Update asking for screen 2's
-        // projection, as the split-screen race did on 2026-12-23 (linkOwnScreenOneLocal): the count stays 1; the guest's racer keeps
-        // its local index (1) and type, its inputs still come over the link)
-        Memory::Write8(scenario + 0xB64, 0);
-        for (uint32_t k = 1; k < 4; ++k) Memory::Write8(scenario + 0xB64 + k, 0xFF);
-        uint32_t sm = 0;
-        if (Memory::TryRead32(kSectionManagerPtr, sm) && sm != 0) {
-            const uint32_t list = sm + kRegisteredPads;
-            if (Memory::Read32(list + 0x04 + 0x10) == 0) {          // player 2 on this phone's controller list: like player 1's entry, Wii controller 2
-                for (uint32_t w = 0; w < 0x10; w += 4) Memory::Write32(list + 0x04 + 0x10 + w, Memory::Read32(list + 0x04 + w));
-                Memory::Write32(list + 0x04 + 0x10, 0x213);
-                Memory::Write32(list + 0x10 + 0x10, 0);          // (its holder: BindGuestControllers gives it this phone's)
-            }
-        }
-        BindGuestControllers(ctx);
-        LogShared("1-player menus: player 2 is the guest (%s), 1 local player counted, 1 screen", pick != 0xFFFFFFFFu ? "its own pick" : "no pick yet: the computer's character");
+        HostGuestIntoPlayer2(ctx, cfg, scenario, "set-up");
         return;
     }
     // (the guest, a race from a 1-player-menus host: 1 screen, 1 counted local player, its own racer local player 1 with no screen yet)
@@ -1092,6 +1110,9 @@ void OnInputFrame(CpuContext* ctx) {
             if (InRaceSectionId(OnePlayerSection(next)) && Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0) {
                 OwnScreenScenario(cfg + kMenuScenario, "race chosen");
                 BeforeInitRace(cfg);          // (linkOwnPicks: the guest's own character and vehicle for player 2)
+                const uint32_t menu = cfg + kMenuScenario;
+                const int32_t mode = static_cast<int32_t>(Memory::Read32(menu + 0xB50));
+                if (Memory::Read8(menu + 5) == 1 && Memory::Read8(menu + 6) == 1 && mode >= 0 && mode <= 1) HostGuestIntoPlayer2(ctx, cfg, menu, "race chosen");
             }
         }
     }

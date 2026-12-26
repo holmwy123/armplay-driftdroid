@@ -142,3 +142,5 @@ linkNameDump
 linkHostOnePlayer
 linkHostOnePlayerRaceOnly
 linkOnePlayerOneLocal
+linkGuestBeforeBuild
+linkSetupLog
