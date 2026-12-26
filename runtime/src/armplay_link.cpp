@@ -671,6 +671,7 @@ bool OwnScreenScenario(uint32_t scenario, const char* when) {
 // (player +0xD) and the screens their players (+0xB64), calls initRng, and writes the counts to the scenario right after it returns
 // (2026-12-23: a change made before that was always written back to 2 screens). So here, inside that call, the screen count on its
 // stack becomes 1, the one screen shows this phone's player, and the other local player has no screen.
+uint32_t OnePlayerSection(uint32_t s);          // (below)
 void OwnScreenSetupImpl(CpuContext* ctx, uint32_t scenario) {
     if (!ctx || !Active() || !g.ownScreen) return;
     uint32_t cfg = 0;
