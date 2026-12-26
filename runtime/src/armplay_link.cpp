@@ -134,7 +134,7 @@ void DumpWords(const char* what, uint32_t addr, uint32_t bytes) {
 
 // ---------------------------------------------------------------- packets
 constexpr uint32_t kMagic = 0x314B4C41;  // "ALK1"
-enum Type : uint8_t { HELLO = 1, INPUT = 2, SCEN = 3, SCEN_ACK = 4, READY = 5, GO = 6, GO_ACK = 7, HASH = 8, BYE = 9, PARTS = 10 };
+enum Type : uint8_t { HELLO = 1, INPUT = 2, SCEN = 3, SCEN_ACK = 4, READY = 5, GO = 6, GO_ACK = 7, HASH = 8, BYE = 9, PARTS = 10, INTRO_SKIP = 11 };
 #pragma pack(push, 1)
 struct Header { uint32_t magic; uint8_t type; uint8_t from; uint16_t spare; uint32_t epoch; };
 struct Pad12 { uint16_t button; int8_t sx, sy, cx, cy; uint8_t tl, tr, aa, ab; int8_t err; uint8_t spare; };
@@ -225,6 +225,14 @@ struct State {
     bool desyncSaid = false;
     bool scenApplied = false;        // guest: sent to the race for this epoch
     uint32_t appliedEpoch = 0xFFFFFFFFu;
+    // (linkSharedIntro, 23:50, user: the course preview before the race should play on the connecting phone too, and skip on both as
+    // soon as anyone presses to skip it) the host sends the race's settings with the intro's section when its menus go to the intro;
+    // the guest plays the same intro; a press on the guest goes to the host, which presses A in its own intro; the host's race then
+    // brings the guest along as before
+    bool introPending = false;          // host: an intro's settings sent, not yet acked
+    bool inHostIntro = false;           // guest: playing the host's intro
+    uint32_t introEpoch = 0;            // guest: the epoch that brought it
+    Clock::time_point skipUntil{};      // host: press A in the intro until then
     std::vector<uint8_t> hostScen;   // host: this race's settings, kept to resend
     uint64_t baseTime = 0;
     LocalReader reader = nullptr;
@@ -345,6 +353,9 @@ void Receive(const uint8_t* data, size_t len, const sockaddr_in& from) {
         break;
     case PARTS:   // (the other phone's diagnosis lines, logged here too: then one phone on the cable shows both, 2026-12-23)
         if (body > 0 && body < 1200) Log("THE OTHER PHONE: %.*s", static_cast<int>(body), reinterpret_cast<const char*>(p));
+        break;
+    case INTRO_SKIP:
+        if (g.host) { g.skipUntil = Clock::now() + std::chrono::milliseconds(200); }
         break;
     case BYE:
         Log("the other phone left");
@@ -855,7 +866,7 @@ uint32_t OnePlayerSection(uint32_t s) {
 
 Clock::time_point gHostSectionAt{};          // (linkGuestNoOwnStart: when the host last sent this phone to a race)
 void SetNextSection(CpuContext* ctx, uint32_t section) {
-    if (!ctx || section < 0x1E || section > 0x2B) { Log("not a race section (%08x): the guest stays where it is", section); return; }  // (ffffffff crashed the guest, 2026-12-17)
+    if (!ctx || section < 0x19 || section > 0x2B) { Log("not a race section (%08x): the guest stays where it is", section); return; }          // (19-1D: the course intros, linkSharedIntro)  // (ffffffff crashed the guest, 2026-12-17)
     uint32_t sm = 0;
     if (!Memory::TryRead32(kSectionManagerPtr, sm) || sm == 0) return;
     const SavedRegs saved(ctx);
@@ -873,7 +884,8 @@ void SetNextSection(CpuContext* ctx, uint32_t section) {
     MKW_GUEST_FUNC(80635AC8)(ctx);
     saved.Restore(ctx);
     gHostSectionAt = Clock::now();
-    if (g.ownScreen) {
+    const uint32_t nowSec = CurrentSection();
+    if (g.ownScreen && !(nowSec >= 0x19 && nowSec <= 0x1D)) {          // (from the host's intro its models are the host's already, and in use)
         DropKartArchives(ctx, 0xFFF, "the guest, the host's racers");
         uint32_t im = 0;          // (linkGuestDrift: this phone's own choice was made as player 1; in the race it is player 2)
         if (Memory::TryRead32(kInputManagerPtr, im) && im != 0) SetPlayer2Drift(ctx, Memory::Read16(im + 4 + 0xC0) != 0, "the guest, its own choice");
@@ -932,6 +944,27 @@ void SendScenario() {
         std::memcpy(body + 6, g.hostScen.data() + static_cast<size_t>(i) * 1024, n);
         Send(SCEN, g.epoch, body, 6u + n);
     }
+}
+
+// (linkSharedIntro) the host's menus go to a course intro: the race's settings so far (menu settings, controllers) go to the guest with
+// the intro's section, as a race's do (AfterInitRace), without starting a race here
+void SendIntro(uint32_t raceConfig, uint32_t section) {
+    uint32_t sm = 0;
+    if (!Memory::TryRead32(kSectionManagerPtr, sm) || sm == 0) return;
+    std::vector<uint8_t> blob(4 + kRegisteredPadsSize + kScenarioSize * 2);
+    std::memcpy(blob.data(), &section, 4);
+    std::memcpy(blob.data() + 4, Memory::GetPointer(sm + kRegisteredPads, kRegisteredPadsSize), kRegisteredPadsSize);
+    std::memcpy(blob.data() + 4 + kRegisteredPadsSize, Memory::GetPointer(raceConfig + kMenuScenario, kScenarioSize), kScenarioSize);
+    std::memcpy(blob.data() + 4 + kRegisteredPadsSize + kScenarioSize, Memory::GetPointer(raceConfig + kMenuScenario, kScenarioSize), kScenarioSize);
+    {
+        std::lock_guard<std::mutex> lock(g.mutex);
+        ++g.epoch;
+        g.scenAcked = false;
+    }
+    g.hostScen = std::move(blob);
+    g.introPending = true;
+    Log("race %u: the course intro (section %02x) goes to the other phone", g.epoch, section);
+    SendScenario();
 }
 
 void EndRace(const char* why) {
@@ -1219,34 +1252,50 @@ void OnInputFrame(CpuContext* ctx) {
             // section 41, so skipping 41 never caught it. On both phones, once it is the top page it does what its Single Player button
             // does (Pages::MainMenu::OnButtonClick, USA 80831af8): ResetSectionParamsAndRacedataScenario1(page, 1), then
             // Pages::Menu::ChangeSectionWithDelayById(page, 48, 0). The guest's 48 then becomes 49 below)
+            // (linkSkipMainMenuEarly, 23:50: it still showed for a moment, waiting for the page to be fully in. Now the section change
+            // starts as soon as the license select has chosen to go to it (its next page, +0x1308 (the license page's own), is 5A and
+            // it is no longer the active page) or the main menu page is on top at all, through the section manager itself
+            // (setNextSection 48 + startChangeSection), so the main menu is never drawn)
             if (cur != 0 && next == 0xFFFFFFFFu) {
                 static auto lastLook = Clock::time_point{};
                 static auto lastPress = Clock::time_point{};
                 const uint32_t mainPage = Memory::Read32(cur + 0x08 + 0x5A * 4);
-                if (mainPage != 0 && Clock::now() - lastLook > std::chrono::milliseconds(150) && Clock::now() - lastPress > std::chrono::seconds(3)) {
+                const uint32_t licPage = Memory::Read32(cur + 0x08 + 0x65 * 4);
+                if (mainPage != 0 && Clock::now() - lastLook > std::chrono::milliseconds(16) && Clock::now() - lastPress > std::chrono::seconds(3)) {
                     lastLook = Clock::now();
                     const SavedRegs saved(ctx);
-                    const PPC_FPR f1 = ctx->fpr[1];
                     ctx->gpr[3] = cur;
                     MKW_GUEST_FUNC(80622EA0)(ctx);          // Section::GetTopLayerPage
                     const uint32_t top = ctx->gpr[3];
                     saved.Restore(ctx);
-                    if (top == mainPage && Memory::Read32(mainPage + 0x08) == 4) {          // (active: what ChangeSectionWithDelayById asks)
+                    // (the license page leaving was left out: its +0x1308 may still read 5A from an earlier visit while it comes in)
+                    const bool licLeaving = false && licPage != 0 && top == licPage && Memory::Read32(licPage + 0x1308) == 0x5A;
+                    if (top == mainPage || licLeaving) {
                         lastPress = Clock::now();
                         ctx->gpr[3] = mainPage;
                         ctx->gpr[4] = 1;
                         MKW_GUEST_FUNC(808516BC)(ctx);      // Pages::MainMenu::ResetSectionParamsAndRacedataScenario1
                         saved.Restore(ctx);
-                        ctx->gpr[3] = mainPage;
+                        ctx->gpr[3] = sm;
                         ctx->gpr[4] = 0x48;
-                        ctx->fpr[1].d = 0.0;
-                        MKW_GUEST_FUNC(80837C5C)(ctx);      // Pages::Menu::ChangeSectionWithDelayById
+                        ctx->gpr[5] = 0;
+                        MKW_GUEST_FUNC(80635A3C)(ctx);      // SectionManager::setNextSection
                         saved.Restore(ctx);
-                        ctx->fpr[1] = f1;
-                        LogShared("the main menu: Single Player chosen for this phone");
+                        ctx->gpr[3] = sm;
+                        ctx->gpr[4] = 0;
+                        ctx->gpr[5] = 0x000000FFu;
+                        MKW_GUEST_FUNC(80635AC8)(ctx);      // SectionManager::startChangeSection
+                        saved.Restore(ctx);
+                        LogShared("the main menu: Single Player chosen for this phone (%s)", licLeaving ? "as the license select left" : "main menu on top");
                     }
                 }
             }
+            if (!g.host && g.inHostIntro && curId >= 0x19 && curId <= 0x1D && next != curId && next >= 0x1E && next <= 0x2B &&
+                Clock::now() - gHostSectionAt > std::chrono::seconds(2)) {
+                // (linkSharedIntro: the guest's intro ended before the host's race came: it plays again until the host's race brings it)
+                Memory::Write32(sm + kSectionNext, curId);
+                LogShared("the guest's intro ended first: it plays again until the host's race comes");
+            } else
             if (next != curId && (next == 0x41 || (!g.host && next == 0x48))) {
                 const uint32_t to = g.host ? 0x48 : 0x49;
                 Memory::Write32(sm + kSectionNext, to);
@@ -1337,6 +1386,14 @@ void OnInputFrame(CpuContext* ctx) {
                 const uint32_t menu = cfg + kMenuScenario;
                 const int32_t mode = static_cast<int32_t>(Memory::Read32(menu + 0xB50));
                 if (Memory::Read8(menu + 5) == 1 && Memory::Read8(menu + 6) == 1 && mode >= 0 && mode <= 1) HostGuestIntoPlayer2(ctx, cfg, menu, "course intro chosen");
+                static auto introSentAt = Clock::time_point{};
+                if (!g.introPending && now - introSentAt > std::chrono::seconds(5)) { introSentAt = now; SendIntro(cfg, next); }
+            }
+            if (g.introPending) {          // (resent until the guest has it)
+                static auto lastIntro = Clock::time_point{};
+                bool acked; { std::lock_guard<std::mutex> lock(g.mutex); acked = g.scenAcked; }
+                if (acked) { g.introPending = false; Log("race %u: the other phone has the intro's settings", g.epoch); }
+                else if (now - lastIntro > std::chrono::milliseconds(250)) { lastIntro = now; SendScenario(); }
             }
             if (InRaceSectionId(OnePlayerSection(next)) && Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0) {
                 OwnScreenScenario(cfg + kMenuScenario, "race chosen");
@@ -1420,8 +1477,19 @@ void OnInputFrame(CpuContext* ctx) {
         BindGuestControllers(ctx);
         {   uint32_t cfg = 0; if (Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0) OwnScreenScenario(cfg + kMenuScenario, "race from the host"); }
         if (g.ownScreen && OnePlayerSection(section) != section) { LogShared("own screen: section %02x instead of %02x", OnePlayerSection(section), section); section = OnePlayerSection(section); }
-        SetNextSection(ctx, section);
-        g.phase = Phase::RaceComing;
+        if (section >= 0x19 && section <= 0x1D) {          // (linkSharedIntro: the host's course intro: played here too, the race comes after)
+            SetNextSection(ctx, section);
+            g.inHostIntro = true;
+            g.introEpoch = epoch;
+            LogShared("the host's course intro (section %02x): playing it here too", section);
+        } else {
+            uint32_t smNow = 0;
+            const bool there = CurrentSection() == section || (Memory::TryRead32(kSectionManagerPtr, smNow) && smNow != 0 && Memory::Read32(smNow + kSectionNext) == section);
+            if (there) { gHostSectionAt = Clock::now(); LogShared("already going to section %02x", section); }
+            else SetNextSection(ctx, section);
+            g.inHostIntro = false;
+            g.phase = Phase::RaceComing;
+        }
     }
     if (g.phase == Phase::RaceComing && RacePresent()) {
         uint32_t cfg = 0;
@@ -1500,12 +1568,35 @@ bool FramePads(PADStatus* statuses) {
 
 void MenuPads(PADStatus* statuses) {
     if (!Active() || g.phase == Phase::Synced) return;
+    {   // (linkSharedIntro) the course intro: on the guest a press skips nothing itself, it goes to the host; the host presses A in its
+        // own intro for it (and its own presses skip it as ever); the host's race then brings the guest along
+        const uint32_t sec = CurrentSection();
+        if (sec >= 0x19 && sec <= 0x1D) {
+            if (!g.host && g.inHostIntro) {
+                static uint16_t was = 0;
+                const uint16_t b = statuses[0].err == PAD_ERR_NONE ? statuses[0].button : 0;
+                constexpr uint16_t kSkip = PAD_BUTTON_A | PAD_BUTTON_B | PAD_BUTTON_START | PAD_BUTTON_X | PAD_BUTTON_Y;
+                if ((b & kSkip) && !(was & kSkip)) { Send(INTRO_SKIP, g.epoch); LogShared("the guest pressed to skip the intro: asked the host"); }
+                was = b;
+                statuses[0].button &= static_cast<uint16_t>(~kSkip);
+            } else if (g.host) {
+                bool skip; { std::lock_guard<std::mutex> lock(g.mutex); skip = Clock::now() < g.skipUntil; }
+                if (skip) {
+                    statuses[0].button |= PAD_BUTTON_A;
+                    static auto said = Clock::time_point{};
+                    if (Clock::now() - said > std::chrono::seconds(2)) { said = Clock::now(); LogShared("the guest skipped the intro: A pressed here for it"); }
+                }
+            }
+        }
+    }
     if (!g.host && !InRaceSection()) {
         // (the guest, user 2026-12-23: with no button pressed on this phone before the race, its game never registered player 1 and
         // the race said "Communication with the controller has been interrupted"; one press at the title or menus fixed it. So until
         // player 1 is on this phone's controller list, A is tapped on its controller now and then, as the player would)
         uint32_t sm = 0;
-        if (statuses[0].err == PAD_ERR_NONE && Memory::TryRead32(kSectionManagerPtr, sm) && sm != 0 && Memory::Read32(sm + kRegisteredPads + 0x04) == 0) {
+        // (23:50, user: "I don't think you need to auto click the first screen on the connecting devices anymore because the user has
+        // to click it": the player picks the license now, which registers player 1. Off: false &&)
+        if (false && statuses[0].err == PAD_ERR_NONE && Memory::TryRead32(kSectionManagerPtr, sm) && sm != 0 && Memory::Read32(sm + kRegisteredPads + 0x04) == 0) {
             static uint32_t tick = 0;
             ++tick;
             if (tick % 40 < 3) statuses[0].button |= PAD_BUTTON_A;
@@ -1585,6 +1676,7 @@ void AfterInitRace(uint32_t raceConfig) {
             for (uint32_t i = 0; i < kRing; ++i) { g.remoteFrame[i] = 0; g.peerHashFrame[i] = 0; } g.peerNewest = 0; g.peerAdvQ = 0; g.myAdvQ = 0; g.advAvg = 0;
         }
         g.hostScen = std::move(blob);
+        g.introPending = false;
         g.phase = Phase::RaceComing;
         Log("race %u set up: section %02x, %u players", g.epoch, section, race[4]);
         SendScenario();

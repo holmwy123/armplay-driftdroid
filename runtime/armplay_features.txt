@@ -162,3 +162,5 @@ linkGuestBrowseCourses
 linkGuestLicenseSkip
 linkGuestBeforeIntro
 linkSkipMainMenuPage
+linkSkipMainMenuEarly
+linkSharedIntro
