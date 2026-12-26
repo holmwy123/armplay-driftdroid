@@ -57,6 +57,7 @@ using Clock = std::chrono::steady_clock;
 // ---------------------------------------------------------------- the game's own data (PAL identities, mkw-sp symbols)
 const uint32_t kRaceManagerPtr = MKW_GADDR(809BD730);     // System::RaceManager::s_instance
 const uint32_t kRaceConfigPtr = MKW_GADDR(809BD728);      // System::RaceConfig::s_instance
+const uint32_t kInputManagerPtr = MKW_GADDR(809BD70C);    // Input::Manager::s_instance (USA 809B8F4C, read from SectionPad::SetDriftType)
 const uint32_t kSectionManagerPtr = MKW_GADDR(809C1E38);  // UI::SectionManager::s_instance
 constexpr uint32_t kRaceScenario = 0x20;                  // RaceConfig: race scenario, then the menu scenario
 constexpr uint32_t kMenuScenario = 0x20 + 0xBF0;
@@ -701,6 +702,19 @@ void DropKartArchives(CpuContext* ctx, uint32_t mask, const char* why) {
     if (dropped) LogShared("kart models dropped to load again (%s): racers %03x", why, dropped);
 }
 
+// (linkGuestDrift) player 2's controller holder on this phone gets the guest's drift choice: SectionPad::SetDriftType (PAL 8061B420,
+// USA 805eb3e4: Input::Manager holder (player) +0xC0, and its controller told)
+void SetPlayer2Drift(CpuContext* ctx, bool automatic, const char* who) {
+    if (!ctx) return;
+    const SavedRegs saved(ctx);
+    ctx->gpr[3] = 0;
+    ctx->gpr[4] = 1;
+    ctx->gpr[5] = automatic ? 1u : 0u;
+    MKW_GUEST_FUNC(8061B420)(ctx);
+    saved.Restore(ctx);
+    LogShared("player 2's drift (%s): %s", who, automatic ? "automatic" : "manual");
+}
+
 // (linkHostOnePlayer) the host chose in the 1-player menus: player 2 becomes the guest's racer, in the given settings and in both of
 // RaceConfig's (menu, race): a local player (index 1) with no screen, the guest's own pick, a controller on this phone's list (Wii
 // controller 2, inputs over the link). The counted local players stay 1 (linkOnePlayerOneLocal). (linkGuestBeforeBuild, 21:58: done
@@ -730,7 +744,7 @@ void HostGuestIntoPlayer2(CpuContext* ctx, uint32_t cfg, uint32_t scenario, cons
         Memory::Write32(pl + kPlayerType, 0);
         Memory::Write8(pl + kPlayerLocal, 1);
         Memory::Write8(pl + kPlayerScreen, 0xFF);
-        if (pick != 0xFFFFFFFFu) { Memory::Write32(pl + kPlayerCharacter, pick >> 16); Memory::Write32(pl + kPlayerVehicle, pick & 0xFFFF); }
+        if (pick != 0xFFFFFFFFu) { Memory::Write32(pl + kPlayerCharacter, pick >> 16); Memory::Write32(pl + kPlayerVehicle, pick & 0x7FFF); }
         Memory::Write8(sc + 0xB64, 0);
         for (uint32_t k = 1; k < 4; ++k) Memory::Write8(sc + 0xB64 + k, 0xFF);
     }
@@ -744,6 +758,7 @@ void HostGuestIntoPlayer2(CpuContext* ctx, uint32_t cfg, uint32_t scenario, cons
         }
     }
     BindGuestControllers(ctx);
+    if (pick != 0xFFFFFFFFu) SetPlayer2Drift(ctx, (pick & 0x8000u) != 0, "the host, the guest's choice");
     if (!was) DropKartArchives(ctx, changed, "the host, player 2 is the guest");
     if (!was || std::strcmp(when, "set-up") == 0)
         LogShared("1-player menus (%s): player 2 is the guest (%s), 1 local player counted, 1 screen", when, pick != 0xFFFFFFFFu ? "its own pick" : "no pick yet: the computer's character");
@@ -858,7 +873,11 @@ void SetNextSection(CpuContext* ctx, uint32_t section) {
     MKW_GUEST_FUNC(80635AC8)(ctx);
     saved.Restore(ctx);
     gHostSectionAt = Clock::now();
-    if (g.ownScreen) DropKartArchives(ctx, 0xFFF, "the guest, the host's racers");
+    if (g.ownScreen) {
+        DropKartArchives(ctx, 0xFFF, "the guest, the host's racers");
+        uint32_t im = 0;          // (linkGuestDrift: this phone's own choice was made as player 1; in the race it is player 2)
+        if (Memory::TryRead32(kInputManagerPtr, im) && im != 0) SetPlayer2Drift(ctx, Memory::Read16(im + 4 + 0xC0) != 0, "the guest, its own choice");
+    }
     LogShared("going to section %02x", section);
 }
 
@@ -1131,11 +1150,15 @@ void OnInputFrame(CpuContext* ctx) {
             if (Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0) {
                 const uint32_t pl = cfg + kMenuScenario + kScenarioPlayers;
                 const uint32_t c = Memory::Read32(pl + kPlayerCharacter), v = Memory::Read32(pl + kPlayerVehicle);
-                const uint32_t both = (c << 16) | (v & 0xFFFF);
+                // (linkGuestDrift, 23:01: the guest's drift choice never reached the host: it rides in the pick's bit 15, from this
+                // phone's player 1 controller holder (Input::Manager + 4, +0xC0: RealControllerHolder::SetDriftType's value, 0 manual))
+                uint32_t im = 0;
+                const uint32_t drift = Memory::TryRead32(kInputManagerPtr, im) && im != 0 && Memory::Read16(im + 4 + 0xC0) != 0 ? 0x8000u : 0u;
+                const uint32_t both = (c << 16) | (v & 0x7FFF) | drift;
                 if (firstSeen == 0xFFFFFFFEu) firstSeen = both;
                 if (both != firstSeen && c < 0x18 && v < 0x24 && Memory::Read32(pl + kPlayerType) == 0 && both != g.pick) {
                     g.pick = both;
-                    LogShared("the guest picked character %u, vehicle %u", c, v);
+                    LogShared("the guest picked character %u, vehicle %u, %s drift", c, v, drift ? "automatic" : "manual");
                     SendHello();
                 }
             }
@@ -1439,10 +1462,10 @@ void BeforeInitRace(uint32_t raceConfig) {
     { std::lock_guard<std::mutex> lock(g.mutex); pick = g.peerPick; }
     if (pick != 0xFFFFFFFFu) {
         const uint32_t pl = raceConfig + kMenuScenario + kScenarioPlayers + kPlayerSize * 1;
-        if (Memory::Read32(pl + kPlayerType) == 0 && (Memory::Read32(pl + kPlayerCharacter) != (pick >> 16) || Memory::Read32(pl + kPlayerVehicle) != (pick & 0xFFFF))) {
+        if (Memory::Read32(pl + kPlayerType) == 0 && (Memory::Read32(pl + kPlayerCharacter) != (pick >> 16) || Memory::Read32(pl + kPlayerVehicle) != (pick & 0x7FFF))) {
             Memory::Write32(pl + kPlayerCharacter, pick >> 16);
-            Memory::Write32(pl + kPlayerVehicle, pick & 0xFFFF);
-            LogShared("player 2 races as the guest's pick: character %u, vehicle %u", pick >> 16, pick & 0xFFFF);
+            Memory::Write32(pl + kPlayerVehicle, pick & 0x7FFF);
+            LogShared("player 2 races as the guest's pick: character %u, vehicle %u", pick >> 16, pick & 0x7FFF);
         }
     }
 }
