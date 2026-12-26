@@ -148,3 +148,6 @@ linkGuestStraightToCharacters
 linkGuestNoOwnStart
 linkGuestVsPage
 linkSkipMainMenu
+linkGuestNoCups
+linkKartArchiveReload
+linkNoTwins

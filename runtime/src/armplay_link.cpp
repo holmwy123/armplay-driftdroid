@@ -672,6 +672,35 @@ bool OwnScreenScenario(uint32_t scenario, const char* when) {
 // (player +0xD) and the screens their players (+0xB64), calls initRng, and writes the counts to the scenario right after it returns
 // (2026-12-23: a change made before that was always written back to 2 screens). So here, inside that call, the screen count on its
 // stack becomes 1, the one screen shows this phone's player, and the other local player has no screen.
+// (linkKartArchiveReload, 22:19: the host showed Daisy floating above a bike for the guest's Yoshi, and a second Yoshi: the kart and
+// driver models are loaded per racer slot while the menus run (ArchiveMgr::LoadKartArchive(playerId), USA 8053b900: it keeps a slot's
+// archive once loaded), so slot 2 kept the computer's Daisy and bike, and a computer already given Yoshi stayed Yoshi. The slots
+// changed are dropped (ArchiveMgr::Unmount(holder)) so the race loads them again from the settings)
+const uint32_t kArchiveMgrPtr = MKW_GADDR(809BD738);
+void DropKartArchives(CpuContext* ctx, uint32_t mask, const char* why) {
+    uint32_t am = 0;
+    if (!ctx || !Memory::TryRead32(kArchiveMgrPtr, am) || am == 0) return;
+    const SavedRegs saved(ctx);
+    uint32_t dropped = 0;
+    for (uint32_t p = 0; p < 12; ++p) {
+        if (!(mask & (1u << p))) continue;
+        for (const uint32_t off : {0x08u, 0x158u}) {
+            const uint32_t holder = am + off + p * 0x1C;
+            ctx->gpr[3] = holder;
+            MKW_GUEST_FUNC(8052A800)(ctx);          // ArchivesHolder::HasArchives
+            const bool has = ctx->gpr[3] != 0;
+            saved.Restore(ctx);
+            if (!has) continue;
+            ctx->gpr[3] = am;
+            ctx->gpr[4] = holder;
+            MKW_GUEST_FUNC(805411E4)(ctx);          // ArchiveMgr::Unmount(holder)
+            saved.Restore(ctx);
+            dropped |= 1u << p;
+        }
+    }
+    if (dropped) LogShared("kart models dropped to load again (%s): racers %03x", why, dropped);
+}
+
 // (linkHostOnePlayer) the host chose in the 1-player menus: player 2 becomes the guest's racer, in the given settings and in both of
 // RaceConfig's (menu, race): a local player (index 1) with no screen, the guest's own pick, a controller on this phone's list (Wii
 // controller 2, inputs over the link). The counted local players stay 1 (linkOnePlayerOneLocal). (linkGuestBeforeBuild, 21:58: done
@@ -681,6 +710,21 @@ void HostGuestIntoPlayer2(CpuContext* ctx, uint32_t cfg, uint32_t scenario, cons
     uint32_t pick;
     { std::lock_guard<std::mutex> lock(g.mutex); pick = g.peerPick; }
     const bool was = Memory::Read32(cfg + kMenuScenario + kScenarioPlayers + kPlayerSize + kPlayerType) == 0;
+    // (linkNoTwins: a computer racer given the guest's character before the guest was put in gets player 2's old one instead)
+    uint32_t changed = 1u << 1;
+    if (!was && pick != 0xFFFFFFFFu) {
+        const uint32_t base = scenario + kScenarioPlayers;
+        const uint32_t oldC = Memory::Read32(base + kPlayerSize + kPlayerCharacter), oldV = Memory::Read32(base + kPlayerSize + kPlayerVehicle);
+        for (uint32_t i = 2; i < 12; ++i) {
+            if (Memory::Read32(base + i * kPlayerSize + kPlayerCharacter) != (pick >> 16)) continue;
+            for (const uint32_t sc : {scenario, cfg + kRaceScenario, cfg + kMenuScenario}) {
+                Memory::Write32(sc + kScenarioPlayers + i * kPlayerSize + kPlayerCharacter, oldC);
+                Memory::Write32(sc + kScenarioPlayers + i * kPlayerSize + kPlayerVehicle, oldV);
+            }
+            changed |= 1u << i;
+            LogShared("racer %u had the guest's character: given %u, vehicle %u instead", i + 1, oldC, oldV);
+        }
+    }
     for (const uint32_t sc : {scenario, cfg + kRaceScenario, cfg + kMenuScenario}) {
         const uint32_t pl = sc + kScenarioPlayers + kPlayerSize * 1;
         Memory::Write32(pl + kPlayerType, 0);
@@ -700,6 +744,7 @@ void HostGuestIntoPlayer2(CpuContext* ctx, uint32_t cfg, uint32_t scenario, cons
         }
     }
     BindGuestControllers(ctx);
+    if (!was) DropKartArchives(ctx, changed, "the host, player 2 is the guest");
     if (!was || std::strcmp(when, "set-up") == 0)
         LogShared("1-player menus (%s): player 2 is the guest (%s), 1 local player counted, 1 screen", when, pick != 0xFFFFFFFFu ? "its own pick" : "no pick yet: the computer's character");
 }
@@ -813,6 +858,7 @@ void SetNextSection(CpuContext* ctx, uint32_t section) {
     MKW_GUEST_FUNC(80635AC8)(ctx);
     saved.Restore(ctx);
     gHostSectionAt = Clock::now();
+    if (g.ownScreen) DropKartArchives(ctx, 0xFFF, "the guest, the host's racers");
     LogShared("going to section %02x", section);
 }
 
@@ -1117,14 +1163,15 @@ void OnInputFrame(CpuContext* ctx) {
             } else if (!g.host && curId == 0x48 && next == curId && cur != 0 && Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0) {
                 static auto lastSkip = Clock::time_point{};
                 const uint32_t modePage = Memory::Read32(cur + 0x08 + 0x69 * 4);
-                if (modePage != 0 && Clock::now() - lastSkip > std::chrono::milliseconds(1500)) {
+                const uint32_t cupPage = Memory::Read32(cur + 0x08 + 0x6E * 4);
+                if ((modePage != 0 || cupPage != 0) && Clock::now() - lastSkip > std::chrono::milliseconds(1500)) {
                     const SavedRegs saved(ctx);
                     const PPC_FPR f1 = ctx->fpr[1];
                     ctx->gpr[3] = cur;
                     MKW_GUEST_FUNC(80622EA0)(ctx);          // Section::GetTopLayerPage
                     const uint32_t top = ctx->gpr[3];
                     saved.Restore(ctx);
-                    if (top == modePage) {
+                    if (top != 0 && top == modePage) {
                         lastSkip = Clock::now();
                         uint32_t gc = 0;
                         if (Memory::TryRead32(sm + 0x98, gc) && gc != 0) Memory::Write32(gc + 0x74, 2);
@@ -1141,6 +1188,17 @@ void OnInputFrame(CpuContext* ctx) {
                         saved.Restore(ctx);
                         ctx->fpr[1] = f1;
                         LogShared("the guest skips the mode select: VS, straight to the character select");
+                    } else if (top != 0 && top == cupPage) {
+                        // (linkGuestNoCups, 22:18: picking a track sent the guest back to the character select and it lost its place;
+                        // the cup select page goes straight back to the drift select, so confirming the kart does nothing)
+                        lastSkip = Clock::now();
+                        ctx->gpr[3] = cupPage;
+                        ctx->gpr[4] = 0x6D;
+                        ctx->fpr[1].d = 0.0;
+                        MKW_GUEST_FUNC(80837830)(ctx);      // Pages::Menu::LoadPrevPageWithDelayById(page, drift select, 0)
+                        saved.Restore(ctx);
+                        ctx->fpr[1] = f1;
+                        LogShared("the guest's cup select: back to the drift select (the host picks the track)");
                     }
                 }
             }
