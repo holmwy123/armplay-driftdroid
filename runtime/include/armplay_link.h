@@ -1,6 +1,6 @@
 #pragma once
 
-// ArmPlay "Link race": two phones run the same Mario Kart Wii race in step (lockstep on the race's frames).
+// ArmPlay "Link race": 2 to 4 phones run the same Mario Kart Wii race in step (lockstep on the race's frames).
 // Inert unless ArmPlay starts the game with ARMPLAY_LINK_ROLE set (see armplay_link.cpp for the variables).
 // Design notes: the project doc claude/armplay-mkwii-link-race.md.
 
@@ -13,7 +13,7 @@ namespace ArmLink {
 
 bool Active();   // ArmPlay asked for a link (this phone is the host or the guest)
 bool IsHost();
-int Me();        // this phone's player channel: 0 host, 1 guest
+int Me();        // this phone's player in the race (its channel): 0 the host, 1.. the guests (linkMultiPhone)
 bool Synced();   // a race is running in step right now
 
 // The local phone's own controllers, read the normal way (pad.cpp registers it): chan 0 is this phone's player.

@@ -23,9 +23,12 @@ extern "C" void Racedata_GetHudSlotId_HLE_80531f18(CpuContext* ctx)
     const uint32_t player = ctx->gpr[4];
     int32_t slot = static_cast<int8_t>(Memory::Read8(racedata + player * 0xF0u + 0x2Du));
     if (slot < 0 && ctx->lr == MKW_GADDR(807F638C) && ArmLink::Active()) {          // (CtrlRaceResult::Fill+0x3A0 only)
-        slot = 1;
+        // (linkMultiPhone, 2026-12-26: players 3 and 4 too: each human's row takes its own player's colour, from its local index
+        // (player +6: racedata +0x2E, beside the screen +0x2D); anything else the second player's, as before)
+        const int8_t local = static_cast<int8_t>(Memory::Read8(racedata + player * 0xF0u + 0x2Eu));
+        slot = local >= 1 && local <= 3 ? local : 1;
         static int said = 0;
-        if (said++ < 4) RT_LOG(RT_TAG_RUNTIME) << "link race results: player " << (player + 1) << " has no screen, its row takes the second player's colour" << std::endl;
+        if (said++ < 4) RT_LOG(RT_TAG_RUNTIME) << "link race results: player " << (player + 1) << " has no screen, its row takes a human player's colour" << std::endl;
     }
     ctx->gpr[3] = static_cast<uint32_t>(slot);
 }
