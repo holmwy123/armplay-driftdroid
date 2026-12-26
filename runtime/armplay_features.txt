@@ -177,3 +177,4 @@ linkMultiPhone
 armplayMidnightEsrb
 armplayFetchFallback
 armplayMidnightBootHooks
+armplayWfcOptional

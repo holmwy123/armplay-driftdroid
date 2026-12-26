@@ -335,6 +335,7 @@ byte[] LoadBinaryInput(string spec, string outDir, string downloadFileName)
         // build stopped (an unhandled TaskCanceledException). Now: three tries of 40 s each, then the last copy fetched before
         // (whatever spec it came from) rather than stopping; only with no copy at all does it fail, as an HttpRequestException
         Console.Error.WriteLine($"[translator] fetching {uri}");
+        var keptCopy = Path.Combine(root, "cache", "translate-mod-inputs", downloadFileName);
         using var client = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(40) };
         Exception? lastError = null;
         for (var attempt = 1; attempt <= 3; attempt++)
@@ -344,6 +345,8 @@ byte[] LoadBinaryInput(string spec, string outDir, string downloadFileName)
                 var bytes = client.GetByteArrayAsync(uri).GetAwaiter().GetResult();
                 File.WriteAllBytes(downloadPath, bytes);
                 File.WriteAllText(downloadPath + ".source", spec);
+                // (armplayWfcOptional) a copy kept outside the mod's output folder too, which a later build's output doesn't replace
+                try { Directory.CreateDirectory(Path.GetDirectoryName(keptCopy)!); File.WriteAllBytes(keptCopy, bytes); } catch (IOException) { }
                 return bytes;
             }
             catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or TaskCanceledException or IOException)
@@ -352,7 +355,7 @@ byte[] LoadBinaryInput(string spec, string outDir, string downloadFileName)
                 Console.Error.WriteLine($"[translator] fetch {attempt} of 3 failed: {ex.Message}");
             }
         }
-        foreach (var stale in new[] { downloadPath, string.IsNullOrWhiteSpace(translateModInputCacheDirectory) ? null : Path.Combine(translateModInputCacheDirectory, downloadFileName) })
+        foreach (var stale in new[] { downloadPath, string.IsNullOrWhiteSpace(translateModInputCacheDirectory) ? null : Path.Combine(translateModInputCacheDirectory, downloadFileName), keptCopy })
         {
             if (stale is not null && File.Exists(stale) && new FileInfo(stale).Length > 0)
             {
@@ -1826,9 +1829,15 @@ int RunTranslateModCore(string[] argsTail, string? outputDirectoryOverride)
         }
         catch (Exception ex) when (ex is IOException or System.Net.Http.HttpRequestException or UnauthorizedAccessException)
         {
-            Console.Error.WriteLine($"Failed to read Retro WFC payload '{retroWfcPayloadSpec}': {ex.Message}");
-            return 1;
+            // ArmPlay (2026-12-26, armplayWfcOptional): the Retro WFC server (nas.play.rwfc.net) didn't answer and there was no copy
+            // from before, so every mod's build stopped. Retro Rewind is built without its online part instead (offline races,
+            // Time Trials and Midnight's packs work; going online in Retro Rewind won't until a build that reaches the server)
+            Console.Error.WriteLine($"[translator] Warning: couldn't read the Retro WFC payload '{retroWfcPayloadSpec}' ({ex.Message}): " +
+                "built without Retro Rewind's online play this time.");
+            payloadImage = Array.Empty<byte>();
         }
+        if (payloadImage.Length > 0)
+        {
 
         var helperModuleOffset = AlignUp(checked(selected.CodeSize + selected.BssSize), 0x20u);
         try
@@ -1847,6 +1856,8 @@ int RunTranslateModCore(string[] argsTail, string? outputDirectoryOverride)
         }
 
         retroWfcLoweringPlan = retroWfcPayload.LoweringPlan;
+        }
+        if (retroWfcLoweringPlan is not null)
         Console.WriteLine($"[translator] Retro WFC shared payload validated: {retroWfcLoweringPlan.StaticBytePatches.Count:N0} static byte patch(es), {retroWfcLoweringPlan.ExecutableHooks.Count:N0} executable hook(s), {retroWfcLoweringPlan.StaticPointers.Count:N0} static pointer(s).");
     }
 
