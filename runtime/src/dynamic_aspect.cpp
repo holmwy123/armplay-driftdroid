@@ -24,6 +24,17 @@ extern "C" int g_gxFrameCount;
 namespace {
 
 bool g_widescreenConfigured = false;
+// (armplayFold43Wide, 22:49: the Fold played the 4:3 picture with black bands left and right) the game runs its 4:3 picture on a
+// narrow screen while widescreen is on, and that picture is made wider to the screen: the 4:3 canvas record grows from 608 units by
+// the screen's shape against 4:3, and everything that widens past the frame does so from the 4:3 frame. g_widescreenConfigured stays the
+// game's own mode (16:9 or not); Extending() is "the picture is made wider than its frame"
+bool g_armplayExtend43 = false;
+bool Extending() { return g_widescreenConfigured || g_armplayExtend43; }
+uint32_t ArmPlayWidth43(uint32_t surfaceWidth, uint32_t surfaceHeight) {
+    const float aspect = MkwDynamicAspect::SurfaceAspect(surfaceWidth, surfaceHeight);
+    const float scaled = 608.0f * std::max(1.0f, aspect / (4.0f / 3.0f));
+    return std::clamp<uint32_t>(static_cast<uint32_t>(std::lround(scaled / 4.0f)) * 4u, 4u, 0xFFFCu);
+}
 // ArmPlay: a screen not much wider than 4:3 (a folding phone's inner screen, about 1.1:1) plays the game's own 4:3 picture even with
 // widescreen on: the 16:9 picture stretched up for it got some menus and HUD wrong (user, 2026-12-23, Z Fold 8). Widescreen comes back by
 // itself when the screen gets wide again (the phone folded / turned). The player's widescreen setting is kept; SCGetAspectRatio asks here
@@ -165,6 +176,7 @@ void ApplyEggScreenRecords(uint32_t surfaceWidth, uint32_t surfaceHeight) {
     using namespace MkwDynamicAspect;
     const uint32_t width43 =
         g_widescreenConfigured ? EggRecordWidth(kEggRecordWidth43, surfaceWidth, surfaceHeight)
+        : g_armplayExtend43    ? ArmPlayWidth43(surfaceWidth, surfaceHeight)
                                : kEggRecordWidth43;
     const uint32_t width169 =
         g_widescreenConfigured ? EggRecordWidth(kEggRecordWidth169, surfaceWidth, surfaceHeight)
@@ -262,7 +274,7 @@ void UpdateMkwDynamicAspectSurface(uint32_t surfaceWidth, uint32_t surfaceHeight
             RequestMkwAspectMode(wantWide);
         }
     }
-    if (!g_widescreenConfigured || surfaceWidth == 0 || surfaceHeight == 0) {
+    if (!Extending() || surfaceWidth == 0 || surfaceHeight == 0) {
         return;
     }
     AuroraSetViewportPolicy(AURORA_VIEWPORT_STRETCH);
@@ -273,10 +285,11 @@ void ConfigureMkwDynamicAspect(bool widescreen, uint32_t surfaceWidth, uint32_t 
     if (widescreen && ArmPlayNarrowSurface(surfaceWidth, surfaceHeight)) { widescreen = false; g_armplayNarrow.store(true, std::memory_order_release); }
     else if (widescreen) g_armplayNarrow.store(false, std::memory_order_release);
     g_widescreenConfigured = widescreen;
-    g_dynamicAspectRatioEnabled = widescreen;
+    g_armplayExtend43 = !widescreen && g_armplayNarrow.load(std::memory_order_acquire) && RuntimeConfigFile::WidescreenEnabled(true);
+    g_dynamicAspectRatioEnabled = Extending();
     g_lastEggWidth43 = 0;
     g_lastEggWidth169 = 0;
-    if (widescreen) {
+    if (Extending()) {
         VIUnlockAspectRatio();
         ApplyEggScreenRecords(surfaceWidth, surfaceHeight);
         return;
@@ -393,8 +406,14 @@ extern "C" void ControlLoader_LoadVariant_HLE_805c33a8(CpuContext* ctx)
         uint32_t surfaceWidth = 0;
         uint32_t surfaceHeight = 0;
         AuroraGetSurfaceSize(&surfaceWidth, &surfaceHeight);
-        const uint32_t frameW = widescreen ? MkwDynamicAspect::kEggRecordWidth169 : MkwDynamicAspect::kEggRecordWidth43;          // (armplayFold43)
-        wide = static_cast<float>(MkwDynamicAspect::EggRecordWidth(frameW, surfaceWidth, surfaceHeight)) / static_cast<float>(frameW);
+        wide = static_cast<float>(MkwDynamicAspect::EggRecordWidth(
+                   MkwDynamicAspect::kEggRecordWidth169, surfaceWidth, surfaceHeight)) /
+               static_cast<float>(MkwDynamicAspect::kEggRecordWidth169);
+    } else if (g_armplayExtend43) {          // (armplayFold43Wide: the 4:3 picture made wider)
+        uint32_t surfaceWidth = 0;
+        uint32_t surfaceHeight = 0;
+        AuroraGetSurfaceSize(&surfaceWidth, &surfaceHeight);
+        wide = static_cast<float>(ArmPlayWidth43(surfaceWidth, surfaceHeight)) / static_cast<float>(MkwDynamicAspect::kEggRecordWidth43);
     }
     // RaceConfig's race scenario holds the number of screens (HUDs) at +0x29.
     const uint32_t raceConfig = Memory::Read32(MKW_GADDR(809BD728));
@@ -584,7 +603,7 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
     // ArmPlay 2026-12-15)
     // (its "line" pane, the menus' see-through horizontal stripes over the title picture, is the exception: it carries on to the
     // edges as in the plain game, over the title screen's added panels too, user 2026-12-15: they stopped at the 16:9 frame)
-    if (!g_widescreenConfigured || g_armplayProjOrtho == 0 ||
+    if (!Extending() || g_armplayProjOrtho == 0 ||
         (RuntimeProduct::IsRetroRewind() && !(Memory::Read32(pic + 0xBC) == 0x6C696E65u /* "line" */ && Memory::Read8(pic + 0xC0) == 0 &&
                                                Memory::ReadFloat32(pic + 0x4C) >= 800.0f))) {          // (the whole-screen one only)
         return widen;
@@ -1003,7 +1022,7 @@ void PutPictureBack(uint32_t pic, const EdgeWiden& widen) {
 // 1: title_top (the picture's top 140 rows), 2: title_bottom (its other 316), 0: something else. Checked by the texture itself
 // (size, format and a few texels), so another Retro Rewind version's picture is left alone
 int ArmPlayRrTitlePart(uint32_t pic) {
-    if (!RuntimeProduct::IsRetroRewind() || !g_widescreenConfigured) return 0;
+    if (!RuntimeProduct::IsRetroRewind() || !Extending()) return 0;
     const uint32_t material = Memory::Read32(pic + 0x28);
     const uint32_t texInfo = material != 0 ? Memory::Read32(material + 0x40) : 0;
     if (texInfo == 0) return 0;

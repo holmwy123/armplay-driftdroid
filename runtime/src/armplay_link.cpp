@@ -1161,14 +1161,19 @@ void OnInputFrame(CpuContext* ctx) {
             if (next != curId && next == 0x41) {
                 Memory::Write32(sm + kSectionNext, 0x48);
                 LogShared("straight to the Single Player menus (section 48 instead of the main menu)");
-            } else if (!g.host && next != curId && InRaceSectionId(next) && Clock::now() - gHostSectionAt > std::chrono::seconds(10)) {
+            } else if (!g.host && curId == 0x48 && next != curId && next >= 0x19 && next <= 0x2B && Clock::now() - gHostSectionAt > std::chrono::seconds(10)) {
+                // (linkGuestNoOwnStart2, 22:49: the guest got past the cup select to the course and into section 1A (the race's
+                // course intro) before the race; sent back from there to the menus it crashed. Now caught while still in the menus,
+                // 19-2B: the course intros and the races)
                 Memory::Write32(sm + kSectionNext, 0x48);
                 LogShared("the guest's own menus started a race (section %02x): back to the character select, the host starts races", next);
             } else if (!g.host && curId == 0x48 && cur != 0 && Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0) {          // (any next: it needn't read 48 once there)
                 static auto lastSkip = Clock::time_point{};
                 const uint32_t modePage = Memory::Read32(cur + 0x08 + 0x69 * 4);
                 const uint32_t cupPage = Memory::Read32(cur + 0x08 + 0x6E * 4);
-                if ((modePage != 0 || cupPage != 0) && Clock::now() - lastSkip > std::chrono::milliseconds(1500)) {
+                const uint32_t coursePage = Memory::Read32(cur + 0x08 + 0x6F * 4);
+                static auto lastBounce = Clock::time_point{};
+                if ((modePage != 0 || cupPage != 0) && Clock::now() - lastSkip > std::chrono::milliseconds(1500) && Clock::now() - lastBounce > std::chrono::milliseconds(300)) {
                     const SavedRegs saved(ctx);
                     const PPC_FPR f1 = ctx->fpr[1];
                     ctx->gpr[3] = cur;
@@ -1192,11 +1197,12 @@ void OnInputFrame(CpuContext* ctx) {
                         saved.Restore(ctx);
                         ctx->fpr[1] = f1;
                         LogShared("the guest skips the mode select: VS, straight to the character select");
-                    } else if (top != 0 && top == cupPage) {
+                    } else if (top != 0 && (top == cupPage || (coursePage != 0 && top == coursePage))) {
                         // (linkGuestNoCups, 22:18: picking a track sent the guest back to the character select and it lost its place;
                         // the cup select page goes straight back to the drift select, so confirming the kart does nothing)
-                        lastSkip = Clock::now();
-                        ctx->gpr[3] = cupPage;
+                        // (linkGuestNoCups2: looked at every frame, not every 1.5 s: tapping through the cups reached a course)
+                        lastBounce = Clock::now();
+                        ctx->gpr[3] = top;
                         ctx->gpr[4] = 0x6D;
                         ctx->fpr[1].d = 0.0;
                         MKW_GUEST_FUNC(80837830)(ctx);      // Pages::Menu::LoadPrevPageWithDelayById(page, drift select, 0)
