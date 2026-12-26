@@ -1378,6 +1378,19 @@ void RunSyncedFrame() {
         }
     }
     if (g.me >= 0 && g.me < kMaxRacePhones) inputs[g.me] = mine;
+    {   // (linkStaticRandomFrame, 2026-12-26: three phones in step, every kart in the same place, but the race's second Random (the
+        // "static" one) differed on every phone from the first check on: it is also used by what each phone draws (each shows its own
+        // player), so it is drawn from a different number of times. At the finish the racers not yet home got their times from it:
+        // the host had a racer 8th that both guests had 9th. It now starts every frame with the same seed on every phone, so the
+        // race's own logic, which runs first in a frame, draws the same numbers everywhere)
+        uint32_t race = 0, sta = 0;
+        if (Memory::TryRead32(kRaceManagerPtr, race) && race != 0 && Memory::TryRead32(race + kRaceStaticRandom, sta) && sta != 0 && Memory::Contains(sta, kRandomSize)) {
+            uint64_t z = g.baseTime + 0x9E3779B97F4A7C15ull * (static_cast<uint64_t>(g.frame) + 7);
+            z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull; z = (z ^ (z >> 27)) * 0x94D049BB133111EBull; z ^= z >> 31;
+            Memory::Write32(sta + 8, uint32_t(z >> 32)); Memory::Write32(sta + 12, uint32_t(z));
+            Memory::Write32(sta + 16, uint32_t(z >> 32)); Memory::Write32(sta + 20, uint32_t(z));
+        }
+    }
     // the frame's pads: chan n player n (the host's player 0), the chans past the race's phones nobody
     // (linkOwnScreenGuestFirst, undone 2026-12-24: was "const bool mineFirst = g.host || g.ownScreen;"; linkMultiPhone: no swap at all)
     for (auto& s : g.framePads) { s = PADStatus{}; s.err = PAD_ERR_NO_CONTROLLER; }

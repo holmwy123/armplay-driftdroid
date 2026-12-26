@@ -198,3 +198,4 @@ armplayLinkMultiOwnScreen
 armplayLinkNextRaceInStep
 armplayLinkNextRaceMeet
 armplayLinkDropOut
+armplayLinkStaticRandomFrame
