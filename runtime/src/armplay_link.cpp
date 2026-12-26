@@ -1344,13 +1344,14 @@ void RunSyncedFrame() {
             for (int x = 1; x < kMaxPhones; ++x) if ((g.mask & (1u << x)) && g.seatBye[x] && g.dropAt[x] == 0 && !have(x)) { g.dropAt[x] = f + 1; Log("seat %d said bye: out of the race from frame %u", x + 1, f); }
         }
         const auto all = [have] { for (int x = 0; x < kMaxPhones; ++x) if (x != g.seat && (g.mask & (1u << x)) && !have(x)) return false; return true; };
-        bool got = WaitFor([moved, all] { return moved() || all(); }, g.host ? 2500 : 6000, [] { SendInputs(); if (g.host) SendDrops(); }, 16);
+        bool got = WaitFor([moved, all] { return moved() || all(); }, g.host ? 8000 : 12000,          // (linkDropOutSlower: 2.5 s dropped a guest that only hitched at the start)
+                            [] { SendInputs(); if (g.host) SendDrops(); }, 16);
         if (moved()) { LogShared("the host went on (to the next race, or left) at this phone's frame %u: this race ends here", g.frame); EndRace("the host went on"); return; }
         if (!got && g.host) {
             std::string who;
             {   std::lock_guard<std::mutex> lock(g.mutex);
                 for (int x = 1; x < kMaxPhones; ++x) if ((g.mask & (1u << x)) && !have(x)) { g.dropAt[x] = f + 1; char w[16]; std::snprintf(w, sizeof(w), " %d", x + 1); who += w; } }
-            LogShared("seat(s)%s silent for 2.5 s: out of the race from frame %u, their racers do nothing; the others race on", who.c_str(), f);
+            LogShared("seat(s)%s silent for 8 s: out of the race from frame %u, their racers do nothing; the others race on", who.c_str(), f);
             SendDrops();
             got = true;
         }
@@ -1954,6 +1955,35 @@ void HostRaceSeeds(uint32_t scenario, uint32_t& seed1, uint32_t& seed2) {
         return;
     }
     const bool fromIntro = g.inHostIntro && forRace && g.appliedEpoch == g.introEpoch;          // (linkIntroSeeds: the guest's race came first)
+    // (linkGuestWaitsForRace, 2026-12-26 Grand Prix test: after each race's intro one guest built the next race before the host's settings
+    // for it had come, from its own (seeds, the cup's standings): out of step from frame 0, a different guest each race. A guest of a
+    // linked session that builds a race with no settings from the host for it waits for them here (15 s at most), inside the game's
+    // player set-up, and builds the race from them: the host's settings in place of its own, this phone's screen and counts kept)
+    if (forRace && g.phase != Phase::RaceComing && !fromIntro && g.syncEpoch != 0 && g.havePeer.load() && g.seat != kNoSeat) {
+        const auto t0 = Clock::now();
+        const bool came = WaitFor([] { std::lock_guard<std::mutex> lock(g.mutex); return g.scenComplete && g.epoch != g.syncEpoch && g.epoch != g.appliedEpoch; },
+                                  15000, [] { SendHello(); }, 250);
+        std::vector<uint8_t> scen;
+        if (came) { std::lock_guard<std::mutex> lock(g.mutex); scen = g.scen; if (scen.size() >= kBlobBase + 4) { uint32_t m; std::memcpy(&m, scen.data() + kBlobBase, 4); SetMask(m); } }
+        if (came && scen.size() >= 4 + kRegisteredPadsSize + kScenarioSize * 2) {
+            const bool raceCopy = scenario == cfg + kRaceScenario;
+            uint8_t* mine = Memory::GetPointer(scenario, kScenarioSize);
+            uint8_t keep5 = mine[5], keep6 = mine[6], shown[4], screenOf[12], localOf[12]; uint32_t ghost = 0;
+            std::memcpy(shown, mine + 0xB64, 4); std::memcpy(&ghost, mine + kScenarioGhostBuffer, 4);
+            for (uint32_t i = 0; i < 12; ++i) { screenOf[i] = mine[kScenarioPlayers + i * kPlayerSize + kPlayerScreen]; localOf[i] = mine[kScenarioPlayers + i * kPlayerSize + kPlayerLocal]; }
+            std::memcpy(mine, scen.data() + 4 + kRegisteredPadsSize + (raceCopy ? kScenarioSize : 0), kScenarioSize);
+            mine[5] = keep5; mine[6] = keep6; std::memcpy(mine + 0xB64, shown, 4); std::memcpy(mine + kScenarioGhostBuffer, &ghost, 4);
+            for (uint32_t i = 0; i < 12; ++i) { mine[kScenarioPlayers + i * kPlayerSize + kPlayerScreen] = screenOf[i]; mine[kScenarioPlayers + i * kPlayerSize + kPlayerLocal] = localOf[i]; }
+            const uint8_t* hb = scen.data() + 4 + kRegisteredPadsSize + kScenarioSize + 0xB74;
+            const uint32_t mine1 = seed1, mine2 = seed2;
+            seed1 = (uint32_t(hb[0]) << 24) | (uint32_t(hb[1]) << 16) | (uint32_t(hb[2]) << 8) | hb[3];
+            seed2 = (uint32_t(hb[4]) << 24) | (uint32_t(hb[5]) << 16) | (uint32_t(hb[6]) << 8) | hb[7];
+            LogShared("this phone's next race was coming before the host's settings: waited %lld ms for them; built from them, seeds %08x %08x in place of %08x %08x",
+                      static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - t0).count()), seed1, seed2, mine1, mine2);
+            return;
+        }
+        LogShared("this phone's next race: the host's settings didn't come in 15 s: its own");
+    }
     if (g.phase != Phase::RaceComing && !fromIntro) { Log("race seeds: this phone's own (%08x %08x): no race from the host coming", seed1, seed2); return; }
     uint8_t b[8];
     uint8_t d0[12][4];   // each player's +0xD0 in the host's race (2026-12-23: ffffffff on the Fold, 00000002 on the host, players 1-2)
