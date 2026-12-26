@@ -758,7 +758,7 @@ void HostGuestIntoPlayer2(CpuContext* ctx, uint32_t cfg, uint32_t scenario, cons
         }
     }
     BindGuestControllers(ctx);
-    if (pick != 0xFFFFFFFFu) SetPlayer2Drift(ctx, (pick & 0x8000u) != 0, "the host, the guest's choice");
+    if (pick != 0xFFFFFFFFu && (!was || std::strcmp(when, "set-up") == 0)) SetPlayer2Drift(ctx, (pick & 0x8000u) != 0, "the host, the guest's choice");
     if (!was) DropKartArchives(ctx, changed, "the host, player 2 is the guest");
     if (!was || std::strcmp(when, "set-up") == 0)
         LogShared("1-player menus (%s): player 2 is the guest (%s), 1 local player counted, 1 screen", when, pick != 0xFFFFFFFFu ? "its own pick" : "no pick yet: the computer's character");
@@ -1186,6 +1186,33 @@ void OnInputFrame(CpuContext* ctx) {
             // with the VS settings put back whenever its character select set them otherwise (CharacterSelect::OnInit writes the game
             // mode: in 49 it was Time Trial, 22:15). Its mode select (48) is never reached: 48 and the main menu go to 49)
             const bool guestMenus = curId == 0x48 || curId == 0x49;
+            // (linkGuestLicenseSkip, 23:33, user: the Fold "still makes you click on the main menu screen that you're player 1": the
+            // license select (page 65). On the guest it presses the first license itself, as its button does
+            // (Pages::LicenseSelect::OnLicenseButtonClick, PAL 805EB7A0, USA 80632a78: the license from the button's +0x240, 1-4); the
+            // buttons are the page's array at +0x468, 0x254 each (Pages::LicenseSelect::__ct). Only a first button that reads license 1)
+            if (!g.host && cur != 0 && next == 0xFFFFFFFFu) {
+                static auto lastLook = Clock::time_point{};
+                static auto lastPress = Clock::time_point{};
+                const uint32_t licPage = Memory::Read32(cur + 0x08 + 0x65 * 4);
+                if (licPage != 0 && Clock::now() - lastLook > std::chrono::milliseconds(200) && Clock::now() - lastPress > std::chrono::seconds(3)) {
+                    lastLook = Clock::now();
+                    const SavedRegs saved(ctx);
+                    ctx->gpr[3] = cur;
+                    MKW_GUEST_FUNC(80622EA0)(ctx);          // Section::GetTopLayerPage
+                    const uint32_t top = ctx->gpr[3];
+                    saved.Restore(ctx);
+                    const uint32_t button = licPage + 0x468;
+                    if (top == licPage && Memory::Read32(button + 0x240) == 1) {
+                        lastPress = Clock::now();
+                        ctx->gpr[3] = licPage;
+                        ctx->gpr[4] = button;
+                        ctx->gpr[5] = 0;
+                        MKW_GUEST_FUNC(805EB7A0)(ctx);      // Pages::LicenseSelect::OnLicenseButtonClick
+                        saved.Restore(ctx);
+                        LogShared("the guest's license select: the first license pressed for it");
+                    }
+                }
+            }
             if (next != curId && (next == 0x41 || (!g.host && next == 0x48))) {
                 const uint32_t to = g.host ? 0x48 : 0x49;
                 Memory::Write32(sm + kSectionNext, to);
@@ -1269,6 +1296,14 @@ void OnInputFrame(CpuContext* ctx) {
             const uint32_t next = Memory::Read32(sm + kSectionNext);
             if (OnePlayerSection(next) != next) { Memory::Write32(sm + kSectionNext, OnePlayerSection(next)); LogShared("own screen: section %02x instead of %02x", OnePlayerSection(next), next); }
             uint32_t cfg = 0;
+            // (linkGuestBeforeIntro, 23:33: the host crashed going from the course intro (section 19) into the race: the guest was put
+            // into player 2 only at 19 -> race, after the intro had already loaded every racer's kart models (RaceScene::OnEnter, USA
+            // 8054e0d4), so the computer's models were dropped while in use. Now also when the menus go to a course intro (19-1D))
+            if (next >= 0x19 && next <= 0x1D && Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0) {
+                const uint32_t menu = cfg + kMenuScenario;
+                const int32_t mode = static_cast<int32_t>(Memory::Read32(menu + 0xB50));
+                if (Memory::Read8(menu + 5) == 1 && Memory::Read8(menu + 6) == 1 && mode >= 0 && mode <= 1) HostGuestIntoPlayer2(ctx, cfg, menu, "course intro chosen");
+            }
             if (InRaceSectionId(OnePlayerSection(next)) && Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0) {
                 OwnScreenScenario(cfg + kMenuScenario, "race chosen");
                 BeforeInitRace(cfg);          // (linkOwnPicks: the guest's own character and vehicle for player 2)

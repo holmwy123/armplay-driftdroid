@@ -159,3 +159,5 @@ linkGuestNoCups2
 linkGuestDrift
 linkGuestProfileThenCharacters
 linkGuestBrowseCourses
+linkGuestLicenseSkip
+linkGuestBeforeIntro
