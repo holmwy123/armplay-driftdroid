@@ -979,6 +979,32 @@ void OnInputFrame(CpuContext* ctx) {
         }
     }
 
+    // (linkOwnPicks, 2026-12-25, user: "players can each select their own karts and characters") the guest picks its character and
+    // vehicle in its own game's menus (a 1-player VS race's character and vehicle screens, while the host is choosing): its menu
+    // settings' player 0 is read every second and goes to the host in HELLO; the host puts it in as player 2 when its race is chosen
+    // (BeforeInitRace, which was written for ARMPLAY_LINK_PICK but never called). Only a pick that changed from what the guest's menus
+    // held at the start counts (the menus start with a default), and Miis (ids from 0x18) stay the host's choice: a Mii's look is
+    // each console's own
+    if (!g.host && g.phase == Phase::Idle) {
+        static auto lastPickLook = Clock::time_point{};
+        static uint32_t firstSeen = 0xFFFFFFFEu;
+        if (now - lastPickLook > std::chrono::seconds(1)) {
+            lastPickLook = now;
+            uint32_t cfg = 0;
+            if (Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0) {
+                const uint32_t pl = cfg + kMenuScenario + kScenarioPlayers;
+                const uint32_t c = Memory::Read32(pl + kPlayerCharacter), v = Memory::Read32(pl + kPlayerVehicle);
+                const uint32_t both = (c << 16) | (v & 0xFFFF);
+                if (firstSeen == 0xFFFFFFFEu) firstSeen = both;
+                if (both != firstSeen && c < 0x18 && v < 0x24 && Memory::Read32(pl + kPlayerType) == 0 && both != g.pick) {
+                    g.pick = both;
+                    LogShared("the guest picked character %u, vehicle %u", c, v);
+                    SendHello();
+                }
+            }
+        }
+    }
+
     if (g.phase == Phase::Synced) {
         if (!RacePresent()) { EndRace("the race left"); return; }
         RunSyncedFrame();
@@ -992,7 +1018,10 @@ void OnInputFrame(CpuContext* ctx) {
             const uint32_t next = Memory::Read32(sm + kSectionNext);
             if (OnePlayerSection(next) != next) { Memory::Write32(sm + kSectionNext, OnePlayerSection(next)); LogShared("own screen: section %02x instead of %02x", OnePlayerSection(next), next); }
             uint32_t cfg = 0;
-            if (InRaceSectionId(OnePlayerSection(next)) && Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0) OwnScreenScenario(cfg + kMenuScenario, "race chosen");
+            if (InRaceSectionId(OnePlayerSection(next)) && Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0) {
+                OwnScreenScenario(cfg + kMenuScenario, "race chosen");
+                BeforeInitRace(cfg);          // (linkOwnPicks: the guest's own character and vehicle for player 2)
+            }
         }
     }
     if (g.host) {
@@ -1197,9 +1226,10 @@ void BeforeInitRace(uint32_t raceConfig) {
     { std::lock_guard<std::mutex> lock(g.mutex); pick = g.peerPick; }
     if (pick != 0xFFFFFFFFu) {
         const uint32_t pl = raceConfig + kMenuScenario + kScenarioPlayers + kPlayerSize * 1;
-        if (Memory::Read32(pl + kPlayerType) == 0) {
+        if (Memory::Read32(pl + kPlayerType) == 0 && (Memory::Read32(pl + kPlayerCharacter) != (pick >> 16) || Memory::Read32(pl + kPlayerVehicle) != (pick & 0xFFFF))) {
             Memory::Write32(pl + kPlayerCharacter, pick >> 16);
             Memory::Write32(pl + kPlayerVehicle, pick & 0xFFFF);
+            LogShared("player 2 races as the guest's pick: character %u, vehicle %u", pick >> 16, pick & 0xFFFF);
         }
     }
 }
