@@ -42,6 +42,7 @@
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <random>
 #include <thread>
 #include <vector>
 
@@ -233,6 +234,11 @@ struct State {
     bool inHostIntro = false;           // guest: playing the host's intro
     uint32_t introEpoch = 0;            // guest: the epoch that brought it
     Clock::time_point skipUntil{};      // host: press A in the intro until then
+    // (linkIntroSeeds, 00:31: the guest's race, started straight from the intro, was built before the host's race settings came, with
+    // its own race seeds (+0xB74): the computer racers drove differently from the start. The host now picks the race's seeds when it
+    // sends the intro; both phones' races take them)
+    bool introSeeds = false;
+    uint32_t introSeed1 = 0, introSeed2 = 0;
     std::vector<uint8_t> hostScen;   // host: this race's settings, kept to resend
     uint64_t baseTime = 0;
     LocalReader reader = nullptr;
@@ -956,6 +962,15 @@ void SendIntro(uint32_t raceConfig, uint32_t section) {
     std::memcpy(blob.data() + 4, Memory::GetPointer(sm + kRegisteredPads, kRegisteredPadsSize), kRegisteredPadsSize);
     std::memcpy(blob.data() + 4 + kRegisteredPadsSize, Memory::GetPointer(raceConfig + kMenuScenario, kScenarioSize), kScenarioSize);
     std::memcpy(blob.data() + 4 + kRegisteredPadsSize + kScenarioSize, Memory::GetPointer(raceConfig + kMenuScenario, kScenarioSize), kScenarioSize);
+    {   // (linkIntroSeeds) the race's seeds, chosen now
+        std::random_device rd;
+        g.introSeed1 = rd() ^ static_cast<uint32_t>(Clock::now().time_since_epoch().count());
+        g.introSeed2 = (rd() & 0xFFFF) | 0x01000000u;
+        g.introSeeds = true;
+        uint8_t* at = blob.data() + 4 + kRegisteredPadsSize + kScenarioSize + 0xB74;
+        const uint32_t s1 = g.introSeed1, s2 = g.introSeed2;
+        at[0] = s1 >> 24; at[1] = s1 >> 16; at[2] = s1 >> 8; at[3] = s1; at[4] = s2 >> 24; at[5] = s2 >> 16; at[6] = s2 >> 8; at[7] = s2;
+    }
     {
         std::lock_guard<std::mutex> lock(g.mutex);
         ++g.epoch;
@@ -1561,14 +1576,25 @@ void HostRaceSeeds(uint32_t scenario, uint32_t& seed1, uint32_t& seed2) {
     // own screen: one screen (scenario +5, the screen count) showing this phone's player (the settings' screen players, +0xB64), with
     // both players still local (+6)
     OwnScreenScenario(scenario, "race seeds");
-    if (g.host) { LogShared("race seeds (the host's own): %08x %08x", seed1, seed2); return; }
-    if (g.phase != Phase::RaceComing) { Log("race seeds: this phone's own (%08x %08x): no race from the host coming", seed1, seed2); return; }
+    uint32_t smNow = 0;
+    const bool forRace = InRaceSection() || (Memory::TryRead32(kSectionManagerPtr, smNow) && smNow != 0 && InRaceSectionId(Memory::Read32(smNow + kSectionNext)));
+    if (g.host) {
+        if (g.introSeeds && forRace) {          // (linkIntroSeeds: the seeds sent with the intro)
+            LogShared("race seeds: the ones sent with the intro %08x %08x in place of %08x %08x", g.introSeed1, g.introSeed2, seed1, seed2);
+            seed1 = g.introSeed1; seed2 = g.introSeed2;
+            return;
+        }
+        LogShared("race seeds (the host's own): %08x %08x", seed1, seed2);
+        return;
+    }
+    const bool fromIntro = g.inHostIntro && forRace && g.appliedEpoch == g.introEpoch;          // (linkIntroSeeds: the guest's race came first)
+    if (g.phase != Phase::RaceComing && !fromIntro) { Log("race seeds: this phone's own (%08x %08x): no race from the host coming", seed1, seed2); return; }
     uint8_t b[8];
     uint8_t d0[12][4];   // each player's +0xD0 in the host's race (2026-12-23: ffffffff on the Fold, 00000002 on the host, players 1-2)
     {
         std::lock_guard<std::mutex> lock(g.mutex);
         const size_t race = 4 + kRegisteredPadsSize + kScenarioSize, at = race + 0xB74;
-        if (g.appliedEpoch != g.epoch || g.scen.size() < at + 8) { Log("race seeds: the host's are not here yet"); return; }
+        if ((g.appliedEpoch != g.epoch && !fromIntro) || g.scen.size() < at + 8) { Log("race seeds: the host's are not here yet"); return; }
         std::memcpy(b, g.scen.data() + at, 8);
         for (uint32_t i = 0; i < 12; ++i) std::memcpy(d0[i], g.scen.data() + race + kScenarioPlayers + i * kPlayerSize + 0xD0, 4);
     }
@@ -1698,6 +1724,7 @@ void AfterInitRace(uint32_t raceConfig) {
         }
         g.hostScen = std::move(blob);
         g.introPending = false;
+        g.introSeeds = false;          // (used by this race's set-up already)
         g.phase = Phase::RaceComing;
         Log("race %u set up: section %02x, %u players", g.epoch, section, race[4]);
         SendScenario();
