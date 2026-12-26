@@ -575,6 +575,9 @@ bool TexelRgba(uint32_t image, uint32_t format, int width, int height, int x, in
     }
     const int blocksPerRow = (width + bw - 1) / bw;
     const uint32_t block = image + static_cast<uint32_t>(((y / bh) * blocksPerRow + x / bw) * bytes);
+    // (2026-12-26: a texture outside guest memory was read a texel at a time, each read a fault the runtime catches: thousands a
+    // frame, and Midnight's menus froze. Such a picture is left as it is)
+    if (!Memory::Contains(block) || !Memory::Contains(block + static_cast<uint32_t>(bytes) - 1u)) return false;
     const int lx = x % bw, ly = y % bh;
     const auto set = [&](uint8_t r, uint8_t g, uint8_t b, uint8_t a) { out[0] = r; out[1] = g; out[2] = b; out[3] = a; };
     switch (format) {
@@ -1112,6 +1115,49 @@ float ArmPlayRrLineAlpha(float d) {
 
 // draws the panels past the frame for one of the two title pictures, after the picture itself (its material is set up, with vertex
 // colours on). drawQuad draws with the picture's basePt / size / texCoords / colours as they stand in guest memory
+// ArmPlay (2026-12-26, armplayMidnightTitleBlack): Midnight's title backdrop (its two 832-wide pictures, 140 and 316 rows) on a screen
+// wider than 16:9: black from the picture's sides to the screen's edges (left alone, the sides showed whatever was drawn behind)
+static bool ArmPlayMidnightTitlePicture(uint32_t pic) {
+    if (!ArmPlayMidnightMenus() || !Extending()) return false;
+    const uint32_t material = Memory::Read32(pic + 0x28);
+    const uint32_t texInfo = material != 0 ? Memory::Read32(material + 0x40) : 0;
+    if (texInfo == 0) return false;
+    const int w = Memory::Read16(texInfo + 0x08), h = Memory::Read16(texInfo + 0x0A);
+    return w == 832 && (h == 140 || h == 316) && ((Memory::Read32(texInfo + 0x18) >> 25) & 3u) == 0;
+}
+template <typename DrawQuad>
+static void ArmPlayMidnightTitleBlackSides(uint32_t pic, uint32_t drawInfo, uint32_t basePt, uint32_t texCoords, uint32_t texSets,
+                                           DrawQuad drawQuad) {
+    float scaleX = Memory::ReadFloat32(pic + 0x84);
+    float transX = Memory::ReadFloat32(pic + 0x90);
+    if (!(scaleX > 1e-4f) || std::fabs(Memory::ReadFloat32(pic + 0x88)) > 1e-4f) return;
+    if (drawInfo != 0 && (Memory::Read8(drawInfo + 0x50) & 0x80) != 0) {
+        const float view = Memory::ReadFloat32(drawInfo + 0x04);
+        scaleX *= view; transX = transX * view + Memory::ReadFloat32(drawInfo + 0x10);
+    }
+    const float p0 = g_armplayProjScaleX;
+    if (!(p0 > 1e-4f) || std::fabs(g_armplayProjOffsetX) > 0.01f || g_armplayProjOrtho == 0) return;
+    const float screenHalf = 1.0f / p0;
+    const float baseX = Memory::ReadFloat32(basePt);
+    const float width = Memory::ReadFloat32(pic + 0x4C);
+    if (!(width > 1.0f)) return;
+    const float edgeL = (-screenHalf - transX) / scaleX - 2.0f;
+    const float edgeR = (screenHalf - transX) / scaleX + 2.0f;
+    uint32_t savedTc[16];
+    const uint32_t sets = std::min<uint32_t>(texSets, 2u);
+    for (uint32_t i = 0; i < sets * 8u; ++i) savedTc[i] = Memory::Read32(texCoords + 4u * i);
+    uint32_t savedCol[4];
+    for (int i = 0; i < 4; ++i) { savedCol[i] = Memory::Read32(pic + 0xD8u + 4u * i); Memory::Write32(pic + 0xD8u + 4u * i, 0x000000FFu); }
+    // every corner at the picture's middle texel (opaque), times black
+    for (uint32_t set = 0; set < sets; ++set)
+        for (uint32_t k = 0; k < 4; ++k) { Memory::WriteFloat32(texCoords + set * 0x20u + k * 8u, 0.5f); Memory::WriteFloat32(texCoords + set * 0x20u + k * 8u + 4u, 0.5f); }
+    if (edgeL < baseX - 0.5f) { Memory::WriteFloat32(basePt, edgeL); Memory::WriteFloat32(pic + 0x4C, baseX - edgeL + 0.5f); drawQuad(); }
+    if (edgeR > baseX + width + 0.5f) { Memory::WriteFloat32(basePt, baseX + width - 0.5f); Memory::WriteFloat32(pic + 0x4C, edgeR - (baseX + width - 0.5f)); drawQuad(); }
+    Memory::WriteFloat32(basePt, baseX); Memory::WriteFloat32(pic + 0x4C, width);
+    for (uint32_t i = 0; i < sets * 8u; ++i) Memory::Write32(texCoords + 4u * i, savedTc[i]);
+    for (int i = 0; i < 4; ++i) Memory::Write32(pic + 0xD8u + 4u * i, savedCol[i]);
+}
+
 template <typename DrawQuad>
 static void ArmPlayRrTitleSides(uint32_t pic, uint32_t drawInfo, uint32_t basePt, uint32_t texCoords, int part, DrawQuad drawQuad) {
     float scaleX = Memory::ReadFloat32(pic + 0x84);
@@ -1253,8 +1299,9 @@ extern "C" void Picture_DrawSelf_HLE_8007b220(CpuContext* ctx)
     // ArmPlay: Retro Rewind's title picture on a wide screen: vertex colours on (the panels past the frame are drawn coloured by them,
     // ArmPlayRrTitleSides); the picture itself is drawn with them all white, as before
     const int rrTitle = ArmPlayRrTitlePart(pic);
+    const bool midTitle = rrTitle == 0 && ArmPlayMidnightTitlePicture(pic);
     uint32_t rrSavedCol[4] = {0, 0, 0, 0};
-    if (rrTitle != 0) {
+    if (rrTitle != 0 || midTitle) {
         for (int i = 0; i < 4; ++i) rrSavedCol[i] = Memory::Read32(pic + 0xD8u + 4u * i);
         Memory::Write32(pic + 0xD8u, 0xFFFFFFFEu);          // (not all white: IsModulateVertexColor says yes)
     }
@@ -1274,7 +1321,7 @@ extern "C" void Picture_DrawSelf_HLE_8007b220(CpuContext* ctx)
     ctx->gpr[4] = Memory::Read8(pic + 0xE9);
     InvokeIndirectCpu(MKW_GADDR(800846D0), ctx);
 
-    if (rrTitle != 0) for (int i = 0; i < 4; ++i) Memory::Write32(pic + 0xD8u + 4u * i, 0xFFFFFFFFu);          // (the picture itself: white, unchanged)
+    if (rrTitle != 0 || midTitle) for (int i = 0; i < 4; ++i) Memory::Write32(pic + 0xD8u + 4u * i, 0xFFFFFFFFu);          // (the picture itself: white, unchanged)
     const uint32_t vtxColors = modulate != 0 ? pic + 0xD8u : 0u;
     const uint32_t texCoords = Memory::Read32(pic + 0xEC);
     const uint32_t texCoordNum = Memory::Read8(pic + 0xE9);
@@ -1321,6 +1368,10 @@ extern "C" void Picture_DrawSelf_HLE_8007b220(CpuContext* ctx)
     PutPictureBack(pic, widen);
     if (rrTitle != 0) {
         if (modulate != 0 && texCoords != 0 && texCoordNum >= 1) ArmPlayRrTitleSides(pic, drawInfo, basePt, texCoords, rrTitle, drawQuad);
+        for (int i = 0; i < 4; ++i) Memory::Write32(pic + 0xD8u + 4u * i, rrSavedCol[i]);
+    }
+    if (midTitle) {
+        if (modulate != 0 && texCoords != 0 && texCoordNum >= 1) ArmPlayMidnightTitleBlackSides(pic, drawInfo, basePt, texCoords, texCoordNum, drawQuad);
         for (int i = 0; i < 4; ++i) Memory::Write32(pic + 0xD8u + 4u * i, rrSavedCol[i]);
     }
     ctx->gpr[1] = callerSp;

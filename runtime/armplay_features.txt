@@ -183,3 +183,6 @@ armplayMidnightTitleZoom
 armplayEdgeScanCache
 armplayMidnightNoStrap
 armplayMidnightTitleBlack
+armplayMidnightTitleSides
+armplayMidnightFirstPicture
+armplayTexelGuard

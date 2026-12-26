@@ -10,6 +10,7 @@ void InitializeRuntimeSettings() noexcept;
 void HandleEvents(const AuroraEvent* events) noexcept;
 void Draw() noexcept;
 bool StartupScreenVisible() noexcept;
+void NotifyGamePicturePresented() noexcept;  // (ArmPlay: Midnight, no warning screen: the cover goes at the first picture)
 // Android only: there is no F10 key to press, so the touch UI calls this directly instead.
 void ToggleTopBar() noexcept;
 bool OpenQuickPanel() noexcept;  // the phone's pull-down gesture; true if it opened the panel

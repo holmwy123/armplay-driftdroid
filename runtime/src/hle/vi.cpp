@@ -599,6 +599,7 @@ void AdvanceRetrace(CpuContext* ctx, Clock::time_point retraceStamp, bool servic
         const bool shouldSubmit = frameActive && (shouldPresentXfb || shouldPresentBlack);
 
         if (shouldSubmit) {
+            if (shouldPresentXfb) settings_overlay::NotifyGamePicturePresented();          // (ArmPlay: armplayMidnightNoStrap)
             if (!isBlack || settings_overlay::StartupScreenVisible()) {
                 // Normal presentation: draw overlay on top of GX content
                 settings_overlay::Draw();

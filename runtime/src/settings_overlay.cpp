@@ -3080,18 +3080,38 @@ void NotifyStrapInputAccepted() noexcept {
     }
 }
 
+static bool ArmPlayMidnightPack() {
+    static const bool midnight = [] {
+        const std::string root = RuntimeConfigFile::RetroRewindRoot();
+        const auto slash = root.find_last_of("/\\");
+        const std::string leaf = slash == std::string::npos ? root : root.substr(slash + 1);
+        return RuntimeProduct::IsRetroRewind() && leaf.rfind("Midnight", 0) == 0;
+    }();
+    return midnight;
+}
+
+// ArmPlay (armplayMidnightNoStrap, 2026-12-26): a game picture (not black) was handed to the screen. Midnight skips the warning
+// screen, so its first real picture is its title screen: the start-up cover (and ArmPlay's loading screen, which waits for it) goes
+// then. ("Scene Exit" alone came too late: the first one is only reported when the title screen is left)
+void NotifyGamePicturePresented() noexcept {
+    if (g_strapInputAccepted.load(std::memory_order_acquire) || !ArmPlayMidnightPack()) {
+        return;
+    }
+    g_strapInputAccepted.store(true, std::memory_order_release);
+    bool expected = false;
+    if (g_bootSceneExited.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
+        g_startupDismissFrame.store(g_presentedFrame + kSceneExitCoverFrames, std::memory_order_release);
+        g_startupDismissAtMs.store(StartupClockMs() + kSceneExitCoverMs, std::memory_order_release);
+    }
+}
+
 void NotifyBootSceneExited() noexcept {
     if (!g_strapInputAccepted.load(std::memory_order_acquire)) {
         // ArmPlay (2026-12-26, armplayMidnightNoStrap): the Mario Kart Midnight packs skip the warning screen (their Code.pul
         // patches StrapScene, 0x8000785C), so its input check never ran, the start-up cover was never lifted: ArmPlay's loading
         // screen stayed up over the running title screen (its music, its buttons working) and the cover's "DriftDroid" showed
         // whenever the game went black between menus. For them the first scene to end counts as the warning screen accepted
-        static const bool midnight = [] {
-            const std::string root = RuntimeConfigFile::RetroRewindRoot();
-            const auto slash = root.find_last_of("/\\");
-            const std::string leaf = slash == std::string::npos ? root : root.substr(slash + 1);
-            return RuntimeProduct::IsRetroRewind() && leaf.rfind("Midnight", 0) == 0;
-        }();
+        const bool midnight = ArmPlayMidnightPack();
         if (!midnight) {
             return;
         }
