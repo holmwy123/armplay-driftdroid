@@ -3082,7 +3082,20 @@ void NotifyStrapInputAccepted() noexcept {
 
 void NotifyBootSceneExited() noexcept {
     if (!g_strapInputAccepted.load(std::memory_order_acquire)) {
-        return;
+        // ArmPlay (2026-12-26, armplayMidnightNoStrap): the Mario Kart Midnight packs skip the warning screen (their Code.pul
+        // patches StrapScene, 0x8000785C), so its input check never ran, the start-up cover was never lifted: ArmPlay's loading
+        // screen stayed up over the running title screen (its music, its buttons working) and the cover's "DriftDroid" showed
+        // whenever the game went black between menus. For them the first scene to end counts as the warning screen accepted
+        static const bool midnight = [] {
+            const std::string root = RuntimeConfigFile::RetroRewindRoot();
+            const auto slash = root.find_last_of("/\\");
+            const std::string leaf = slash == std::string::npos ? root : root.substr(slash + 1);
+            return RuntimeProduct::IsRetroRewind() && leaf.rfind("Midnight", 0) == 0;
+        }();
+        if (!midnight) {
+            return;
+        }
+        g_strapInputAccepted.store(true, std::memory_order_release);
     }
     bool expected = false;
     if (g_bootSceneExited.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {

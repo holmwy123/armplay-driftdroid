@@ -180,3 +180,6 @@ armplayMidnightBootHooks
 armplayWfcOptional
 armplayMidnightWideMenus
 armplayMidnightTitleZoom
+armplayEdgeScanCache
+armplayMidnightNoStrap
+armplayMidnightTitleBlack

@@ -730,44 +730,16 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
     widen.active = true;
     widen.savedWidth = width;
     widen.savedX = baseX;
-    // Midnight's title backdrop (two pictures as wide as the 16:9 frame, one over the other: its sky and its road and racers): zoomed
-    // as one picture about the middle of the screen until it fills the screen's width, so it keeps its proportions; what goes past the
-    // top and bottom is off the screen (user, 2026-12-26: carried-on edge colours looked bad). Each picture of exactly the frame's
-    // width, clamped (not a repeating strip such as the menus' "line"), grows by the same factor about the same point
+    // Midnight's title backdrop (two pictures exactly as wide as the 16:9 frame, one over the other, its logo drawn into the top one):
+    // left as the game draws it, black past the frame on both sides (user, 2026-12-26: zoomed, it cut off the logo; carried-on edge
+    // colours looked bad). Marker for armplayMidnightTitleZoom kept: Midnight's title backdrop
     if (ArmPlayMidnightMenus() && std::fabs(left + frameHalf) < 3.0f && std::fabs(right - frameHalf) < 3.0f) {
         const uint32_t material = Memory::Read32(pic + 0x28);
         const uint32_t texInfo = material != 0 ? Memory::Read32(material + 0x40) : 0;
-        const bool clamped = texInfo != 0 && ((Memory::Read32(texInfo + 0x18) >> 25) & 3u) == 0;
-        const float scaleY = Memory::ReadFloat32(pic + 0x98);           // global matrix m11
-        const float transY = Memory::ReadFloat32(pic + 0xA0);           // global matrix m13
-        if (clamped && std::fabs(scaleY) >= kTiny) {
-            const float grow = screenHalf / frameHalf;
-            const float baseY = Memory::ReadFloat32(basePt + 4);
-            const float height = Memory::ReadFloat32(pic + 0x50);
-            // a point p of the picture (its own units) at screen position s*p + t moves to g*(s*p + t): p' = g*p + (g - 1)*t/s
-            Memory::WriteFloat32(basePt, grow * baseX + (grow - 1.0f) * transX / scaleX);
-            Memory::WriteFloat32(basePt + 4, grow * baseY + (grow - 1.0f) * transY / scaleY);
-            Memory::WriteFloat32(pic + 0x4C, width * grow);
-            Memory::WriteFloat32(pic + 0x50, height * grow);
-            widen.zoomed = true;
-            widen.savedHeight = height;
-#if defined(__ANDROID__)
-            {   // (TEMP-MIDNIGHT: which pictures were zoomed, into WiiCompiled/armplay_midnight_menus.txt)
-                static std::vector<std::string> seen;
-                char name[17] = {};
-                for (int i = 0; i < 16; ++i) name[i] = static_cast<char>(Memory::Read8(pic + 0xBC + i));
-                if (seen.size() < 60 && std::find(seen.begin(), seen.end(), std::string(name)) == seen.end()) {
-                    seen.push_back(name);
-                    static const std::string path = (RuntimeConfigFile::ApplicationDataDirectory() / "armplay_midnight_menus.txt").string();
-                    if (FILE* f = std::fopen(path.c_str(), seen.size() == 1 ? "w" : "a")) {
-                        std::fprintf(f, "%-16s zoom %.3f  left %.1f right %.1f frame %.1f width %.1f h %.1f y %.1f sy %.3f ty %.1f\n", name, grow,
-                                     left, right, frameHalf, width, height, baseY, scaleY, transY);
-                        std::fclose(f);
-                    }
-                }
-            }
-#endif
-            return widen;
+        if (texInfo != 0 && ((Memory::Read32(texInfo + 0x18) >> 25) & 3u) == 0) {          // (clamped: not the repeating "line" strip)
+            EdgeWiden none;
+            none.wholeWidth = widen.wholeWidth;
+            return none;
         }
     }
     {
@@ -988,9 +960,29 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
                 }
                 return true;
             };
-            const float colL = colLeft && !ownL ? plainColumn(mainL, 1.0f) : 0.0f;
-            const float colR = colRight && !ownR ? plainColumn(mainR, -1.0f) : 0.0f;
-            if (std::isnan(colL) || std::isnan(colR) || (colLeft && ownL && !plainEnd(L, 1.0f)) || (colRight && ownR && !plainEnd(R, -1.0f))) {
+            // ArmPlay (2026-12-26, armplayEdgeScanCache): the texel scans above (up to tens of thousands of texel reads a picture) ran
+            // every frame for every picture at the frame's edge; Midnight's menus have dozens of them (its character icons sit past the
+            // frame) and a frame took seconds ("no frame for 19 s", then closed). Each picture's answer is kept for the same picture,
+            // texture and place, so the scan runs once
+            struct ScanResult { float colL, colR; bool ok; };
+            static std::unordered_map<uint64_t, ScanResult> scanCache;
+            const uint64_t scanKey = (static_cast<uint64_t>(pic) << 32) ^ (static_cast<uint64_t>(image) * 0x9E3779B1ull) ^
+                (static_cast<uint64_t>(static_cast<int32_t>(mainL * 4.0f)) << 20) ^ (static_cast<uint64_t>(static_cast<int32_t>(mainR * 4.0f)) << 8) ^
+                (static_cast<uint64_t>(static_cast<int32_t>(width * 4.0f)) << 40) ^ ((colLeft ? 1u : 0u) | (colRight ? 2u : 0u) | (ownL ? 4u : 0u) | (ownR ? 8u : 0u));
+            ScanResult scanned;
+            if (const auto hit = scanCache.find(scanKey); hit != scanCache.end()) {
+                scanned = hit->second;
+            } else {
+                scanned.colL = colLeft && !ownL ? plainColumn(mainL, 1.0f) : 0.0f;
+                scanned.colR = colRight && !ownR ? plainColumn(mainR, -1.0f) : 0.0f;
+                scanned.ok = !(std::isnan(scanned.colL) || std::isnan(scanned.colR) || (colLeft && ownL && !plainEnd(L, 1.0f)) ||
+                               (colRight && ownR && !plainEnd(R, -1.0f)));
+                if (scanCache.size() > 4096) scanCache.clear();
+                scanCache.emplace(scanKey, scanned);
+            }
+            const float colL = scanned.colL;
+            const float colR = scanned.colR;
+            if (!scanned.ok) {
 #if defined(__ANDROID__)
                 edgeNote("nosmear", colLeft ? 1 : 0, colRight ? 1 : 0);
 #endif
