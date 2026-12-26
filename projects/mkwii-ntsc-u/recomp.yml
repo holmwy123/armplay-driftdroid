@@ -70,3 +70,17 @@ profiles:
         - section: Retro Rewind
           option: Pack
           choice: 1
+  # ArmPlay (2026-12-26): Mario Kart Midnight 2 (Mayro), a Pulsar pack like Retro Rewind. Built in the same mod slot (the
+  # retro_rewind output and product): ArmPlay builds one Pulsar pack at a time with the game and links its folder here
+  # (PulsarPacks/completed/Midnight2/Pack -> the pack folder holding Binaries/Code.pul). No Retro WFC; the Riivolution XML is
+  # found in the pack's own riivolution/ folder at run time, with the choices ArmPlay writes in riivolution/config.
+  midnight-2:
+    enabled: true
+    requires_game_id: RMCE01
+    requires_dol_sha256: d2beec1b1645fcd134efe9e7e63774b546667764ed8d431029daccd725995694
+    code_pul: PulsarPacks/completed/Midnight2/Pack/Binaries/Code.pul
+    mod_root: PulsarPacks/completed/Midnight2/Pack
+    region: E
+    module_guest_base: 0x81800000
+    module_link_base: 0x80394F60
+    output: build/mods/retro_rewind_full_cpp

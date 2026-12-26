@@ -1740,6 +1740,29 @@ int RunTranslateModCore(string[] argsTail, string? outputDirectoryOverride)
 
     var pul = KamekPulFile.Load(codePul);
     var selected = pul.SelectRegion(region);
+    if (string.Equals(profile?.Name, "midnight-2", StringComparison.OrdinalIgnoreCase))
+    {
+        // ArmPlay (2026-12-26): Mario Kart Midnight 2, a Pulsar pack like Retro Rewind: the same NTSC-U port fixes, without stopping
+        // on a hook the table doesn't know (left out, said here)
+        var corrected = pul.IsCombined && !string.Equals(region, "P", StringComparison.OrdinalIgnoreCase)
+            ? RetroRewindRegionPatches.CorrectUnportedUsHooksLenient(selected, pul.SelectRegion("P"), project?.Identity.GameId, image.Value,
+                message => Console.WriteLine($"[translator] Midnight 2: {message}."))
+            : selected;
+        if (!ReferenceEquals(corrected, selected))
+            Console.WriteLine("[translator] Moved Midnight 2's unported PAL hooks to their NTSC-U slots (or left them out).");
+        try
+        {
+            var esrb = RetroRewindRegionPatches.ApplyUsEsrbSkip(corrected, project?.Identity.GameId, image.Value);
+            if (!ReferenceEquals(esrb, corrected))
+                Console.WriteLine("[translator] Applied Midnight 2's NTSC-U ESRB skip statically at 0x80604094.");
+            corrected = esrb;
+        }
+        catch (InvalidDataException ex)
+        {
+            Console.WriteLine($"[translator] Midnight 2: its ESRB skip was left as it is ({ex.Message}).");
+        }
+        selected = corrected;
+    }
     if (string.Equals(profile?.Name, "retro-rewind", StringComparison.OrdinalIgnoreCase))
     {
         var corrected = pul.IsCombined && !string.Equals(region, "P", StringComparison.OrdinalIgnoreCase)

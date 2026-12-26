@@ -169,3 +169,4 @@ linkIntroKeepsHostSettings
 linkIntroBothWays
 linkPickOwnMenusOnly
 linkIntroSeeds
+armplayMidnight2

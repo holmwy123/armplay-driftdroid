@@ -56,6 +56,54 @@ public static class RetroRewindRegionPatches
             : usChunk;
     }
 
+    /// <summary>
+    /// ArmPlay (2026-12-26, Mario Kart Midnight 2): the same correction for another Pulsar pack, whose NTSC-U chunk may come from
+    /// the same port map. A hook at a PAL address this table knows is moved to its NTSC-U slot as for Retro Rewind; one it doesn't
+    /// know (or a command of another shape there) is left out with a warning instead of stopping the build: written at a PAL
+    /// address in the NTSC-U game it would overwrite something else. When the two chunks' command lists differ the chunk is used
+    /// as it is.
+    /// </summary>
+    public static KamekChunk CorrectUnportedUsHooksLenient(KamekChunk usChunk, KamekChunk palChunk, string? gameId,
+        ProgramImage image, Action<string> warn)
+    {
+        if (!string.Equals(gameId, "RMCE01", StringComparison.OrdinalIgnoreCase))
+            return usChunk;
+        if (usChunk.Commands.Count != palChunk.Commands.Count)
+        {
+            warn("the pack's PAL and NTSC-U chunks have different command lists: its NTSC-U chunk is used as it is");
+            return usChunk;
+        }
+        var kept = new List<KamekCommand>(usChunk.Commands.Count);
+        var changed = false;
+        for (var i = 0; i < usChunk.Commands.Count; i++)
+        {
+            var us = usChunk.Commands[i];
+            var pal = palChunk.Commands[i];
+            if (!us.AddressIsAbsolute || !pal.AddressIsAbsolute || us.Address != pal.Address || us.Address < PalRelStart)
+            {
+                kept.Add(us);
+                continue;
+            }
+            var hook = UnportedUsHooks.FirstOrDefault(h => h.Pal == us.Address);
+            var shapeOk = us.Id == KamekCommandId.Addr32 && us.Arguments.Count == 1 && us.Arguments[0] < usChunk.CodeSize;
+            var slotOk = hook.Pal != 0 && image.Contains(hook.Us, 4) &&
+                BinaryPrimitives.ReadUInt32BigEndian(image.Memory.AsSpan(image.GetOffset(hook.Us, 4), 4)) == hook.UsTarget;
+            if (hook.Pal != 0 && shapeOk && slotOk)
+            {
+                kept.Add(us with { Address = hook.Us });
+            }
+            else
+            {
+                warn($"left out the pack's command at unported PAL address 0x{us.Address:X8} (no known NTSC-U slot)");
+            }
+            changed = true;
+        }
+        return changed
+            ? new KamekChunk(usChunk.Index, usChunk.FileOffset, usChunk.BssSize, usChunk.CodeSize,
+                usChunk.CtorStart, usChunk.CtorEnd, usChunk.ChunkSize, usChunk.CodeBlob, kept.ToArray())
+            : usChunk;
+    }
+
     private const uint EsrbBranchSite = 0x80604094;
     private const uint EsrbOriginalInstruction = 0x3C608038;
     private const uint EsrbSkipBranch = 0x4800001C;
