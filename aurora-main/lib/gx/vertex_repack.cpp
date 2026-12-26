@@ -5,6 +5,7 @@
 
 #include <dolphin/gx/GXAurora.h>
 
+#include <algorithm>
 #include <atomic>
 #include <bit>
 #include <cstring>
@@ -153,24 +154,10 @@ u8 repacked_layout(std::array<AttrConfig, MaxVtxAttr>& attrs) noexcept {
   return static_cast<u8>(offset);
 }
 
-void repack_with_layout(const std::array<AttrConfig, MaxVtxAttr>& src, u32 srcStride,
+// (armplayFastRepack) the original loop, used only for a layout repacked_layout() didn't make
+static void repack_with_layout_old(const std::array<AttrConfig, MaxVtxAttr>& src, u32 srcStride,
                         const std::array<AttrConfig, MaxVtxAttr>& dst, u32 dstStride, const u8* vertices,
                         u16 count, const std::array<AttrArray, MaxVtxAttr>& arrays, std::vector<u8>& out) {
-  // Already-repacked layouts (every attribute direct, same type, count and offset) decode to the
-  // same bytes, so copy them. Common in all-draws mode, where it saves a per-component decode.
-  bool identical = srcStride == dstStride;
-  for (u32 attr = GX_VA_PNMTXIDX; identical && attr <= GX_VA_TEX7; ++attr) {
-    const auto& s = src[attr];
-    const auto& d = dst[attr];
-    if (s.attrType == GX_NONE) continue;
-    identical = s.attrType == GX_DIRECT && d.attrType == GX_DIRECT && s.compType == d.compType &&
-                s.cnt == d.cnt && s.offset == d.offset && (s.compType == GX_F32 || is_color_attr(attr));
-  }
-  if (identical) {
-    out.assign(vertices, vertices + static_cast<size_t>(count) * dstStride);
-    return;
-  }
-  out.assign(static_cast<size_t>(count) * dstStride, 0);
   // Walk one attribute at a time so absent attributes and the decode format are resolved once per
   // draw instead of once per vertex (all-draws mode cost; KartPad ac118be0).
   for (u32 attr = GX_VA_PNMTXIDX; attr <= GX_VA_TEX7; ++attr) {
@@ -208,6 +195,94 @@ void repack_with_layout(const std::array<AttrConfig, MaxVtxAttr>& src, u32 srcSt
         }
       }
     }
+  }
+}
+
+
+void repack_with_layout(const std::array<AttrConfig, MaxVtxAttr>& src, u32 srcStride,
+                        const std::array<AttrConfig, MaxVtxAttr>& dst, u32 dstStride, const u8* vertices,
+                        u16 count, const std::array<AttrArray, MaxVtxAttr>& arrays, std::vector<u8>& out) {
+  // Already-repacked layouts (every attribute direct, same type, count and offset) decode to the
+  // same bytes, so copy them. Common in all-draws mode, where it saves a per-component decode.
+  bool identical = srcStride == dstStride;
+  for (u32 attr = GX_VA_PNMTXIDX; identical && attr <= GX_VA_TEX7; ++attr) {
+    const auto& s = src[attr];
+    const auto& d = dst[attr];
+    if (s.attrType == GX_NONE) continue;
+    identical = s.attrType == GX_DIRECT && d.attrType == GX_DIRECT && s.compType == d.compType &&
+                s.cnt == d.cnt && s.offset == d.offset && (s.compType == GX_F32 || is_color_attr(attr));
+  }
+  if (identical) {
+    out.assign(vertices, vertices + static_cast<size_t>(count) * dstStride);
+    return;
+  }
+  // (ArmPlay armplayFastRepack, 2026-12-25: this function was ~40% of the Xiaomi's game thread in a race. The same bytes come out,
+  // faster: (1) no zero-fill of the whole buffer first (every byte of the repacked layout is written below, zeros where the old code
+  // left them: it is only ever called with repacked_layout()'s contiguous layout); (2) F32 components are copied (big endian in,
+  // big endian out: the same bytes) or byte-swapped, not decoded and encoded again; (3) the fixed-point scale is a power of two, so
+  // multiplying by its reciprocal gives the exact same float as dividing; (4) the decode type is chosen once per attribute, not per
+  // component. The old code is kept below for reference, unused)
+  out.resize(static_cast<size_t>(count) * dstStride);
+  for (u32 attr = GX_VA_PNMTXIDX; attr <= GX_VA_TEX7; ++attr) {
+    const auto& s = src[attr];
+    if (s.attrType == GX_NONE) continue;
+    const u32 dsz = dst_size(dst[attr], attr);
+    const u32 doff = dst[attr].offset;
+    if (is_index_attr(attr)) {
+      for (u32 v = 0; v < count; ++v) {
+        u8* d = out.data() + static_cast<size_t>(v) * dstStride + doff;
+        d[0] = vertices[static_cast<size_t>(v) * srcStride + s.offset];
+        std::memset(d + 1, 0, dsz - 1);
+      }
+      continue;
+    }
+    if (is_color_attr(attr)) {
+      const u32 bytes = color_size(s.compType);
+      const bool packed = s.compType == GX_RGB565 || s.compType == GX_RGBA4 || s.compType == GX_RGBA6;
+      for (u32 v = 0; v < count; ++v) {
+        const u8* srcBase = vertices + static_cast<size_t>(v) * srcStride + s.offset;
+        u8* d = out.data() + static_cast<size_t>(v) * dstStride + doff;
+        bool le = false;
+        const u8* p = element(s, attr, srcBase, 0, bytes, arrays, le);
+        if (p == nullptr) { std::memset(d, 0, dsz); continue; }
+        if (packed && le) for (u32 b = 0; b < bytes; ++b) d[b] = p[bytes - 1 - b];
+        else std::memcpy(d, p, bytes);
+        if (dsz > bytes) std::memset(d + bytes, 0, dsz - bytes);
+      }
+      continue;
+    }
+    const u32 csize = comp_size(s.compType);
+    const bool nbt3 = attr == GX_VA_NRM && s.cnt == 9 && s.nrmIndexCount == 3 && s.attrType != GX_DIRECT;
+    const u32 groups = nbt3 ? 3u : 1u;
+    const u32 perGroup = s.cnt / groups;
+    const float inv = 1.0f / static_cast<float>(1u << (s.frac & 31u));
+    const u8 type = s.compType;
+    for (u32 v = 0; v < count; ++v) {
+      const u8* srcBase = vertices + static_cast<size_t>(v) * srcStride + s.offset;
+      u8* dstBase = out.data() + static_cast<size_t>(v) * dstStride + doff;
+      for (u32 g = 0; g < groups; ++g) {
+        u8* d = dstBase + 4u * g * perGroup;
+        bool le = false;
+        const u8* p = element(s, attr, srcBase, g, perGroup * csize, arrays, le);
+        if (p == nullptr) { std::memset(d, 0, 4u * perGroup); continue; }
+        switch (type) {
+        case GX_U8: for (u32 c = 0; c < perGroup; ++c) write_f32_be(d + 4u * c, static_cast<float>(p[c]) * inv); break;
+        case GX_S8: for (u32 c = 0; c < perGroup; ++c) write_f32_be(d + 4u * c, static_cast<float>(static_cast<s8>(p[c])) * inv); break;
+        case GX_U16: for (u32 c = 0; c < perGroup; ++c) write_f32_be(d + 4u * c, static_cast<float>(read16(p + 2u * c, le)) * inv); break;
+        case GX_S16: for (u32 c = 0; c < perGroup; ++c) write_f32_be(d + 4u * c, static_cast<float>(static_cast<s16>(read16(p + 2u * c, le))) * inv); break;
+        default:
+          if (!le) std::memcpy(d, p, 4u * perGroup);
+          else for (u32 c = 0; c < perGroup; ++c) { d[4 * c] = p[4 * c + 3]; d[4 * c + 1] = p[4 * c + 2]; d[4 * c + 2] = p[4 * c + 1]; d[4 * c + 3] = p[4 * c]; }
+          break;
+        }
+      }
+    }
+  }
+  // the bytes the attributes above don't cover (none with repacked_layout(); kept safe for any other layout): zero
+  {
+    u32 covered = 0;
+    for (u32 attr = GX_VA_PNMTXIDX; attr <= GX_VA_TEX7; ++attr) if (src[attr].attrType != GX_NONE) covered += dst_size(dst[attr], attr);
+    if (covered != dstStride) { std::fill(out.begin(), out.end(), u8{0}); repack_with_layout_old(src, srcStride, dst, dstStride, vertices, count, arrays, out); }
   }
 }
 

@@ -131,3 +131,4 @@ armplayPinAuto
 armplayClockLog
 armplayPinRecheck
 armplayThermalGuard
+armplayFastRepack
