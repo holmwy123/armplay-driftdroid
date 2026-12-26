@@ -224,6 +224,7 @@ struct State {
     bool peerReady[kMaxPhones]{};    // that phone has the race loaded (this epoch)
     bool goReceived = false;         // guest: the host's GO arrived
     bool goAcked[kMaxPhones]{};      // host: that guest has the GO
+    bool seatBye[kMaxPhones]{};      // (linkNextRaceMeet) that phone said BYE since the phones met: it left the race, or went on to the next
     bool scenAcked[kMaxPhones]{};    // host: that guest has the race's settings
     std::vector<uint8_t> scen;       // guest: the race's settings, put together from the parts
     std::vector<uint8_t> scenParts;  // which parts arrived
@@ -246,6 +247,7 @@ struct State {
     uint32_t restarts = 0;           // next races built while in step (each one's seeds come from its number, not from the frame:
     uint32_t restartAskFrame = 0;    // the phones may ask on different frames); the frame of the last ask (+1, 0 none)
     uint32_t waitDyn = 0;            // guest: the finished race's dynamic Random, while it goes on to the host's next race (linkNextRaceMeet)
+    uint32_t syncEpoch = 0;          // the race the phones met for (linkNextRaceMeet: a guest whose host has sent another one stops)
     uint32_t frame = 0;              // the synced race's frame
     Pad12 local[kRing]{};
     uint32_t localFrame[kRing]{};    // +1
@@ -467,6 +469,7 @@ void Receive(const uint8_t* data, size_t len, const sockaddr_in& from) {
         break;
     case BYE:
         Log("seat %d left", sf + 1);
+        g.seatBye[sf] = true;          // (linkNextRaceMeet: a phone waiting on it stops waiting)
         break;
     default:
         break;
@@ -1047,7 +1050,7 @@ uint32_t OnePlayerSection(uint32_t s) {
 }
 
 Clock::time_point gHostSectionAt{};          // (linkGuestNoOwnStart: when the host last sent this phone to a race)
-void SetNextSection(CpuContext* ctx, uint32_t section) {
+void SetNextSection(CpuContext* ctx, uint32_t section, bool dropModels = true) {
     if (!ctx || section < 0x19 || section > 0x2B) { Log("not a race section (%08x): the guest stays where it is", section); return; }          // (19-1D: the course intros, linkSharedIntro)  // (ffffffff crashed the guest, 2026-12-17)
     uint32_t sm = 0;
     if (!Memory::TryRead32(kSectionManagerPtr, sm) || sm == 0) return;
@@ -1067,7 +1070,7 @@ void SetNextSection(CpuContext* ctx, uint32_t section) {
     saved.Restore(ctx);
     gHostSectionAt = Clock::now();
     const uint32_t nowSec = CurrentSection();
-    if (g.ownScreen && !(nowSec >= 0x19 && nowSec <= 0x1D)) {          // (from the host's intro its models are the host's already, and in use)
+    if (dropModels && g.ownScreen && !(nowSec >= 0x19 && nowSec <= 0x1D)) {          // (from the host's intro its models are the host's already, and in use; from the last race's results too: linkNextRaceMeet)
         DropKartArchives(ctx, 0xFFF, "the guest, the host's racers");
         uint32_t im = 0;          // (linkGuestDrift: this phone's own choice was made as player 1; in the race it is player 2)
         if (Memory::TryRead32(kInputManagerPtr, im) && im != 0) SetPlayerDrift(ctx, g.me, Memory::Read16(im + 4 + 0xC0) != 0, "the guest, its own choice");
@@ -1199,7 +1202,10 @@ void StartSyncedRace() {
             for (uint32_t i = 0; i < static_cast<uint32_t>(g.players); ++i) { char what[32]; std::snprintf(what, sizeof(what), "name dump player %u", i + 1); DumpWords(what, cfg + kRaceScenario + kScenarioPlayers + i * kPlayerSize, kPlayerSize); }
     }
     // (linkMultiPhone: the host waits for every guest in the race; a guest for the host)
-    const bool met = WaitFor([] { return g.host ? AllGuests([](int x) { return g.peerReady[x]; }) : g.peerReady[0]; }, 20000, [] { Send(READY, g.epoch); }, 100);
+    const bool met = WaitFor([] { return g.host ? AllGuests([](int x) { return g.peerReady[x]; }) : g.peerReady[0]; }, 20000,
+                             [] { Send(READY, g.epoch);
+                                  if (g.host) { bool acked; { std::lock_guard<std::mutex> lock(g.mutex); acked = AllGuests([](int x) { return g.scenAcked[x]; }); }
+                                                if (!acked) SendScenario(); } }, 100);          // (linkNextRaceMeet: the settings again until every guest has them)
     if (!met) {
         std::string missing;
         {   std::lock_guard<std::mutex> lock(g.mutex);
@@ -1237,7 +1243,8 @@ void StartSyncedRace() {
         for (int i = 0; i < 3; ++i) Send(GO_ACK, g.epoch);
     }
     {   const uint32_t n = ReseedRandoms(g.baseTime); LogShared("race %u: %u other random number makers given the same seeds", g.epoch, n); }
-    {   uint32_t race = 0, dyn = 0; if (Memory::TryRead32(kRaceManagerPtr, race) && race != 0) Memory::TryRead32(race + kRaceDynamicRandom, dyn); g.syncDyn = dyn; g.restartSeeds = false; g.restarts = 0; g.restartAskFrame = 0; }          // (linkNextRaceInStep)
+    {   uint32_t race = 0, dyn = 0; if (Memory::TryRead32(kRaceManagerPtr, race) && race != 0) Memory::TryRead32(race + kRaceDynamicRandom, dyn); g.syncDyn = dyn; g.restartSeeds = false; g.restarts = 0; g.restartAskFrame = 0;
+        g.syncEpoch = g.epoch; std::lock_guard<std::mutex> lock(g.mutex); for (auto& b : g.seatBye) b = false; }          // (linkNextRaceInStep, linkNextRaceMeet)
     LogHashParts("meeting point");
     DumpInput("meeting point");
     LogKartFlags("meeting point");
@@ -1293,11 +1300,14 @@ void RunSyncedFrame() {
     if (g.frame >= g.delay) {
         const uint32_t f = g.frame;
         const auto w0 = Clock::now();
-        static uint32_t epoch0; epoch0 = g.epoch;
-        const bool got = WaitFor([f] { if (!g.host && g.epoch != epoch0) return true;          // (linkNextRaceMeet: the host's next race came)
+        // (linkNextRaceMeet) stop waiting when the host has sent its next race (a guest) or a phone of the race said BYE (it left, or
+        // went on to the next race first): not 15 s of a frozen game
+        const auto moved = [] { if (!g.host && g.epoch != g.syncEpoch) return true;
+                                for (int x = 0; x < kMaxPhones; ++x) if (x != g.seat && (g.mask & (1u << x)) && g.seatBye[x]) return true; return false; };
+        const bool got = WaitFor([f, moved] { if (moved()) return true;
                                        for (int x = 0; x < kMaxPhones; ++x) if (x != g.seat && (g.mask & (1u << x)) && g.remoteFrame[x][f % kRing] != f + 1) return false; return true; },
                                  15000, [] { SendInputs(); }, 16);
-        if (!g.host && g.epoch != epoch0) { LogShared("the host went on to the next race (at this phone's frame %u)", g.frame); EndRace("the host's next race"); return; }
+        if (moved()) { LogShared("another phone went on (to the next race, or left) at this phone's frame %u: this race ends here", g.frame); EndRace("another phone went on"); return; }
         {   // how long the frames waited for the other phone (logged every 600 frames with the frame rate: "quite laggy", 2026-12-20)
             const double ms = std::chrono::duration<double, std::milli>(Clock::now() - w0).count();
             g.waitMs += ms; if (ms > g.waitMax) g.waitMax = ms; if (ms > 2.0) ++g.waitCount; if (ms > 16.7) ++g.waitLong;
@@ -1615,7 +1625,7 @@ void OnInputFrame(CpuContext* ctx) {
     }
 
     if (g.phase == Phase::Synced) {
-        if (!RacePresent()) { EndRace("the race left"); return; }
+        if (!RacePresent()) { g.syncDyn = 0; EndRace("the race left"); return; }
         {   // (linkNextRaceMeet, 2026-12-26: the results' "Next Race" builds the next race while the phones are still in step, but each
             // phone got there on a different frame (8621, 8882, 8969 in one test: the frames counted while loading differ), so the next
             // race ran out of step from its start. Now the phones stop at the next race and meet again, as at any race: the host sends
@@ -1630,6 +1640,7 @@ void OnInputFrame(CpuContext* ctx) {
                     if (Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0) AfterInitRace(cfg);
                 } else {
                     g.syncDyn = 0; g.waitDyn = 0;          // (its next race is here already: it waits for the host's settings)
+                    for (int i = 0; i < 3; ++i) Send(BYE, g.epoch);          // (the host stops waiting for this phone's inputs)
                 }
                 return;
             }
@@ -1680,7 +1691,10 @@ void OnInputFrame(CpuContext* ctx) {
         uint32_t rm = 0;
         if (!Memory::TryRead32(kRaceManagerPtr, rm) || rm == 0) g.doneRace = 0;
         // (the game makes a RaceManager outside races too, 2026-12-17: one in section 1a before the menus' VS race: only a race section counts)
-        if (g.phase == Phase::Idle && rm != 0 && rm != g.doneRace && InRaceSection()) {
+        uint32_t dynIdle = 0;          // (linkNextRaceMeet: the next race built after this phone stopped waiting: a new race too)
+        const bool rebuilt = g.syncDyn != 0 && rm != 0 && Memory::TryRead32(rm + kRaceDynamicRandom, dynIdle) && dynIdle != 0 && dynIdle != g.syncDyn;
+        if (g.phase == Phase::Idle && rm != 0 && (rm != g.doneRace || rebuilt) && InRaceSection()) {
+            if (rebuilt) { LogShared("the next race is here: the phones meet again"); g.raceChosen = true; g.raceChosenAt = Clock::now(); g.syncDyn = 0; }
             uint32_t cfg = 0;
             if (Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0) AfterInitRace(cfg);
         }
@@ -1778,7 +1792,7 @@ void OnInputFrame(CpuContext* ctx) {
             uint32_t raceNow = 0, dynNow = 0;
             const bool oldRace = there && g.syncDyn != 0 && Memory::TryRead32(kRaceManagerPtr, raceNow) && raceNow != 0 &&
                                  Memory::TryRead32(raceNow + kRaceDynamicRandom, dynNow) && dynNow == g.syncDyn;
-            if (oldRace) { g.waitDyn = dynNow; SetNextSection(ctx, section); LogShared("still in the last race: going on to the host's next race"); }
+            if (oldRace) { g.waitDyn = dynNow; SetNextSection(ctx, section, false); LogShared("still in the last race: going on to the host's next race"); }
             else if (there) { gHostSectionAt = Clock::now(); LogShared("already going to section %02x", section); }
             else SetNextSection(ctx, section);
             g.inHostIntro = false;
