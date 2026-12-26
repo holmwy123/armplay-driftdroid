@@ -36,6 +36,11 @@ public sealed class KamekPulFile
             throw new InvalidDataException("File is neither a combined Code.pul nor a raw supported Kamek chunk.");
         }
 
+        if (TryParseConcatenated(data, out var concatenated))
+        {
+            return concatenated;
+        }
+
         var rawChunk = KamekChunk.Parse(data, 0, expectedSize: 0, index: 0);
         if (rawChunk.ChunkSize != data.Length)
         {
@@ -56,6 +61,46 @@ public sealed class KamekPulFile
         var regionIndex = Array.IndexOf(DefaultRegionOrder, regionChar);
         var chunk = Chunks.FirstOrDefault(c => c.Index == regionIndex);
         return chunk ?? throw new InvalidDataException($"Code.pul does not contain a non-empty chunk for region {regionChar} at index {regionIndex}.");
+    }
+
+    /// <summary>
+    /// ArmPlay (2026-12-26, Mario Kart Midnight 1.5 and 2.0): an older Pulsar build writes Code.pul as its four region chunks
+    /// (Kamek v3, each with its own length in its header) one after another, P E J K, with no size table in front. Read as a
+    /// combined file with those sizes.
+    /// </summary>
+    private static bool TryParseConcatenated(byte[] data, out KamekPulFile file)
+    {
+        file = null!;
+        var offsets = new List<(int Offset, int Size)>();
+        var offset = 0;
+        while (offset < data.Length)
+        {
+            if (offsets.Count == 4 || offset + KamekChunk.HeaderSize > data.Length || !KamekChunk.HasMagic(data, offset) ||
+                BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(offset + 4, 4)) != KamekChunk.Magic1)
+            {
+                return false;
+            }
+            var size = BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(offset + 0x18, 4));
+            if (size < KamekChunk.HeaderSize || size > data.Length - offset)
+            {
+                return false;
+            }
+            offsets.Add((offset, checked((int)size)));
+            offset += checked((int)size);
+        }
+        if (offsets.Count < 2 || offset != data.Length)
+        {
+            return false;
+        }
+        var chunks = new List<KamekChunk>();
+        var sizes = new uint[4];
+        for (var i = 0; i < offsets.Count; i++)
+        {
+            chunks.Add(KamekChunk.Parse(data, offsets[i].Offset, offsets[i].Size, i));
+            sizes[i] = (uint)offsets[i].Size;
+        }
+        file = new KamekPulFile(true, sizes, chunks);
+        return true;
     }
 
     private static bool TryParseCombined(byte[] data, out KamekPulFile file)

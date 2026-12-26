@@ -1740,10 +1740,12 @@ int RunTranslateModCore(string[] argsTail, string? outputDirectoryOverride)
 
     var pul = KamekPulFile.Load(codePul);
     var selected = pul.SelectRegion(region);
-    if (string.Equals(profile?.Name, "midnight-2", StringComparison.OrdinalIgnoreCase))
+    if (profile?.Name is { } pulsarPackName &&
+        (string.Equals(pulsarPackName, "midnight-2", StringComparison.OrdinalIgnoreCase) ||
+         string.Equals(pulsarPackName, "midnight-1", StringComparison.OrdinalIgnoreCase)))
     {
-        // ArmPlay (2026-12-26): Mario Kart Midnight 2, a Pulsar pack like Retro Rewind: the same NTSC-U port fixes, without stopping
-        // on a hook the table doesn't know (left out, said here)
+        // ArmPlay (2026-12-26): Mario Kart Midnight 1.5 / 2.0, Pulsar packs like Retro Rewind: the same NTSC-U port fixes, without
+        // stopping on a hook the table doesn't know (left out, said here). (Neither pack's NTSC-U chunk has any, checked 2026-12-26.)
         var corrected = pul.IsCombined && !string.Equals(region, "P", StringComparison.OrdinalIgnoreCase)
             ? RetroRewindRegionPatches.CorrectUnportedUsHooksLenient(selected, pul.SelectRegion("P"), project?.Identity.GameId, image.Value,
                 message => Console.WriteLine($"[translator] Midnight 2: {message}."))

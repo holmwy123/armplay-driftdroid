@@ -84,3 +84,14 @@ profiles:
     module_guest_base: 0x81800000
     module_link_base: 0x80394F60
     output: build/mods/retro_rewind_full_cpp
+  # ArmPlay (2026-12-26): Mario Kart Midnight (1.5), the same as midnight-2 (a Pulsar pack, the mod slot, linked by ArmPlay).
+  midnight-1:
+    enabled: true
+    requires_game_id: RMCE01
+    requires_dol_sha256: d2beec1b1645fcd134efe9e7e63774b546667764ed8d431029daccd725995694
+    code_pul: PulsarPacks/completed/Midnight1/Pack/Binaries/Code.pul
+    mod_root: PulsarPacks/completed/Midnight1/Pack
+    region: E
+    module_guest_base: 0x81800000
+    module_link_base: 0x80394F60
+    output: build/mods/retro_rewind_full_cpp

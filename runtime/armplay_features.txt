@@ -170,3 +170,5 @@ linkIntroBothWays
 linkPickOwnMenusOnly
 linkIntroSeeds
 armplayMidnight2
+armplayMidnight1
+armplayPulConcatenated
