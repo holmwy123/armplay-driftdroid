@@ -115,6 +115,16 @@ public static class RetroRewindRegionPatches
         0x3C608000, 0x88030003, 0x2C000045, 0x4C820020, 0x3C804800, 0x3C608060, 0x3804001C, 0x90034094, 0x4E800020
     ];
 
+    // ArmPlay (2026-12-26, armplayMidnightEsrb): the same hook as the Mario Kart Midnight 1.5 and 2.0 packs' older Pulsar build
+    // compiles it (stwu r0,0x4094(r4), then dcbst/sync/icbi). Left as it was, its run-time store into StaticR.rel stopped the game
+    // at boot ("forbidden executable memory write" at 0x80604094).
+    private static readonly uint[] EsrbBootHookOlder =
+    [
+        0x3C608000, 0x38630000, 0x88030003, 0x2C000045, 0x40820020, 0x3C604800, 0x3C808060, 0x3803001C, 0x94044094,
+        0x7C00206C, 0x7C0004AC, 0x7C0027AC, 0x38600000, 0x4E800020
+    ];
+    private const int EsrbStoreIndexOlder = 8;
+
     /// <summary>
     /// Translated code cannot be rewritten at run time, so the pack's NTSC-U ESRB skip becomes a
     /// static patch and its run-time store a nop.
@@ -125,13 +135,16 @@ public static class RetroRewindRegionPatches
             return chunk;
 
         var sites = new List<int>();
-        for (var offset = 0; offset + EsrbBootHook.Length * 4 <= chunk.CodeBlob.Length; offset += 4)
+        foreach (var (hook, storeIndex) in new[] { (EsrbBootHook, EsrbStoreIndex), (EsrbBootHookOlder, EsrbStoreIndexOlder) })
         {
-            var match = true;
-            for (var i = 0; i < EsrbBootHook.Length && match; i++)
-                match = BinaryPrimitives.ReadUInt32BigEndian(chunk.CodeBlob.AsSpan(offset + i * 4, 4)) == EsrbBootHook[i];
-            if (match)
-                sites.Add(offset);
+            for (var offset = 0; offset + hook.Length * 4 <= chunk.CodeBlob.Length; offset += 4)
+            {
+                var match = true;
+                for (var i = 0; i < hook.Length && match; i++)
+                    match = BinaryPrimitives.ReadUInt32BigEndian(chunk.CodeBlob.AsSpan(offset + i * 4, 4)) == hook[i];
+                if (match)
+                    sites.Add(offset + storeIndex * 4);
+            }
         }
         if (sites.Count == 0)
             return chunk;
@@ -142,7 +155,7 @@ public static class RetroRewindRegionPatches
             throw new InvalidDataException($"Retro Rewind ESRB skip target check failed at 0x{EsrbBranchSite:X8}.");
 
         var code = chunk.CodeBlob.ToArray();
-        BinaryPrimitives.WriteUInt32BigEndian(code.AsSpan(sites[0] + EsrbStoreIndex * 4, 4), 0x60000000);
+        BinaryPrimitives.WriteUInt32BigEndian(code.AsSpan(sites[0], 4), 0x60000000);
         var branch = new KamekCommand(-1, ((uint)KamekCommandId.Write32 << 24) | 0xFFFFFE, KamekCommandId.Write32,
             true, EsrbBranchSite, [EsrbSkipBranch]);
         return new KamekChunk(chunk.Index, chunk.FileOffset, chunk.BssSize, chunk.CodeSize,
