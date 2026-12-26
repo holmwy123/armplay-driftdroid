@@ -1268,8 +1268,10 @@ void OnInputFrame(CpuContext* ctx) {
                     MKW_GUEST_FUNC(80622EA0)(ctx);          // Section::GetTopLayerPage
                     const uint32_t top = ctx->gpr[3];
                     saved.Restore(ctx);
-                    // (the license page leaving was left out: its +0x1308 may still read 5A from an earlier visit while it comes in)
-                    const bool licLeaving = false && licPage != 0 && top == licPage && Memory::Read32(licPage + 0x1308) == 0x5A;
+                    // (00:02, user: the main menu still showed too long. The license page's +0x1308 is its next page: OnActivate sets it to -1
+                    // (Pages::LicenseSelect::OnActivate, USA 80632a4c), a license pressed sets 5A (the main menu). So 5A there means the
+                    // license was chosen: the black fade into the Single Player menus starts then, while the license page goes out)
+                    const bool licLeaving = licPage != 0 && top == licPage && Memory::Read32(licPage + 0x1308) == 0x5A;
                     if (top == mainPage || licLeaving) {
                         lastPress = Clock::now();
                         ctx->gpr[3] = mainPage;
@@ -1300,7 +1302,9 @@ void OnInputFrame(CpuContext* ctx) {
                 const uint32_t to = g.host ? 0x48 : 0x49;
                 Memory::Write32(sm + kSectionNext, to);
                 LogShared("straight to section %02x instead of %02x", to, next);
-            } else if (!g.host && curId == 0x49 && Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0 && Memory::Read32(cfg + kMenuScenario + 0xB50) != 1) {
+            } else if (!g.host && curId == 0x49 && !g.inHostIntro && Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0 && Memory::Read32(cfg + kMenuScenario + 0xB50) != 1) {
+                // (linkIntroKeepsHostSettings, 00:02: this put the VS settings back over the host's (a Grand Prix) just as its intro came,
+                // so the guest's race had other computer racers: not once the host's settings are here)
                 uint32_t gc = 0;
                 if (Memory::TryRead32(sm + 0x98, gc) && gc != 0) Memory::Write32(gc + 0x74, 2);
                 Memory::Write32(cfg + 0x1780, Memory::Read32(cfg + 0x1780) & ~3u);
@@ -1421,7 +1425,9 @@ void OnInputFrame(CpuContext* ctx) {
             if (!acked && now - lastScen > std::chrono::milliseconds(250)) { lastScen = now; SendScenario(); }
             static uint32_t ackLogged = 0;
             if (acked && ackLogged != g.epoch) { ackLogged = g.epoch; Log("race %u: the other phone has the race's settings", g.epoch); }
-            if (RacePresent()) StartSyncedRace();
+            // (linkIntroRaceWait, 00:02: with the course intro the race manager is already there during the intro, so both phones
+            // met and started counting frames in the intro, before the race was even built: countdown and racers off. Only in the race)
+            if (RacePresent() && InRaceSection()) StartSyncedRace();
         }
         return;
     }
@@ -1491,7 +1497,7 @@ void OnInputFrame(CpuContext* ctx) {
             g.phase = Phase::RaceComing;
         }
     }
-    if (g.phase == Phase::RaceComing && RacePresent()) {
+    if (g.phase == Phase::RaceComing && RacePresent() && InRaceSection()) {          // (linkIntroRaceWait)
         uint32_t cfg = 0;
         if (Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0) {
             // (logged: how far this phone's own race settings were from the host's)
