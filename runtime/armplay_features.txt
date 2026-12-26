@@ -129,3 +129,5 @@ armplayStuckTrace
 armplayPinReadback
 armplayPinAuto
 armplayClockLog
+armplayPinRecheck
+armplayThermalGuard

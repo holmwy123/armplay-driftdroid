@@ -2416,6 +2416,16 @@ cpu_set_t g_armplayFast;
 int g_armplayFastState = 0;
 std::vector<int> g_armplayFastTids;
 } // namespace
+/** (armplayThermalGuard) the threads put on the fastest cores go back to every core (too hot); returns how many */
+extern "C" int ArmPlayLetGoFastCores() noexcept {
+    cpu_set_t all;
+    CPU_ZERO(&all);
+    const long n = sysconf(_SC_NPROCESSORS_CONF);
+    for (long c = 0; c < n && c < CPU_SETSIZE; ++c) CPU_SET(static_cast<int>(c), &all);
+    int done = 0;
+    for (const int tid : g_armplayFastTids) if (sched_setaffinity(tid, sizeof(all), &all) == 0) ++done;
+    return done;
+}
 extern "C" int ArmPlayKeepFastCoresQuick() noexcept {
     if (g_armplayFastState <= 0) return 0;
     int moved = 0;

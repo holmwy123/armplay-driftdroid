@@ -79,13 +79,69 @@ int g_armplayRepinned = 0;  // ArmPlay (TEMP-FPS): threads put back on the faste
 // hint session, and Android/Xiaomi place them by their own game rules. Phones that keep the moves (the Fold) are left as they were.
 // Remembered in WiiCompiled/armplay_pinauto (the time it was found) for 7 days, then looked at again
 int g_armplayPinAuto = -1;
+// (armplayThermalGuard, 2026-12-25, user: "if it's getting too hot... have in settings the option to mess with thermal settings and
+// even turn it off") the game's threads are let go of the fastest cores while the CPU is at or over the limit (WiiCompiled/
+// armplay_thermal.txt: a number in C, or "off"; default 85), and taken back once it is 8 C under it. While let go, WiiCompiled/
+// armplay_thermal_hot says so (the corner display shows the CPU in red). The phone's own limits still apply on top
+bool g_armplayThermalHold = false;
+extern "C" int ArmPlayLetGoFastCores() noexcept;  // main.cpp
 namespace {
+float ArmPlayCpuTemp() {
+    std::vector<float> vals;
+    if (DIR* d = opendir("/sys/class/thermal")) {
+        while (const dirent* e = readdir(d)) {
+            if (std::strncmp(e->d_name, "thermal_zone", 12) != 0) continue;
+            const std::string base = std::string("/sys/class/thermal/") + e->d_name;
+            char type[64] = {};
+            if (FILE* f = std::fopen((base + "/type").c_str(), "r")) { if (!std::fgets(type, sizeof(type), f)) type[0] = 0; std::fclose(f); }
+            if (!strcasestr(type, "cpu") || strcasestr(type, "trip") || strcasestr(type, "step") || strcasestr(type, "limit")) continue;
+            long v = 0;
+            if (FILE* f = std::fopen((base + "/temp").c_str(), "r")) { if (std::fscanf(f, "%ld", &v) != 1) v = 0; std::fclose(f); }
+            const float c = v > 1000 ? v / 1000.0f : v > 150 ? v / 10.0f : static_cast<float>(v);
+            if (c >= 15.0f && c <= 120.0f) vals.push_back(c);
+        }
+        closedir(d);
+    }
+    if (vals.empty()) return -1.0f;
+    std::sort(vals.begin(), vals.end());
+    return vals[vals.size() / 2];
+}
+void ArmPlayThermalLook() {
+    static int limit = -2;          // -2 not read yet, -1 off
+    if (limit == -2) {
+        limit = 85;
+        if (FILE* f = std::fopen((RuntimeConfigFile::ApplicationDataDirectory() / "armplay_thermal.txt").string().c_str(), "r")) {
+            char buf[16] = {};
+            if (std::fgets(buf, sizeof(buf), f)) { if (strcasestr(buf, "off")) limit = -1; else if (const int n = std::atoi(buf); n >= 50 && n <= 105) limit = n; }
+            std::fclose(f);
+        }
+        __android_log_print(ANDROID_LOG_INFO, "DriftDroidPerfHint", "heat limit: %s%d", limit < 0 ? "off " : "", limit < 0 ? 0 : limit);
+        std::remove((RuntimeConfigFile::ApplicationDataDirectory() / "armplay_thermal_hot").string().c_str());          // (left from the last game)
+    }
+    const std::string hotFile = (RuntimeConfigFile::ApplicationDataDirectory() / "armplay_thermal_hot").string();
+    if (limit < 0) return;
+    const float t = ArmPlayCpuTemp();
+    if (t < 0) return;
+    if (!g_armplayThermalHold && t >= limit) {
+        g_armplayThermalHold = true;
+        const int n = ArmPlayLetGoFastCores();
+        if (FILE* f = std::fopen(hotFile.c_str(), "w")) { std::fprintf(f, "%.0f %d\n", t, limit); std::fclose(f); }
+        __android_log_print(ANDROID_LOG_INFO, "DriftDroidPerfHint", "CPU %.0f C, limit %d: %d threads let go of the fastest cores", t, limit, n);
+    } else if (g_armplayThermalHold && t <= limit - 8) {
+        g_armplayThermalHold = false;
+        std::remove(hotFile.c_str());
+        __android_log_print(ANDROID_LOG_INFO, "DriftDroidPerfHint", "CPU %.0f C: back on the fastest cores", t);
+    }
+}
 std::filesystem::path ArmPlayPinAutoFile() { return RuntimeConfigFile::ApplicationDataDirectory() / "armplay_pinauto"; }
 void ArmPlayPinAutoLoad() {
     static bool loaded = false;
     if (loaded) return;
     loaded = true;
-    if (FILE* f = std::fopen(ArmPlayPinAutoFile().string().c_str(), "r")) {
+    // (armplayPinRecheck, 2026-12-25: looked at again at every start, not remembered for 7 days: on the Xiaomi the moves hold once
+    // Joyose is gone, and a phone can change between two games. The old file is removed; the code that read it stays below, unused)
+    { std::error_code ec; std::filesystem::remove(ArmPlayPinAutoFile(), ec); }
+    if (false) if (FILE* f = std::fopen(ArmPlayPinAutoFile().string().c_str(), "r")) {
         long long t = 0;
         const bool ok = std::fscanf(f, "%lld", &t) == 1;
         std::fclose(f);
@@ -104,8 +160,7 @@ void ArmPlayPinAutoLook(int moved) {
     if (moved > 0) ++movedLooks;
     if (looks < 14) return;
     if (movedLooks >= 10) {
-        g_armplayPinAuto = 1;
-        if (FILE* f = std::fopen(ArmPlayPinAutoFile().string().c_str(), "w")) { std::fprintf(f, "%lld\n", static_cast<long long>(std::time(nullptr))); std::fclose(f); }
+        g_armplayPinAuto = 1;          // (armplayPinRecheck: for this game only, not written down)
         __android_log_print(ANDROID_LOG_INFO, "DriftDroidPerfHint", "core moves undone at %d of 12 looks: this phone places the threads itself; no moves, no hint session", movedLooks);
     } else {
         g_armplayPinAuto = 0;
@@ -943,7 +998,9 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
             if (f) { std::fclose(f); __android_log_print(ANDROID_LOG_INFO, "DriftDroidPerfHint", "threads put back on the fastest cores every frame (armplay_pinevery)"); }
         }
         ArmPlayPinAutoLoad();
-        const bool autoOff = g_armplayPinAuto == 1;          // (armplayPinAuto: this phone undoes the moves)
+        static uint32_t heatFrames = 0;
+        if ((heatFrames++ % 120) == 5) ArmPlayThermalLook();          // (armplayThermalGuard: every 2 s or so)
+        const bool autoOff = g_armplayPinAuto == 1 || g_armplayThermalHold;          // (armplayPinAuto: this phone undoes the moves; or too hot)
         if (!noPin && !autoOff && (pinFrames++ % 30) == 10) {
             const int moved = ArmPlayKeepFastCores();
             g_armplayRepinned += moved;  // (TEMP-FPS: how often they were off them, in the frame log)
