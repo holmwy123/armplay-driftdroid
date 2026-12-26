@@ -354,8 +354,8 @@ void Receive(const uint8_t* data, size_t len, const sockaddr_in& from) {
     case PARTS:   // (the other phone's diagnosis lines, logged here too: then one phone on the cable shows both, 2026-12-23)
         if (body > 0 && body < 1200) Log("THE OTHER PHONE: %.*s", static_cast<int>(body), reinterpret_cast<const char*>(p));
         break;
-    case INTRO_SKIP:
-        if (g.host) { g.skipUntil = Clock::now() + std::chrono::milliseconds(200); }
+    case INTRO_SKIP:          // (the other phone's intro was skipped or ended: this one's is skipped too)
+        g.skipUntil = Clock::now() + std::chrono::milliseconds(200);
         break;
     case BYE:
         Log("the other phone left");
@@ -1174,12 +1174,17 @@ void OnInputFrame(CpuContext* ctx) {
     // (BeforeInitRace, which was written for ARMPLAY_LINK_PICK but never called). Only a pick that changed from what the guest's menus
     // held at the start counts (the menus start with a default), and Miis (ids from 0x18) stay the host's choice: a Mii's look is
     // each console's own
-    if (!g.host && g.phase == Phase::Idle) {
+    // (linkPickOwnMenusOnly, 00:13: once the host's settings were here the guest read the HOST's character as its own pick (player 1 of
+    // the copied settings) and sent it: the host raced the guest as itself, with the guest's models floating over it. Only in the
+    // guest's own menus, before the host's settings came)
+    if (!g.host && g.phase == Phase::Idle && !g.inHostIntro && (CurrentSection() == 0x48 || CurrentSection() == 0x49)) {
         static auto lastPickLook = Clock::time_point{};
         static uint32_t firstSeen = 0xFFFFFFFEu;
         if (now - lastPickLook > std::chrono::seconds(1)) {
             lastPickLook = now;
             uint32_t cfg = 0;
+            static uint32_t pickApplied = 0xFFFFFFFEu;          // (linkPickOwnMenusOnly: after the host's settings came, the pick is looked for afresh)
+            if (pickApplied != g.appliedEpoch) { pickApplied = g.appliedEpoch; firstSeen = 0xFFFFFFFEu; }
             if (Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0) {
                 const uint32_t pl = cfg + kMenuScenario + kScenarioPlayers;
                 const uint32_t c = Memory::Read32(pl + kPlayerCharacter), v = Memory::Read32(pl + kPlayerVehicle);
@@ -1292,12 +1297,12 @@ void OnInputFrame(CpuContext* ctx) {
                     }
                 }
             }
-            if (!g.host && g.inHostIntro && curId >= 0x19 && curId <= 0x1D && next != curId && next >= 0x1E && next <= 0x2B &&
-                Clock::now() - gHostSectionAt > std::chrono::seconds(2)) {
-                // (linkSharedIntro: the guest's intro ended before the host's race came: it plays again until the host's race brings it)
-                Memory::Write32(sm + kSectionNext, curId);
-                LogShared("the guest's intro ended first: it plays again until the host's race comes");
-            } else
+            if ((g.host || g.inHostIntro) && curId >= 0x19 && curId <= 0x1D && next != curId && next >= 0x1E && next <= 0x2B) {
+                // (linkIntroBothWays: this phone's intro is going to the race (skipped or ended): the other phone's goes too. The guest
+                // goes on its own, with the host's settings it got with the intro; the host's race then finds it already on its way)
+                static uint32_t toldFor = 0xFFFFFFFFu;
+                if (toldFor != g.epoch) { toldFor = g.epoch; Send(INTRO_SKIP, g.epoch); LogShared("this phone's intro is going to the race (%02x): told the other phone", next); }
+            }
             if (next != curId && (next == 0x41 || (!g.host && next == 0x48))) {
                 const uint32_t to = g.host ? 0x48 : 0x49;
                 Memory::Write32(sm + kSectionNext, to);
@@ -1432,6 +1437,19 @@ void OnInputFrame(CpuContext* ctx) {
         return;
     }
 
+    // (linkIntroBothWays) the guest left the host's intro on its own and its race is here before the host's race settings: it waits
+    // for them (5 s at most), so its race doesn't run ahead
+    if (g.inHostIntro && InRaceSection() && RacePresent()) {
+        const auto t0 = Clock::now();
+        bool got = false;
+        while (Clock::now() - t0 < std::chrono::seconds(5)) {
+            { std::lock_guard<std::mutex> lock(g.mutex); got = g.scenComplete && g.appliedEpoch != g.epoch; }
+            if (got) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        LogShared("the guest's race came before the host's: waited %lld ms (%s)", static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - t0).count()), got ? "it came" : "it didn't");
+        if (!got) g.inHostIntro = false;
+    }
     // guest: a race from the host arrived: go to it
     bool complete = false;
     uint32_t epoch = 0;
@@ -1574,24 +1592,21 @@ bool FramePads(PADStatus* statuses) {
 
 void MenuPads(PADStatus* statuses) {
     if (!Active() || g.phase == Phase::Synced) return;
-    {   // (linkSharedIntro) the course intro: on the guest a press skips nothing itself, it goes to the host; the host presses A in its
-        // own intro for it (and its own presses skip it as ever); the host's race then brings the guest along
+    {   // (linkSharedIntro, linkIntroBothWays 00:13) the course intro: a press to skip it on either phone also goes to the other phone, which
+        // presses A in its own intro then, so both leave it together (the guest's own presses used to wait for the host: its intro ran
+        // on, ended first and started again)
         const uint32_t sec = CurrentSection();
-        if (sec >= 0x19 && sec <= 0x1D) {
-            if (!g.host && g.inHostIntro) {
-                static uint16_t was = 0;
-                const uint16_t b = statuses[0].err == PAD_ERR_NONE ? statuses[0].button : 0;
-                constexpr uint16_t kSkip = PAD_BUTTON_A | PAD_BUTTON_B | PAD_BUTTON_START | PAD_BUTTON_X | PAD_BUTTON_Y;
-                if ((b & kSkip) && !(was & kSkip)) { Send(INTRO_SKIP, g.epoch); LogShared("the guest pressed to skip the intro: asked the host"); }
-                was = b;
-                statuses[0].button &= static_cast<uint16_t>(~kSkip);
-            } else if (g.host) {
-                bool skip; { std::lock_guard<std::mutex> lock(g.mutex); skip = Clock::now() < g.skipUntil; }
-                if (skip) {
-                    statuses[0].button |= PAD_BUTTON_A;
-                    static auto said = Clock::time_point{};
-                    if (Clock::now() - said > std::chrono::seconds(2)) { said = Clock::now(); LogShared("the guest skipped the intro: A pressed here for it"); }
-                }
+        if (sec >= 0x19 && sec <= 0x1D && (g.host || g.inHostIntro)) {
+            static uint16_t was = 0;
+            const uint16_t b = statuses[0].err == PAD_ERR_NONE ? statuses[0].button : 0;
+            constexpr uint16_t kSkip = PAD_BUTTON_A | PAD_BUTTON_B | PAD_BUTTON_START | PAD_BUTTON_X | PAD_BUTTON_Y;
+            if ((b & kSkip) && !(was & kSkip)) { Send(INTRO_SKIP, g.epoch); LogShared("intro skip pressed here: told the other phone"); }
+            was = b;
+            bool skip; { std::lock_guard<std::mutex> lock(g.mutex); skip = Clock::now() < g.skipUntil; }
+            if (skip) {
+                statuses[0].button |= PAD_BUTTON_A;
+                static auto said = Clock::time_point{};
+                if (Clock::now() - said > std::chrono::seconds(2)) { said = Clock::now(); LogShared("the other phone left the intro: A pressed here"); }
             }
         }
     }

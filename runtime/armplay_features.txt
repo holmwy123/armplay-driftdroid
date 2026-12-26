@@ -166,3 +166,5 @@ linkSkipMainMenuEarly
 linkSharedIntro
 linkIntroRaceWait
 linkIntroKeepsHostSettings
+linkIntroBothWays
+linkPickOwnMenusOnly
