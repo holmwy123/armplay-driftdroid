@@ -1190,7 +1190,9 @@ void OnInputFrame(CpuContext* ctx) {
             // license select (page 65). On the guest it presses the first license itself, as its button does
             // (Pages::LicenseSelect::OnLicenseButtonClick, PAL 805EB7A0, USA 80632a78: the license from the button's +0x240, 1-4); the
             // buttons are the page's array at +0x468, 0x254 each (Pages::LicenseSelect::__ct). Only a first button that reads license 1)
-            if (!g.host && cur != 0 && next == 0xFFFFFFFFu) {
+            // (23:39, user: "I don't want it to auto select a licence. The user chooses that": undone (false &&). It's the page after
+            // the license, the main menu, that goes: linkSkipMainMenuPage below)
+            if (false && !g.host && cur != 0 && next == 0xFFFFFFFFu) {
                 static auto lastLook = Clock::time_point{};
                 static auto lastPress = Clock::time_point{};
                 const uint32_t licPage = Memory::Read32(cur + 0x08 + 0x65 * 4);
@@ -1210,6 +1212,38 @@ void OnInputFrame(CpuContext* ctx) {
                         MKW_GUEST_FUNC(805EB7A0)(ctx);      // Pages::LicenseSelect::OnLicenseButtonClick
                         saved.Restore(ctx);
                         LogShared("the guest's license select: the first license pressed for it");
+                    }
+                }
+            }
+            // (linkSkipMainMenuPage, 23:39: the main menu (Single Player / Multiplayer...) is a page (5A) of the title's section (3F), not
+            // section 41, so skipping 41 never caught it. On both phones, once it is the top page it does what its Single Player button
+            // does (Pages::MainMenu::OnButtonClick, USA 80831af8): ResetSectionParamsAndRacedataScenario1(page, 1), then
+            // Pages::Menu::ChangeSectionWithDelayById(page, 48, 0). The guest's 48 then becomes 49 below)
+            if (cur != 0 && next == 0xFFFFFFFFu) {
+                static auto lastLook = Clock::time_point{};
+                static auto lastPress = Clock::time_point{};
+                const uint32_t mainPage = Memory::Read32(cur + 0x08 + 0x5A * 4);
+                if (mainPage != 0 && Clock::now() - lastLook > std::chrono::milliseconds(150) && Clock::now() - lastPress > std::chrono::seconds(3)) {
+                    lastLook = Clock::now();
+                    const SavedRegs saved(ctx);
+                    const PPC_FPR f1 = ctx->fpr[1];
+                    ctx->gpr[3] = cur;
+                    MKW_GUEST_FUNC(80622EA0)(ctx);          // Section::GetTopLayerPage
+                    const uint32_t top = ctx->gpr[3];
+                    saved.Restore(ctx);
+                    if (top == mainPage && Memory::Read32(mainPage + 0x08) == 4) {          // (active: what ChangeSectionWithDelayById asks)
+                        lastPress = Clock::now();
+                        ctx->gpr[3] = mainPage;
+                        ctx->gpr[4] = 1;
+                        MKW_GUEST_FUNC(808516BC)(ctx);      // Pages::MainMenu::ResetSectionParamsAndRacedataScenario1
+                        saved.Restore(ctx);
+                        ctx->gpr[3] = mainPage;
+                        ctx->gpr[4] = 0x48;
+                        ctx->fpr[1].d = 0.0;
+                        MKW_GUEST_FUNC(80837C5C)(ctx);      // Pages::Menu::ChangeSectionWithDelayById
+                        saved.Restore(ctx);
+                        ctx->fpr[1] = f1;
+                        LogShared("the main menu: Single Player chosen for this phone");
                     }
                 }
             }

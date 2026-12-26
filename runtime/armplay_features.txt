@@ -161,3 +161,4 @@ linkGuestProfileThenCharacters
 linkGuestBrowseCourses
 linkGuestLicenseSkip
 linkGuestBeforeIntro
+linkSkipMainMenuPage
