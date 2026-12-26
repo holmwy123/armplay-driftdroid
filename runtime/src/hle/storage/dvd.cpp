@@ -139,6 +139,14 @@ struct HostReadScope {
 static bool ReadHost(const std::filesystem::path& hostPath, uint64_t offset, uint32_t length,
                      std::vector<uint8_t>& destination, DvdReadContract::HostReadFailure& failure) {
     HostReadScope scope;
+    // ArmPlay (2026-12-26, armplayCourseReadLog): each course file read from its start, into the log ("[armplay] course file ..."),
+    // to see which file each race really loads (a Retro Rewind race loaded the course of the race before)
+    if (offset == 0) {
+        const std::string p = hostPath.string();
+        if (p.find("Course") != std::string::npos || p.find("Tracks") != std::string::npos) {
+            std::cout << "[armplay] course file " << p << " (" << length << " bytes)" << std::endl;
+        }
+    }
     // (armplayDiscImage) a file of the mounted disc image: from the image's game partition, with ReadExact's failures
     if (DiscImage::Mounted()) {
         if (const auto rel = DiscImage::Relative(hostPath.string())) {

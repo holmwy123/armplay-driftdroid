@@ -192,3 +192,4 @@ armplayCourseCredit
 armplayMidnightAfterStrap
 armplayMidnightOffFrame
 armplayMidnightAfterThp
+armplayCourseReadLog
