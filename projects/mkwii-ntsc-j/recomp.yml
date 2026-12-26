@@ -84,6 +84,13 @@ profiles:
     module_guest_base: 0x81800000
     module_link_base: 0x80398C60
     output: build/mods/retro_rewind_full_cpp
+    # (the pack's own riivolution/<pack>.xml is found at run time in the folder ArmPlay passes; this name never exists there,
+    # so that folder counts as the SD card's root. Its "Pack" option on, in whatever section the pack's version names it)
+    riivolution:
+      xml: armplay-pack-xml-from-the-folder.xml
+      options:
+        - option: Pack
+          choice: 1
   # ArmPlay (2026-12-26): Mario Kart Midnight (1.5), the same as midnight-2 (a Pulsar pack, the mod slot, linked by ArmPlay).
   midnight-1:
     enabled: true
@@ -95,3 +102,10 @@ profiles:
     module_guest_base: 0x81800000
     module_link_base: 0x80398C60
     output: build/mods/retro_rewind_full_cpp
+    # (the pack's own riivolution/<pack>.xml is found at run time in the folder ArmPlay passes; this name never exists there,
+    # so that folder counts as the SD card's root. Its "Pack" option on, in whatever section the pack's version names it)
+    riivolution:
+      xml: armplay-pack-xml-from-the-folder.xml
+      options:
+        - option: Pack
+          choice: 1
