@@ -556,8 +556,8 @@ struct EdgeWiden {
     uint32_t texCoords = 0;
     uint32_t texSets = 0;
     float savedU[2][4] = {};
-    bool zoomed = false;        // (Midnight's backdrop: v cropped as well, savedV puts it back)
-    float savedV[2][4] = {};
+    bool zoomed = false;        // (Midnight's backdrop: drawn bigger; its height is put back too)
+    float savedHeight = 0.0f;
 };
 
 // ArmPlay: one texel of a GX texture in guest memory, as RGBA (the formats menu pictures use; palette formats: false). For finding
@@ -730,49 +730,45 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
     widen.active = true;
     widen.savedWidth = width;
     widen.savedX = baseX;
-    // Midnight's full-screen backdrop (as tall as the screen, reaching both sides): drawn wider to the screen's edges and zoomed, its
-    // picture kept in proportion by cropping a little off its top and bottom, instead of carried on or stretched
-    if (ArmPlayMidnightMenus() && extraLeft > 0.0f && extraRight > 0.0f && Memory::ReadFloat32(pic + 0x50) >= 400.0f && texCoords != 0) {
-        const uint32_t sets = std::min<uint32_t>(texCoordNum, 2u);
-        const float grow = (width + extraLeft + extraRight) / width;
-        Memory::WriteFloat32(basePt, baseX - extraLeft);
-        Memory::WriteFloat32(pic + 0x4C, width + extraLeft + extraRight);
-        widen.texCoords = texCoords;
-        widen.texSets = sets;
-        widen.zoomed = true;
-        for (uint32_t set = 0; set < sets; ++set) {
-            const uint32_t tc = texCoords + set * 0x20u;
-            for (uint32_t k = 0; k < 4; ++k) {
-                widen.savedU[set][k] = Memory::ReadFloat32(tc + (k / 2) * 0x10u + (k % 2) * 8u);
-                widen.savedV[set][k] = Memory::ReadFloat32(tc + (k / 2) * 0x10u + (k % 2) * 8u + 4u);
-            }
-            // v: top row (k 0, 1) and bottom row (k 2, 3) pulled toward the middle by the same factor the width grew
-            for (uint32_t col = 0; col < 2; ++col) {
-                const float top = widen.savedV[set][col];
-                const float bottom = widen.savedV[set][2 + col];
-                const float mid = 0.5f * (top + bottom);
-                const float half = 0.5f * (bottom - top) / grow;
-                Memory::WriteFloat32(tc + col * 8u + 4u, mid - half);
-                Memory::WriteFloat32(tc + 0x10u + col * 8u + 4u, mid + half);
-            }
-        }
+    // Midnight's title backdrop (two pictures as wide as the 16:9 frame, one over the other: its sky and its road and racers): zoomed
+    // as one picture about the middle of the screen until it fills the screen's width, so it keeps its proportions; what goes past the
+    // top and bottom is off the screen (user, 2026-12-26: carried-on edge colours looked bad). Each picture of exactly the frame's
+    // width, clamped (not a repeating strip such as the menus' "line"), grows by the same factor about the same point
+    if (ArmPlayMidnightMenus() && std::fabs(left + frameHalf) < 3.0f && std::fabs(right - frameHalf) < 3.0f) {
+        const uint32_t material = Memory::Read32(pic + 0x28);
+        const uint32_t texInfo = material != 0 ? Memory::Read32(material + 0x40) : 0;
+        const bool clamped = texInfo != 0 && ((Memory::Read32(texInfo + 0x18) >> 25) & 3u) == 0;
+        const float scaleY = Memory::ReadFloat32(pic + 0x98);           // global matrix m11
+        const float transY = Memory::ReadFloat32(pic + 0xA0);           // global matrix m13
+        if (clamped && std::fabs(scaleY) >= kTiny) {
+            const float grow = screenHalf / frameHalf;
+            const float baseY = Memory::ReadFloat32(basePt + 4);
+            const float height = Memory::ReadFloat32(pic + 0x50);
+            // a point p of the picture (its own units) at screen position s*p + t moves to g*(s*p + t): p' = g*p + (g - 1)*t/s
+            Memory::WriteFloat32(basePt, grow * baseX + (grow - 1.0f) * transX / scaleX);
+            Memory::WriteFloat32(basePt + 4, grow * baseY + (grow - 1.0f) * transY / scaleY);
+            Memory::WriteFloat32(pic + 0x4C, width * grow);
+            Memory::WriteFloat32(pic + 0x50, height * grow);
+            widen.zoomed = true;
+            widen.savedHeight = height;
 #if defined(__ANDROID__)
-        {   // (TEMP-MIDNIGHT: which pictures were zoomed, WiiCompiled/armplay_edges.txt is the plain game's list)
-            static std::vector<std::string> seen;
-            char name[17] = {};
-            for (int i = 0; i < 16; ++i) name[i] = static_cast<char>(Memory::Read8(pic + 0xBC + i));
-            if (seen.size() < 60 && std::find(seen.begin(), seen.end(), std::string(name)) == seen.end()) {
-                seen.push_back(name);
-                static const std::string path = (RuntimeConfigFile::ApplicationDataDirectory() / "armplay_midnight_menus.txt").string();
-                if (FILE* f = std::fopen(path.c_str(), seen.size() == 1 ? "w" : "a")) {
-                    std::fprintf(f, "%-16s zoom %.3f  left %.1f right %.1f frame %.1f width %.1f h %.1f\n", name, grow, left, right, frameHalf,
-                                 width, Memory::ReadFloat32(pic + 0x50));
-                    std::fclose(f);
+            {   // (TEMP-MIDNIGHT: which pictures were zoomed, into WiiCompiled/armplay_midnight_menus.txt)
+                static std::vector<std::string> seen;
+                char name[17] = {};
+                for (int i = 0; i < 16; ++i) name[i] = static_cast<char>(Memory::Read8(pic + 0xBC + i));
+                if (seen.size() < 60 && std::find(seen.begin(), seen.end(), std::string(name)) == seen.end()) {
+                    seen.push_back(name);
+                    static const std::string path = (RuntimeConfigFile::ApplicationDataDirectory() / "armplay_midnight_menus.txt").string();
+                    if (FILE* f = std::fopen(path.c_str(), seen.size() == 1 ? "w" : "a")) {
+                        std::fprintf(f, "%-16s zoom %.3f  left %.1f right %.1f frame %.1f width %.1f h %.1f y %.1f sy %.3f ty %.1f\n", name, grow,
+                                     left, right, frameHalf, width, height, baseY, scaleY, transY);
+                        std::fclose(f);
+                    }
                 }
             }
-        }
 #endif
-        return widen;
+            return widen;
+        }
     }
     {
         // a clamped picture running on past the frame on a side being widened: the column just inside the frame carries on there
@@ -1060,15 +1056,12 @@ void PutPictureBack(uint32_t pic, const EdgeWiden& widen) {
         return;
     }
     Memory::WriteFloat32(pic + 0x4C, widen.savedWidth);
+    if (widen.zoomed) Memory::WriteFloat32(pic + 0x50, widen.savedHeight);
     for (uint32_t set = 0; set < widen.texSets; ++set) {
         const uint32_t tc = widen.texCoords + set * 0x20u;
         for (uint32_t row = 0; row < 2; ++row) {
             Memory::WriteFloat32(tc + row * 0x10u, widen.savedU[set][row * 2]);
             Memory::WriteFloat32(tc + row * 0x10u + 8, widen.savedU[set][row * 2 + 1]);
-            if (widen.zoomed) {
-                Memory::WriteFloat32(tc + row * 0x10u + 4, widen.savedV[set][row * 2]);
-                Memory::WriteFloat32(tc + row * 0x10u + 0xC, widen.savedV[set][row * 2 + 1]);
-            }
         }
     }
 }
