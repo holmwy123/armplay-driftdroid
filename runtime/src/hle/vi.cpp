@@ -171,6 +171,8 @@ void ArmPlayPinAutoLook(int moved) {
 }
 // Wall time this thread spent in VI pacing sleeps; the hint subtracts it to get the frame's work.
 thread_local int64_t t_paceSleepNanos = 0;
+// (armplayWaitLog, 2026-12-25) all the pacing sleep, never reset (the frame log takes its own differences)
+thread_local int64_t t_armplayPaceTotalNs = 0;
 
 // Android Dynamic Performance Framework hint (API 33+), ported from KartPad (chrissotraidis/wiicompiled 5c195c46).
 // Declares the per-frame budget and reports each produced frame's wall-clock work (pacing sleeps excluded) so the OS
@@ -390,7 +392,9 @@ void SleepPreciselyUntil(Clock::time_point deadline, bool finishWithSpin = false
 #if defined(__ANDROID__)
     const auto sleepStart = Clock::now();
     SleepPreciselyUntilImpl(deadline, finishWithSpin, spinWindow);
-    t_paceSleepNanos += std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - sleepStart).count();
+    const int64_t sleptNs = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - sleepStart).count();
+    t_paceSleepNanos += sleptNs;
+    t_armplayPaceTotalNs += sleptNs;
 #else
     SleepPreciselyUntilImpl(deadline, finishWithSpin, spinWindow);
 #endif
@@ -1025,16 +1029,27 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
         // handing the frame to the GPU/screen, waiting for the next retrace, and the core it was on
         static Clock::time_point prevEnd = Clock::now();
         static timespec prevCpu{};
-        static char worst[160] = "";
+        static char worst[220] = "";
         const auto ms = [](Clock::duration d) { return std::chrono::duration<double, std::milli>(d).count(); };
         const double workMs = ms(apT0 - prevEnd);
         const double cpuMs = (apC0.tv_sec - prevCpu.tv_sec) * 1000.0 + (apC0.tv_nsec - prevCpu.tv_nsec) / 1e6;
         prevEnd = apT2;
         clock_gettime(CLOCK_THREAD_CPUTIME_ID, &prevCpu);
+        // (armplayWaitLog, 2026-12-25: the last late frames had the game running ~13 ms of a 27 ms frame: where the rest went. The pacing
+        // sleep (waiting for the Wii's next retrace) and the time the thread was ready but had no core (schedstat's run-queue wait);
+        // what is left is waiting on something else, a lock or another thread)
+        static int64_t prevPace = 0;
+        static unsigned long long prevQueue = 0;
+        const double paceMs = (t_armplayPaceTotalNs - prevPace) / 1e6;
+        prevPace = t_armplayPaceTotalNs;
+        unsigned long long runNs = 0, queueNs = 0, slices = 0;
+        if (FILE* ss = std::fopen("/proc/thread-self/schedstat", "r")) { if (std::fscanf(ss, "%llu %llu %llu", &runNs, &queueNs, &slices) != 3) queueNs = prevQueue; std::fclose(ss); }
+        const double queueMs = prevQueue != 0 && queueNs >= prevQueue ? (queueNs - prevQueue) / 1e6 : 0.0;
+        prevQueue = queueNs;
         const double gap = ms(now - last);
         if (gap > longest) {
-            std::snprintf(worst, sizeof(worst), " (game %.1f ms, of it running %.1f ms, on core %d; present %.1f ms; wait %.1f ms)",
-                          workMs, cpuMs, apCore, ms(apT1 - apT0), ms(apT2 - apT1));
+            std::snprintf(worst, sizeof(worst), " (game %.1f ms, of it running %.1f ms, pacing sleep %.1f ms, waiting for a core %.1f ms, on core %d; present %.1f ms; wait %.1f ms)",
+                          workMs, cpuMs, paceMs, queueMs, apCore, ms(apT1 - apT0), ms(apT2 - apT1));
         }
         longest = std::max(longest, gap);
         last = now;
