@@ -3075,7 +3075,12 @@ bool OpenQuickPanel() noexcept {
     return g_quickPanelVisible && !wasOpen;  // false when the full menu is open or the panel already was
 }
 
+static bool ArmPlayMidnightPack();
 void NotifyStrapInputAccepted() noexcept {
+    if (ArmPlayMidnightPack()) {
+        std::cout << "[armplay] Midnight: the warning screen's button check ran; the cover waits for the title screen" << std::endl;
+        return;          // (armplayMidnightAfterThp)
+    }
     bool expected = false;
     if (g_strapInputAccepted.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
         g_startupDismissFrame.store(g_presentedFrame + kStrapTransitionCoverFrames,
@@ -3097,10 +3102,20 @@ static bool ArmPlayMidnightPack() {
 // ArmPlay (armplayMidnightNoStrap, 2026-12-26): a game picture (not black) was handed to the screen. Midnight skips the warning
 // screen, so its first real picture is its title screen: the start-up cover (and ArmPlay's loading screen, which waits for it) goes
 // then. ("Scene Exit" alone came too late: the first one is only reported when the title screen is left)
+// ArmPlay (2026-12-26, armplayMidnightAfterThp): the movie player ("RVL_SDK - THP" reported) is set up as the title screen starts,
+// after the warning screen; Midnight's cover only goes with a picture shown after that (the warning screen still flashed up). Its
+// warning screen's own button check doesn't lift the cover either (NotifyStrapInputAccepted); "Scene Exit" still does, as a fallback
+static std::atomic_bool g_armplayThpSeen{false};
+void NotifyMoviePlayerStarted() noexcept {
+    g_armplayThpSeen.store(true, std::memory_order_release);
+}
+
 void NotifyGamePicturePresented() noexcept {
-    if (g_strapInputAccepted.load(std::memory_order_acquire) || !ArmPlayMidnightPack()) {
+    if (g_strapInputAccepted.load(std::memory_order_acquire) || !ArmPlayMidnightPack() ||
+        !g_armplayThpSeen.load(std::memory_order_acquire)) {
         return;
     }
+    std::cout << "[armplay] Midnight's first picture after the movie player started: the start-up cover goes" << std::endl;
     g_strapInputAccepted.store(true, std::memory_order_release);
     bool expected = false;
     if (g_bootSceneExited.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
