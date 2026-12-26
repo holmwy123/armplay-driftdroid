@@ -157,3 +157,4 @@ armplayFold43Wide
 linkGuestNoOwnStart2
 linkGuestNoCups2
 linkGuestDrift
+linkGuestProfileThenCharacters

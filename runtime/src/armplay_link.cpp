@@ -1181,16 +1181,32 @@ void OnInputFrame(CpuContext* ctx) {
                 static uint32_t lastCur = 0xFFFFFFFEu, lastNext = 0xFFFFFFFEu;
                 if (curId != lastCur || next != lastNext) { lastCur = curId; lastNext = next; LogShared("sections: current %02x, next %02x", curId, next); }
             }
-            if (next != curId && next == 0x41) {
-                Memory::Write32(sm + kSectionNext, 0x48);
-                LogShared("straight to the Single Player menus (section 48 instead of the main menu)");
-            } else if (!g.host && curId == 0x48 && next != curId && next >= 0x19 && next <= 0x2B && Clock::now() - gHostSectionAt > std::chrono::seconds(10)) {
+            // (linkGuestProfileThenCharacters, 23:11, user: "all the connected user does is select a profile, then it goes straight to
+            // character selection". The guest's menus are the "change driver" ones (section 49), which start at the character select,
+            // with the VS settings put back whenever its character select set them otherwise (CharacterSelect::OnInit writes the game
+            // mode: in 49 it was Time Trial, 22:15). Its mode select (48) is never reached: 48 and the main menu go to 49)
+            const bool guestMenus = curId == 0x48 || curId == 0x49;
+            if (next != curId && (next == 0x41 || (!g.host && next == 0x48))) {
+                const uint32_t to = g.host ? 0x48 : 0x49;
+                Memory::Write32(sm + kSectionNext, to);
+                LogShared("straight to section %02x instead of %02x", to, next);
+            } else if (!g.host && curId == 0x49 && Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0 && Memory::Read32(cfg + kMenuScenario + 0xB50) != 1) {
+                uint32_t gc = 0;
+                if (Memory::TryRead32(sm + 0x98, gc) && gc != 0) Memory::Write32(gc + 0x74, 2);
+                Memory::Write32(cfg + 0x1780, Memory::Read32(cfg + 0x1780) & ~3u);
+                Memory::Write32(cfg + 0x1770, 0);
+                const uint32_t menu = cfg + kMenuScenario;
+                for (uint32_t i = 0; i < 12; ++i) Memory::Write32(menu + kScenarioPlayers + i * kPlayerSize + kPlayerType, i == 0 ? 0 : 1);
+                Memory::Write32(menu + 0xB50, 1);          // VS
+                Memory::Write32(menu + 0xB54, 5);
+                LogShared("the guest's menus: VS settings put back");
+            } else if (!g.host && guestMenus && next != curId && next >= 0x19 && next <= 0x2B && Clock::now() - gHostSectionAt > std::chrono::seconds(10)) {
                 // (linkGuestNoOwnStart2, 22:49: the guest got past the cup select to the course and into section 1A (the race's
                 // course intro) before the race; sent back from there to the menus it crashed. Now caught while still in the menus,
                 // 19-2B: the course intros and the races)
-                Memory::Write32(sm + kSectionNext, 0x48);
+                Memory::Write32(sm + kSectionNext, 0x49);
                 LogShared("the guest's own menus started a race (section %02x): back to the character select, the host starts races", next);
-            } else if (!g.host && curId == 0x48 && cur != 0 && Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0) {          // (any next: it needn't read 48 once there)
+            } else if (!g.host && guestMenus && cur != 0 && Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0) {          // (any next: it needn't read 48 once there)
                 static auto lastSkip = Clock::time_point{};
                 const uint32_t modePage = Memory::Read32(cur + 0x08 + 0x69 * 4);
                 const uint32_t cupPage = Memory::Read32(cur + 0x08 + 0x6E * 4);
