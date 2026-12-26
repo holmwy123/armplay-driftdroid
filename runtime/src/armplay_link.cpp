@@ -1236,7 +1236,9 @@ void OnInputFrame(CpuContext* ctx) {
                         saved.Restore(ctx);
                         ctx->fpr[1] = f1;
                         LogShared("the guest skips the mode select: VS, straight to the character select");
-                    } else if (top != 0 && (top == cupPage || (coursePage != 0 && top == coursePage))) {
+                    } else if (false && top != 0 && (top == cupPage || (coursePage != 0 && top == coursePage))) {
+                        // (linkGuestBrowseCourses, 23:22: undone, the guest may look through the cups and courses now; pressing a course
+                        // does nothing on the guest: hle/course_click.cpp)
                         // (linkGuestNoCups, 22:18: picking a track sent the guest back to the character select and it lost its place;
                         // the cup select page goes straight back to the drift select, so confirming the kart does nothing)
                         // (linkGuestNoCups2: looked at every frame, not every 1.5 s: tapping through the cups reached a course)

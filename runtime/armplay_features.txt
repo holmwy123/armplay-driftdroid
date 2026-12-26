@@ -158,3 +158,4 @@ linkGuestNoOwnStart2
 linkGuestNoCups2
 linkGuestDrift
 linkGuestProfileThenCharacters
+linkGuestBrowseCourses
