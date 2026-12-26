@@ -136,3 +136,4 @@ armplayMinimapCallCache
 armplayRepackLayoutCache
 armplayFastRepack2
 armplayWaitLog
+linkResultRowSlot
