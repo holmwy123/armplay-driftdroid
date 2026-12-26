@@ -245,6 +245,7 @@ struct State {
     bool restartSeeds = false;       // seeds for a next race were given while in step: reseed once its new race is there
     uint32_t restarts = 0;           // next races built while in step (each one's seeds come from its number, not from the frame:
     uint32_t restartAskFrame = 0;    // the phones may ask on different frames); the frame of the last ask (+1, 0 none)
+    uint32_t waitDyn = 0;            // guest: the finished race's dynamic Random, while it goes on to the host's next race (linkNextRaceMeet)
     uint32_t frame = 0;              // the synced race's frame
     Pad12 local[kRing]{};
     uint32_t localFrame[kRing]{};    // +1
@@ -1292,8 +1293,11 @@ void RunSyncedFrame() {
     if (g.frame >= g.delay) {
         const uint32_t f = g.frame;
         const auto w0 = Clock::now();
-        const bool got = WaitFor([f] { for (int x = 0; x < kMaxPhones; ++x) if (x != g.seat && (g.mask & (1u << x)) && g.remoteFrame[x][f % kRing] != f + 1) return false; return true; },
+        static uint32_t epoch0; epoch0 = g.epoch;
+        const bool got = WaitFor([f] { if (!g.host && g.epoch != epoch0) return true;          // (linkNextRaceMeet: the host's next race came)
+                                       for (int x = 0; x < kMaxPhones; ++x) if (x != g.seat && (g.mask & (1u << x)) && g.remoteFrame[x][f % kRing] != f + 1) return false; return true; },
                                  15000, [] { SendInputs(); }, 16);
+        if (!g.host && g.epoch != epoch0) { LogShared("the host went on to the next race (at this phone's frame %u)", g.frame); EndRace("the host's next race"); return; }
         {   // how long the frames waited for the other phone (logged every 600 frames with the frame rate: "quite laggy", 2026-12-20)
             const double ms = std::chrono::duration<double, std::milli>(Clock::now() - w0).count();
             g.waitMs += ms; if (ms > g.waitMax) g.waitMax = ms; if (ms > 2.0) ++g.waitCount; if (ms > 16.7) ++g.waitLong;
@@ -1612,23 +1616,22 @@ void OnInputFrame(CpuContext* ctx) {
 
     if (g.phase == Phase::Synced) {
         if (!RacePresent()) { EndRace("the race left"); return; }
-        {   // (linkNextRaceInStep) the race was built again while in step: every Random in it gets the same seeds on every phone
-            uint32_t race = 0, dyn = 0, sta = 0;
+        {   // (linkNextRaceMeet, 2026-12-26: the results' "Next Race" builds the next race while the phones are still in step, but each
+            // phone got there on a different frame (8621, 8882, 8969 in one test: the frames counted while loading differ), so the next
+            // race ran out of step from its start. Now the phones stop at the next race and meet again, as at any race: the host sends
+            // the race's settings anew, every phone waits at the meeting point, then all start counting from frame 0 together)
+            uint32_t race = 0, dyn = 0;
             if (Memory::TryRead32(kRaceManagerPtr, race) && race != 0 && Memory::TryRead32(race + kRaceDynamicRandom, dyn) && dyn != 0 && dyn != g.syncDyn) {
-                g.syncDyn = dyn;
-                const uint64_t base = g.baseTime ^ (static_cast<uint64_t>(g.epoch) << 40) ^ (static_cast<uint64_t>(g.restarts) << 8);
-                Memory::TryRead32(race + kRaceStaticRandom, sta);
-                for (const uint32_t r : {dyn, sta}) {
-                    if (r == 0 || !Memory::Contains(r, kRandomSize)) continue;
-                    uint64_t z = base + (r == dyn ? 0x1234567ull : 0x7654321ull);
-                    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull; z = (z ^ (z >> 27)) * 0x94D049BB133111EBull; z ^= z >> 31;
-                    Memory::Write32(r + 8, uint32_t(z >> 32)); Memory::Write32(r + 12, uint32_t(z));
-                    Memory::Write32(r + 16, uint32_t(z >> 32)); Memory::Write32(r + 20, uint32_t(z));
+                LogShared("the next race was built while in step (frame %u): the phones meet again", g.frame);
+                EndRace("the next race");
+                if (g.host) {
+                    uint32_t cfg = 0;
+                    g.raceChosen = true; g.raceChosenAt = Clock::now();          // (the same phones)
+                    if (Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0) AfterInitRace(cfg);
+                } else {
+                    g.syncDyn = 0; g.waitDyn = 0;          // (its next race is here already: it waits for the host's settings)
                 }
-                const uint32_t n = ReseedRandoms(base);
-                LogShared("the race was built again while in step (next race) at frame %u: its Randoms and %u others given the same seeds%s", g.frame, n, g.restartSeeds ? "" : " (no seeds were asked for)");
-                g.restartSeeds = false;
-                LogHashParts("next race");
+                return;
             }
         }
         RunSyncedFrame();
@@ -1771,11 +1774,21 @@ void OnInputFrame(CpuContext* ctx) {
         } else {
             uint32_t smNow = 0;
             const bool there = CurrentSection() == section || (Memory::TryRead32(kSectionManagerPtr, smNow) && smNow != 0 && Memory::Read32(smNow + kSectionNext) == section);
-            if (there) { gHostSectionAt = Clock::now(); LogShared("already going to section %02x", section); }
+            // (linkNextRaceMeet) still in the finished race (its results) while the host has gone on: it goes on to the next race too
+            uint32_t raceNow = 0, dynNow = 0;
+            const bool oldRace = there && g.syncDyn != 0 && Memory::TryRead32(kRaceManagerPtr, raceNow) && raceNow != 0 &&
+                                 Memory::TryRead32(raceNow + kRaceDynamicRandom, dynNow) && dynNow == g.syncDyn;
+            if (oldRace) { g.waitDyn = dynNow; SetNextSection(ctx, section); LogShared("still in the last race: going on to the host's next race"); }
+            else if (there) { gHostSectionAt = Clock::now(); LogShared("already going to section %02x", section); }
             else SetNextSection(ctx, section);
             g.inHostIntro = false;
             g.phase = Phase::RaceComing;
         }
+    }
+    if (g.waitDyn != 0) {          // (linkNextRaceMeet: the last race still up: not met with)
+        uint32_t raceNow = 0, dynNow = 0;
+        if (Memory::TryRead32(kRaceManagerPtr, raceNow) && raceNow != 0 && Memory::TryRead32(raceNow + kRaceDynamicRandom, dynNow) && dynNow == g.waitDyn) return;
+        g.waitDyn = 0;
     }
     if (g.phase == Phase::RaceComing && RacePresent() && InRaceSection()) {          // (linkIntroRaceWait)
         uint32_t cfg = 0;
