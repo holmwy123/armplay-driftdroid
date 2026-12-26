@@ -778,9 +778,18 @@ bool OwnScreenScenario(uint32_t scenario, const char* when) {
         LogShared("own screen (%s, from 1-player menus): showing player %u", when, g.me + 1);
         return true;
     }
-    if (!g.ownScreen || Memory::Read8(scenario + 5) != 2 || Memory::Read8(scenario + 6) != 2) return false;
+    const uint8_t sc5 = Memory::Read8(scenario + 5), sc6 = Memory::Read8(scenario + 6);
+    const bool multi = g.players >= 3 && sc5 >= 2 && sc5 <= 4 && sc6 >= 2 && sc6 <= 4;          // (linkMultiOwnScreen: 3-4 humans)
+    if (!g.ownScreen || (!(sc5 == 2 && sc6 == 2) && !multi)) return false;
     Memory::Write8(scenario + 5, 1);
     Memory::Write8(scenario + 0xB64, static_cast<uint8_t>(g.me));
+    if (multi) {
+        for (uint32_t k = 1; k < 4; ++k) Memory::Write8(scenario + 0xB64 + k, 0xFF);
+        for (uint32_t i = 0; i < 12; ++i) {
+            const uint32_t pl = scenario + kScenarioPlayers + i * kPlayerSize;
+            if (Memory::Read8(pl + kPlayerScreen) <= 3) Memory::Write8(pl + kPlayerScreen, i == static_cast<uint32_t>(g.me) ? 0 : 0xFF);
+        }
+    }
     LogShared("own screen (%s): 1 screen, showing player %u", when, g.me + 1);
     return true;
 }
@@ -978,7 +987,13 @@ void OwnScreenSetupImpl(CpuContext* ctx, uint32_t scenario) {
         LogShared("own screen (set-up, from 1-player menus): showing player %u", g.me + 1);
         return;
     }
-    if (Memory::Read8(sp + 9) != 2 || Memory::Read8(sp + 8) != 2) return;
+    // (linkMultiOwnScreen, 2026-12-26, user: "it's doing 4 players split screen instead of each of us getting an individual screen":
+    // with two or three guests the race's set-up counted 3-4 local players and gave each a screen (screens 4, local 3), which only the
+    // 2-player counts below were turned back from. Now any 2-4 humans of a linked race: one screen, this phone's player, as 2 players)
+    const uint8_t screensNow = Memory::Read8(sp + 9), localNow = Memory::Read8(sp + 8);
+    const bool multi = g.players >= 3 && screensNow >= 2 && screensNow <= 4 && localNow >= 2 && localNow <= 4;
+    if (!(screensNow == 2 && localNow == 2) && !multi) return;
+    if (multi) LogShared("own screen (set-up): %u screens and %u local players made 1 and 1 (%d players)", screensNow, localNow, g.players);
     Memory::Write8(sp + 9, 1);
     // (linkOwnScreenOneLocal, 22:57: with 2 local players the race HUD (Pages::RaceHUD, its race balloons, reading the race settings'
     // local player count +0x26 inline in many places) was still the 2-player one over the full screen (two "12th", two countdowns)
@@ -997,7 +1012,7 @@ void OwnScreenSetupImpl(CpuContext* ctx, uint32_t scenario) {
     for (uint32_t i = 0; i < 12; ++i) {
         const uint32_t pl = scenario + kScenarioPlayers + i * kPlayerSize;
         const uint8_t d = Memory::Read8(pl + kPlayerScreen);
-        if (d == 0 || d == 1) Memory::Write8(pl + kPlayerScreen, i == g.me ? 0 : 0xFF);
+        if (d <= 3) Memory::Write8(pl + kPlayerScreen, i == g.me ? 0 : 0xFF);          // (screens 0-3: linkMultiOwnScreen)
     }
     // (21:42: the guest still crashed in DriverLimbs while its race was built: the full driver resources go to the console's FIRST
     // local player (local index +0xE == 0), which on the guest is the host's racer. So on the guest the two local indices swap: its
