@@ -28,7 +28,10 @@ bool g_widescreenConfigured = false;
 // widescreen on: the 16:9 picture stretched up for it got some menus and HUD wrong (user, 2026-12-23, Z Fold 8). Widescreen comes back by
 // itself when the screen gets wide again (the phone folded / turned). The player's widescreen setting is kept; SCGetAspectRatio asks here
 std::atomic<bool> g_armplayNarrow{false};
-constexpr float kArmPlayNarrowAspect = 1.42f;          // (4:3 is 1.333, 3:2 is 1.5; a 16:10 tablet, 1.6, keeps widescreen)
+// (armplayFold43, 2026-12-25: was 1.42. The Z Fold 8's inner screen plays at about 1.58:1, so it got the 16:9 picture with blank bands
+// above and below the menus. Now anything narrower than 1.7:1 plays the 4:3 picture made wider to the screen, with the menus widened
+// the same way as past 16:9 (user: "use the 4x3 and then extend out the edges"); phones (2:1 and wider) keep 16:9)
+constexpr float kArmPlayNarrowAspect = 1.7f;          // (4:3 is 1.333, 3:2 is 1.5, 16:10 1.6, 16:9 1.778)
 bool ArmPlayNarrowSurface(uint32_t w, uint32_t h) {
     return w != 0 && h != 0 && static_cast<float>(w) / static_cast<float>(h) < kArmPlayNarrowAspect;
 }
@@ -52,6 +55,17 @@ const uint32_t kSystemManagerInstance = MKW_GADDR(80386000);
 // SystemManager::Init (PAL 0x8000AC50) stores SCGetAspectRatio's answer here (0 = 4:3, 1 = 16:9);
 // menu and HUD layout code reads it from this field rather than asking SC again.
 constexpr uint32_t kSystemManagerAspectRatioOffset = 0x58u;
+
+// (armplayFold43) the frame the menus are laid out in: 4:3 (608 units) when the game runs its 4:3 picture, else 16:9 (832), and the
+// canvas record that is made wider than it on a wider screen. Everything below that widens past "the frame" measures from this
+bool ArmPlayGame43() {
+    const uint32_t sm = Memory::Read32(kSystemManagerInstance);
+    return sm != 0 && Memory::Read32(sm + kSystemManagerAspectRatioOffset) == 0;
+}
+uint32_t ArmPlayFrameRecord() { return ArmPlayGame43() ? kEggScreenRecord43 : kEggScreenRecord169; }
+float ArmPlayFrameWidth() {
+    return static_cast<float>(ArmPlayGame43() ? MkwDynamicAspect::kEggRecordWidth43 : MkwDynamicAspect::kEggRecordWidth169);
+}
 
 // -1 = nothing pending, otherwise the requested widescreen flag.
 std::atomic<int> g_pendingAspectMode{-1};
@@ -379,9 +393,8 @@ extern "C" void ControlLoader_LoadVariant_HLE_805c33a8(CpuContext* ctx)
         uint32_t surfaceWidth = 0;
         uint32_t surfaceHeight = 0;
         AuroraGetSurfaceSize(&surfaceWidth, &surfaceHeight);
-        wide = static_cast<float>(MkwDynamicAspect::EggRecordWidth(
-                   MkwDynamicAspect::kEggRecordWidth169, surfaceWidth, surfaceHeight)) /
-               static_cast<float>(MkwDynamicAspect::kEggRecordWidth169);
+        const uint32_t frameW = widescreen ? MkwDynamicAspect::kEggRecordWidth169 : MkwDynamicAspect::kEggRecordWidth43;          // (armplayFold43)
+        wide = static_cast<float>(MkwDynamicAspect::EggRecordWidth(frameW, surfaceWidth, surfaceHeight)) / static_cast<float>(frameW);
     }
     // RaceConfig's race scenario holds the number of screens (HUDs) at +0x29.
     const uint32_t raceConfig = Memory::Read32(MKW_GADDR(809BD728));
@@ -433,7 +446,7 @@ extern "C" void ControlLoader_LoadVariant_HLE_805c33a8(CpuContext* ctx)
         // as tested in Dolphin) moves out by the extra width, keeping its distance from the
         // screen edge; centred controls (countdown, banners, pause menu, name tags) stay.
         const float extra =
-            0.5f * static_cast<float>(MkwDynamicAspect::kEggRecordWidth169) * (wide - 1.0f);
+            0.5f * ArmPlayFrameWidth() * (wide - 1.0f);
         position[0] += position[0] > 0.0f ? extra : -extra;
     } else if (expansion > 1.05f && named && IsFullScreenLayout(layout)) {
         // Split-screen variants sit off centre; their offset stretches with them.
@@ -479,11 +492,11 @@ PPC_NATIVE_OVERRIDE_VOID(805C33A8, ControlLoader_LoadVariant_HLE_805c33a8, (CpuC
 // 2D drawing is cut at the frame's right edge (as a 16:9 TV shows it; ArmPlayAwardScissor, gx_transform.cpp), the left side isn't
 // (the cup's icon ends a little past it). Set and cleared by ControlLoader_LoadVariant_HLE
 float ArmPlayFrameRightFraction() {
-    const float canvas = static_cast<float>(Memory::Read16(kEggScreenRecord169));
-    if (!(canvas > MkwDynamicAspect::kEggRecordWidth169 + 8.0f)) return 1.0f;
+    const float canvas = static_cast<float>(Memory::Read16(ArmPlayFrameRecord()));
+    if (!(canvas > ArmPlayFrameWidth() + 8.0f)) return 1.0f;
     // (40 units inside the 16:9 frame's edge, of its 832: the cup's icon waits partly inside the frame before it slides in, and half
     // of it showed there; the standings and rank end about 50 units inside it, so nothing of the finished screen is cut)
-    return 0.5f + 0.5f * (static_cast<float>(MkwDynamicAspect::kEggRecordWidth169) - 80.0f) / canvas;
+    return 0.5f + 0.5f * (ArmPlayFrameWidth() - 80.0f) / canvas;
 }
 bool g_armplayAwardClip = false;
 uint32_t g_armplayAwardGen = 0;
@@ -598,9 +611,9 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
         return widen;
     }
     const float screenHalf = 1.0f / p0;
-    const float canvas = static_cast<float>(Memory::Read16(kEggScreenRecord169));
-    if (!(canvas > MkwDynamicAspect::kEggRecordWidth169 + 8.0f)) {
-        return widen;                                          // not wider than 16:9
+    const float canvas = static_cast<float>(Memory::Read16(ArmPlayFrameRecord()));
+    if (!(canvas > ArmPlayFrameWidth() + 8.0f)) {
+        return widen;                                          // not wider than the frame (16:9, or 4:3: armplayFold43)
     }
     // The screen's own 2D projection: as wide as one of the canvas records (the menus draw with the
     // framebuffer-width one, 608 x the widening, and scale the layout into it by the view matrix).
@@ -609,7 +622,7 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
         std::fabs(2.0f * screenHalf - canvas43) > canvas43 * 0.02f) {
         return widen;
     }
-    const float frameHalf = screenHalf * (MkwDynamicAspect::kEggRecordWidth169 / canvas);
+    const float frameHalf = screenHalf * (ArmPlayFrameWidth() / canvas);
     const float reach = screenHalf + 2.0f;
     // ArmPlay: a pane counts as reaching the 16:9 edge within 3 units (was 1): thin lines under the menus' text bars stop a hair short
     const float edge = frameHalf - 3.0f;
@@ -1258,9 +1271,9 @@ PPC_NATIVE_OVERRIDE_VOID(8007B220, Picture_DrawSelf_HLE_8007b220, (CpuContext* c
 // 0x8007C6B0, USA 0x8007C610; the same with the y column negated), reimplemented with the shift: matrix = drawInfo's view (when its
 // flag is set) x the pane's global matrix (+0x84), loaded as position matrix 0 and made current
 float ArmPlayFrameShare() {
-    const float canvas = static_cast<float>(Memory::Read16(kEggScreenRecord169));
-    if (!(canvas > MkwDynamicAspect::kEggRecordWidth169 + 8.0f)) return 1.0f;
-    return static_cast<float>(MkwDynamicAspect::kEggRecordWidth169) / canvas;
+    const float canvas = static_cast<float>(Memory::Read16(ArmPlayFrameRecord()));
+    if (!(canvas > ArmPlayFrameWidth() + 8.0f)) return 1.0f;
+    return ArmPlayFrameWidth() / canvas;
 }
 
 // ArmPlay: whether a pane is really drawn: its own global alpha (+0xB9, the alpha it is drawn with: its own times its parent's only when
