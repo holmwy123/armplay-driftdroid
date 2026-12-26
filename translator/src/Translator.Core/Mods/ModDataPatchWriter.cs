@@ -26,7 +26,8 @@ public static class ModDataPatchWriter
         uint? retroWfcInitializerSuccessReturnValue = null,
         string? publishedBlobDirectory = null,
         string? riivolutionXml = null,
-        IReadOnlyList<ModRiivolutionOption>? riivolutionOptions = null)
+        IReadOnlyList<ModRiivolutionOption>? riivolutionOptions = null,
+        IReadOnlyList<uint>? postCtorCalls = null)
     {
         var blobAssemblyPath = Path.Combine(
             Path.GetDirectoryName(path) ?? ".",
@@ -144,6 +145,21 @@ public static class ModDataPatchWriter
             sb.AppendLine("}");
             sb.AppendLine();
         }
+        var emitPostCtorCalls = emitCtorRunner && postCtorCalls is { Count: > 0 };
+        if (emitPostCtorCalls)
+        {
+            // ArmPlay (armplayMidnightBootHooks): module functions called once after its constructors (a pack's boot hooks)
+            sb.AppendLine("void RunPostCtorCalls() {");
+            sb.AppendLine("    InitializePersistentCpuContext();");
+            sb.AppendLine("    CpuContext& cpu = GetPersistentCpuContext();");
+            foreach (var call in postCtorCalls!)
+            {
+                sb.AppendLine($"    InvokeIndirectCpu(0x{call:X8}u, &cpu);");
+            }
+            sb.AppendLine($"    std::cerr << \"[mod] ran {postCtorCalls!.Count} boot hook walker(s) after the constructors\" << std::endl;");
+            sb.AppendLine("}");
+            sb.AppendLine();
+        }
         if (emitRetroWfcInitializer)
         {
             sb.AppendLine("void RunRetroWfcInitializer() {");
@@ -190,6 +206,10 @@ public static class ModDataPatchWriter
         if (emitCtorRunner)
         {
             sb.AppendLine("        RecompMod::RegisterPostRelInitializer(&RunCtors);");
+        }
+        if (emitPostCtorCalls)
+        {
+            sb.AppendLine("        RecompMod::RegisterPostRelInitializer(&RunPostCtorCalls);");
         }
         if (emitRetroWfcInitializer)
         {

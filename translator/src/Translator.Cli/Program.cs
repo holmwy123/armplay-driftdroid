@@ -2019,7 +2019,30 @@ int RunTranslateModCore(string[] argsTail, string? outputDirectoryOverride)
             "cpp",
             "mod_data_patches_blobs"),
         profile?.Riivolution?.Xml,
-        riivolutionOptions);
+        riivolutionOptions,
+        MidnightBootHookCalls());
+
+    // ArmPlay (2026-12-26, armplayMidnightBootHooks): the Midnight packs' older Pulsar build runs its boot hooks (the list its
+    // constructors fill: the first creates Pulsar's System) from a branch it puts at 0x800074D4, in the game's own code before
+    // StaticR.rel is loaded. On a Wii the pack is loaded and its constructors run before that; here they run once StaticR.rel is
+    // loaded, so the hooks ran on an empty list, System was never made, and the first Midnight menu read a null System (a jump
+    // to 0). The same walker is called once more right after the constructors.
+    IReadOnlyList<uint>? MidnightBootHookCalls()
+    {
+        if (profile?.Name is not { } n || !(string.Equals(n, "midnight-1", StringComparison.OrdinalIgnoreCase) ||
+                                            string.Equals(n, "midnight-2", StringComparison.OrdinalIgnoreCase)))
+            return null;
+        var hook = selected.Commands.FirstOrDefault(c => c.AddressIsAbsolute && c.Address == 0x800074D4 &&
+            c.Id == KamekCommandId.Branch && c.Arguments.Count == 1 && c.Arguments[0] < selected.CodeSize);
+        if (hook is null)
+        {
+            Console.WriteLine("[translator] Midnight: no boot-hook branch at 0x800074D4; nothing added after the constructors.");
+            return null;
+        }
+        var target = checked(moduleGuestBase + hook.Arguments[0]);
+        Console.WriteLine($"[translator] Midnight: its boot hooks (0x{target:X8}) run again after the constructors.");
+        return [target];
+    }
 
     if (emitCpp && cppFailureCount == 0)
     {
