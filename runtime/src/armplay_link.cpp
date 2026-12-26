@@ -1097,24 +1097,52 @@ void OnInputFrame(CpuContext* ctx) {
     }
 
     // (linkGuestStraightToCharacters, 22:02: the guest had to choose Grand Prix / VS / ... itself, and could choose wrong; and it could
-    // start a race of its own. Single Player (section 48) goes to the "change driver" menus (49) instead, which start at the character
-    // select, with the menu settings set as the VS button sets them (game mode 1, 12 racers). A race the guest's own menus start goes back
-    // to the character select: only the host starts races)
-    if (!g.host && g.ownScreen && g.phase == Phase::Idle) {
+    // start a race of its own. linkGuestVsPage, 22:15: the "change driver" menus (section 49) went on as a Time Trial (race the ghost?) and
+    // Back still reached the mode select. Now the guest stays in the ordinary Single Player menus (48): whenever their top page is the
+    // mode select (page 69) it does what that page's VS button does (Pages::SinglePlayer::OnButtonClick, USA 8082fc84, read from the
+    // game) and goes straight to the character select (6B), so Back from the characters comes straight back. A race the guest's own
+    // menus start goes back to those menus: only the host starts races. linkSkipMainMenu: on both phones the main menu (section 41,
+    // Single Player / Multiplayer) goes straight to the Single Player menus)
+    if (g.ownScreen && g.phase == Phase::Idle) {
         uint32_t sm = 0, cur = 0, cfg = 0;
         if (Memory::TryRead32(kSectionManagerPtr, sm) && sm != 0) {
             const uint32_t next = Memory::Read32(sm + kSectionNext);
             const uint32_t curId = Memory::TryRead32(sm + kSectionCurrent, cur) && cur != 0 ? Memory::Read32(cur) : 0xFFFFFFFFu;
-            if (next != curId && next == 0x48 && Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0) {
-                const uint32_t menu = cfg + kMenuScenario;
-                Memory::Write32(menu + 0xB50, 1);
-                Memory::Write32(menu + 0xB54, 5);
-                for (uint32_t i = 0; i < 12; ++i) Memory::Write32(menu + kScenarioPlayers + i * kPlayerSize + kPlayerType, i == 0 ? 0 : 1);
-                Memory::Write32(sm + kSectionNext, 0x49);
-                LogShared("the guest goes straight to the character select (section 49 instead of 48)");
-            } else if (next != curId && InRaceSectionId(next) && Clock::now() - gHostSectionAt > std::chrono::seconds(10)) {
-                Memory::Write32(sm + kSectionNext, 0x49);
+            if (next != curId && next == 0x41) {
+                Memory::Write32(sm + kSectionNext, 0x48);
+                LogShared("straight to the Single Player menus (section 48 instead of the main menu)");
+            } else if (!g.host && next != curId && InRaceSectionId(next) && Clock::now() - gHostSectionAt > std::chrono::seconds(10)) {
+                Memory::Write32(sm + kSectionNext, 0x48);
                 LogShared("the guest's own menus started a race (section %02x): back to the character select, the host starts races", next);
+            } else if (!g.host && curId == 0x48 && next == curId && cur != 0 && Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0) {
+                static auto lastSkip = Clock::time_point{};
+                const uint32_t modePage = Memory::Read32(cur + 0x08 + 0x69 * 4);
+                if (modePage != 0 && Clock::now() - lastSkip > std::chrono::milliseconds(1500)) {
+                    const SavedRegs saved(ctx);
+                    const PPC_FPR f1 = ctx->fpr[1];
+                    ctx->gpr[3] = cur;
+                    MKW_GUEST_FUNC(80622EA0)(ctx);          // Section::GetTopLayerPage
+                    const uint32_t top = ctx->gpr[3];
+                    saved.Restore(ctx);
+                    if (top == modePage) {
+                        lastSkip = Clock::now();
+                        uint32_t gc = 0;
+                        if (Memory::TryRead32(sm + 0x98, gc) && gc != 0) Memory::Write32(gc + 0x74, 2);
+                        Memory::Write32(cfg + 0x1780, Memory::Read32(cfg + 0x1780) & ~3u);
+                        Memory::Write32(cfg + 0x1770, 0);
+                        const uint32_t menu = cfg + kMenuScenario;
+                        for (uint32_t i = 0; i < 12; ++i) Memory::Write32(menu + kScenarioPlayers + i * kPlayerSize + kPlayerType, i == 0 ? 0 : 1);
+                        Memory::Write32(menu + 0xB50, 1);          // VS
+                        Memory::Write32(menu + 0xB54, 5);
+                        ctx->gpr[3] = modePage;
+                        ctx->gpr[4] = 0x6B;
+                        ctx->fpr[1].d = 0.0;
+                        MKW_GUEST_FUNC(8083761C)(ctx);      // Pages::Menu::LoadNextPageWithDelayById(page, character select, 0)
+                        saved.Restore(ctx);
+                        ctx->fpr[1] = f1;
+                        LogShared("the guest skips the mode select: VS, straight to the character select");
+                    }
+                }
             }
         }
     }

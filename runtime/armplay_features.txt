@@ -146,3 +146,5 @@ linkGuestBeforeBuild
 linkSetupLog
 linkGuestStraightToCharacters
 linkGuestNoOwnStart
+linkGuestVsPage
+linkSkipMainMenu
