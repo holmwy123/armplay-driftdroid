@@ -133,3 +133,4 @@ armplayPinRecheck
 armplayThermalGuard
 armplayFastRepack
 armplayMinimapCallCache
+armplayRepackLayoutCache

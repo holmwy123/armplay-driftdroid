@@ -288,6 +288,38 @@ void repack_with_layout(const std::array<AttrConfig, MaxVtxAttr>& src, u32 srcSt
 
 const std::vector<u8>& repack(GXVtxFmt fmt, const u8* vertices, u16 count, u32 srcStride) {
   thread_local std::vector<u8> out;
+  // (ArmPlay armplayRepackLayoutCache, 2026-12-25: working the two layouts out again for every draw was ~6% of the Xiaomi's game
+  // thread. They depend only on the vertex descriptor, this format's attribute formats and the arrays' strides and byte order, so
+  // they are kept per format and worked out again only when one of those changed: the same layouts)
+  struct Kept {
+    bool valid = false;
+    std::array<GXAttrType, MaxVtxAttr> desc{};
+    VtxFmt vf{};
+    std::array<u8, MaxVtxAttr> stride{};
+    std::array<bool, MaxVtxAttr> le{};
+    std::array<AttrConfig, MaxVtxAttr> src{}, dst{};
+    u32 dstStride = 0;
+  };
+  thread_local std::array<Kept, MaxVtxFmt> kept;
+  const bool fmtOk = static_cast<u32>(fmt) < MaxVtxFmt;
+  if (fmtOk) {
+    Kept& k = kept[fmt];
+    bool same = k.valid && std::memcmp(k.desc.data(), g_gxState.vtxDesc.data(), sizeof(k.desc)) == 0 &&
+                std::memcmp(&k.vf, &g_gxState.vtxFmts[fmt], sizeof(k.vf)) == 0;
+    for (u32 i = 0; same && i < MaxVtxAttr; ++i) same = k.stride[i] == g_gxState.arrays[i].stride && k.le[i] == g_gxState.arrays[i].le;
+    if (!same) {
+      k.desc = g_gxState.vtxDesc;
+      k.vf = g_gxState.vtxFmts[fmt];
+      for (u32 i = 0; i < MaxVtxAttr; ++i) { k.stride[i] = g_gxState.arrays[i].stride; k.le[i] = g_gxState.arrays[i].le; }
+      k.src = {};
+      populate_vertex_layout(k.src, fmt);
+      k.dst = k.src;
+      k.dstStride = repacked_layout(k.dst);
+      k.valid = true;
+    }
+    repack_with_layout(k.src, srcStride, k.dst, k.dstStride, vertices, count, g_gxState.arrays, out);
+    return out;
+  }
   std::array<AttrConfig, MaxVtxAttr> src{};
   populate_vertex_layout(src, fmt);
   auto dst = src;
