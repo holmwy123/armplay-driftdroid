@@ -239,6 +239,12 @@ struct State {
     // the game thread's own
     Phase phase = Phase::Idle;
     uint32_t doneRace = 0;  // the RaceManager this phone already handled (raced, or gave up waiting on): not waited on again
+    // (linkNextRaceInStep, 2026-12-26) a next race built while the phones are still in step (the results' "Next Race" restarts the race
+    // scene without the RaceManager going): its seeds are made from what all the phones share, and its new Randoms get the same seeds
+    uint32_t syncDyn = 0;            // the race's dynamic Random when the phones met (a new one: the race was built again)
+    bool restartSeeds = false;       // seeds for a next race were given while in step: reseed once its new race is there
+    uint32_t restarts = 0;           // next races built while in step (each one's seeds come from its number, not from the frame:
+    uint32_t restartAskFrame = 0;    // the phones may ask on different frames); the frame of the last ask (+1, 0 none)
     uint32_t frame = 0;              // the synced race's frame
     Pad12 local[kRing]{};
     uint32_t localFrame[kRing]{};    // +1
@@ -1230,6 +1236,7 @@ void StartSyncedRace() {
         for (int i = 0; i < 3; ++i) Send(GO_ACK, g.epoch);
     }
     {   const uint32_t n = ReseedRandoms(g.baseTime); LogShared("race %u: %u other random number makers given the same seeds", g.epoch, n); }
+    {   uint32_t race = 0, dyn = 0; if (Memory::TryRead32(kRaceManagerPtr, race) && race != 0) Memory::TryRead32(race + kRaceDynamicRandom, dyn); g.syncDyn = dyn; g.restartSeeds = false; g.restarts = 0; g.restartAskFrame = 0; }          // (linkNextRaceInStep)
     LogHashParts("meeting point");
     DumpInput("meeting point");
     LogKartFlags("meeting point");
@@ -1605,6 +1612,25 @@ void OnInputFrame(CpuContext* ctx) {
 
     if (g.phase == Phase::Synced) {
         if (!RacePresent()) { EndRace("the race left"); return; }
+        {   // (linkNextRaceInStep) the race was built again while in step: every Random in it gets the same seeds on every phone
+            uint32_t race = 0, dyn = 0, sta = 0;
+            if (Memory::TryRead32(kRaceManagerPtr, race) && race != 0 && Memory::TryRead32(race + kRaceDynamicRandom, dyn) && dyn != 0 && dyn != g.syncDyn) {
+                g.syncDyn = dyn;
+                const uint64_t base = g.baseTime ^ (static_cast<uint64_t>(g.epoch) << 40) ^ (static_cast<uint64_t>(g.restarts) << 8);
+                Memory::TryRead32(race + kRaceStaticRandom, sta);
+                for (const uint32_t r : {dyn, sta}) {
+                    if (r == 0 || !Memory::Contains(r, kRandomSize)) continue;
+                    uint64_t z = base + (r == dyn ? 0x1234567ull : 0x7654321ull);
+                    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull; z = (z ^ (z >> 27)) * 0x94D049BB133111EBull; z ^= z >> 31;
+                    Memory::Write32(r + 8, uint32_t(z >> 32)); Memory::Write32(r + 12, uint32_t(z));
+                    Memory::Write32(r + 16, uint32_t(z >> 32)); Memory::Write32(r + 20, uint32_t(z));
+                }
+                const uint32_t n = ReseedRandoms(base);
+                LogShared("the race was built again while in step (next race) at frame %u: its Randoms and %u others given the same seeds%s", g.frame, n, g.restartSeeds ? "" : " (no seeds were asked for)");
+                g.restartSeeds = false;
+                LogHashParts("next race");
+            }
+        }
         RunSyncedFrame();
         return;
     }
@@ -1799,6 +1825,28 @@ void HostRaceSeeds(uint32_t scenario, uint32_t& seed1, uint32_t& seed2) {
     OwnScreenScenario(scenario, "race seeds");
     uint32_t smNow = 0;
     const bool forRace = InRaceSection() || (Memory::TryRead32(kSectionManagerPtr, smNow) && smNow != 0 && InRaceSectionId(Memory::Read32(smNow + kSectionNext)));
+    // (linkNextRaceInStep) a next race built while the phones are in step (no race settings from the host come for it): its seeds from
+    // what every phone shares (the race's time base, its number and the in-step frame), the same on all of them; the players'
+    // controller types as the host's last race had them
+    if (g.phase == Phase::Synced && forRace) {
+        if (g.restartAskFrame == 0 || g.frame + 1 > g.restartAskFrame + 120) ++g.restarts;          // (a new next race; its other asks count with it)
+        g.restartAskFrame = g.frame + 1;
+        uint64_t z = g.baseTime ^ (static_cast<uint64_t>(g.epoch) << 40) ^ (static_cast<uint64_t>(g.restarts) << 8) ^ 0x5EEDull;
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull; z = (z ^ (z >> 27)) * 0x94D049BB133111EBull; z ^= z >> 31;
+        const uint32_t mine1 = seed1, mine2 = seed2;
+        seed1 = uint32_t(z >> 32); seed2 = uint32_t(z) & 0xFFFFu;
+        g.restartSeeds = true;
+        if (!g.host) {
+            uint8_t d0[12][4]; bool have = false;
+            {   std::lock_guard<std::mutex> lock(g.mutex);
+                const size_t race = 4 + kRegisteredPadsSize + kScenarioSize;
+                if (g.scen.size() >= race + kScenarioSize) { have = true; for (uint32_t i = 0; i < 12; ++i) std::memcpy(d0[i], g.scen.data() + race + kScenarioPlayers + i * kPlayerSize + 0xD0, 4); } }
+            if (have) for (const uint32_t sc : {scenario, cfg + kRaceScenario, cfg + kMenuScenario})
+                for (uint32_t i = 0; i < 12; ++i) std::memcpy(Memory::GetPointer(sc + kScenarioPlayers + i * kPlayerSize + 0xD0, 4), d0[i], 4);
+        }
+        LogShared("race seeds (next race %u, in step at frame %u): %08x %08x in place of this phone's %08x %08x", g.restarts, g.frame, seed1, seed2, mine1, mine2);
+        return;
+    }
     if (g.host) {
         if (g.introSeeds && forRace) {          // (linkIntroSeeds: the seeds sent with the intro)
             LogShared("race seeds: the ones sent with the intro %08x %08x in place of %08x %08x", g.introSeed1, g.introSeed2, seed1, seed2);
@@ -1820,10 +1868,11 @@ void HostRaceSeeds(uint32_t scenario, uint32_t& seed1, uint32_t& seed2) {
         for (uint32_t i = 0; i < 12; ++i) std::memcpy(d0[i], g.scen.data() + race + kScenarioPlayers + i * kPlayerSize + 0xD0, 4);
     }
     uint32_t fixed = 0;
-    for (uint32_t i = 0; i < 12; ++i) {
-        uint8_t* mine = Memory::GetPointer(scenario + kScenarioPlayers + i * kPlayerSize + 0xD0, 4);
-        if (std::memcmp(mine, d0[i], 4) != 0) { std::memcpy(mine, d0[i], 4); ++fixed; }
-    }
+    for (const uint32_t sc : {scenario, cfg + kRaceScenario, cfg + kMenuScenario})          // (linkNextRaceInStep: both copies; the race's kept its own)
+        for (uint32_t i = 0; i < 12; ++i) {
+            uint8_t* mine = Memory::GetPointer(sc + kScenarioPlayers + i * kPlayerSize + 0xD0, 4);
+            if (std::memcmp(mine, d0[i], 4) != 0) { std::memcpy(mine, d0[i], 4); if (sc == scenario) ++fixed; }
+        }
     if (fixed) LogShared("race settings: %u players' +0xD0 set to the host's", fixed);
     const uint32_t mine1 = seed1, mine2 = seed2;
     seed1 = (uint32_t(b[0]) << 24) | (uint32_t(b[1]) << 16) | (uint32_t(b[2]) << 8) | b[3];

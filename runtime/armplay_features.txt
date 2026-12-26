@@ -195,3 +195,4 @@ armplayMidnightAfterThp
 armplayCourseReadLog
 armplayRuntimeOneByOne
 armplayLinkMultiOwnScreen
+armplayLinkNextRaceInStep
