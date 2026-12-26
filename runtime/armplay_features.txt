@@ -134,3 +134,4 @@ armplayThermalGuard
 armplayFastRepack
 armplayMinimapCallCache
 armplayRepackLayoutCache
+armplayFastRepack2

@@ -257,13 +257,28 @@ void repack_with_layout(const std::array<AttrConfig, MaxVtxAttr>& src, u32 srcSt
     const u32 perGroup = s.cnt / groups;
     const float inv = 1.0f / static_cast<float>(1u << (s.frac & 31u));
     const u8 type = s.compType;
+    // (armplayFastRepack2) what element() works out for every vertex, worked out once for the attribute
+    const u32 gbytes = perGroup * csize;
+    const bool direct = s.attrType == GX_DIRECT;
+    const bool index16 = s.attrType == GX_INDEX16;
+    const u8* arrData = static_cast<const u8*>(arrays[attr].data);
+    const u64 arrSize = arrays[attr].size;
+    const u32 arrStride = s.stride;
+    const bool arrLe = arrays[attr].le;
     for (u32 v = 0; v < count; ++v) {
       const u8* srcBase = vertices + static_cast<size_t>(v) * srcStride + s.offset;
       u8* dstBase = out.data() + static_cast<size_t>(v) * dstStride + doff;
       for (u32 g = 0; g < groups; ++g) {
         u8* d = dstBase + 4u * g * perGroup;
         bool le = false;
-        const u8* p = element(s, attr, srcBase, g, perGroup * csize, arrays, le);
+        const u8* p;
+        if (direct) p = srcBase + g * gbytes;
+        else {
+          const u32 index = index16 ? ((u32(srcBase[2 * g]) << 8) | srcBase[2 * g + 1]) : srcBase[g];
+          const u64 offset = static_cast<u64>(index) * arrStride;
+          p = (arrData == nullptr || offset + gbytes > arrSize) ? nullptr : arrData + offset;
+          le = arrLe;
+        }
         if (p == nullptr) { std::memset(d, 0, 4u * perGroup); continue; }
         switch (type) {
         case GX_U8: for (u32 c = 0; c < perGroup; ++c) write_f32_be(d + 4u * c, static_cast<float>(p[c]) * inv); break;
