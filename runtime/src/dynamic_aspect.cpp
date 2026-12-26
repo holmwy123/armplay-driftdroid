@@ -1566,6 +1566,24 @@ static void ArmPlayLoadPaneMtx(CpuContext* ctx, bool textBox) {
             }
         }
     }
+    // ArmPlay (2026-12-26, armplayMidnightOffFrame): Midnight's menus slide their buttons in from past the 16:9 frame's edge and keep
+    // them waiting just outside it (the kart and drift screens: the buttons' bars and karts sat at the left edge of a wider screen for a
+    // moment, then slid through). A piece of a menu that is wholly past the 16:9 frame (where a 16:9 TV shows nothing) and isn't part of
+    // a widened backdrop (those are centred inside it) is drawn past the phone's edge instead, as the TV would have it; once any of it
+    // is inside the frame it is drawn where the game puts it. Menus only (not in a race, not the award screen's own slide above)
+    if (!g_armplayAwardClip && ArmPlayMidnightMenus() && g_armplayProjOrtho != 0 && std::fabs(g_armplayProjOffsetX) < 0.001f &&
+        g_armplayProjScaleX > 1e-6f && Memory::Read32(MKW_GADDR(809BD730)) == 0) {
+        const float share = ArmPlayFrameShare();
+        if (share < 0.999f) {
+            const float screenHalf = 1.0f / g_armplayProjScaleX;
+            const float frameHalf = screenHalf * share;
+            const float halfW = 0.5f * std::fabs(m[0][0]) * std::fabs(Memory::ReadFloat32(pane + 0x4Cu));
+            const float px = m[0][3];
+            if (std::fabs(px) - halfW > frameHalf && std::fabs(px) - halfW < screenHalf) {
+                m[0][3] += px > 0.0f ? screenHalf + frameHalf : -(screenHalf + frameHalf);
+            }
+        }
+    }
     // ArmPlay Link race, each phone full screen (gx_transform.cpp): the 2-player HUD is laid out for half the screen. Each piece of
     // this phone's player's HUD keeps its size but its place is spread from the middle of its half to the whole screen (its layout's
     // distance from the half's middle doubled), so it lands where the 3D view, also stretched from the half, puts things (name tags

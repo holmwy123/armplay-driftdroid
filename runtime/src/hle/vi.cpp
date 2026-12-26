@@ -864,7 +864,16 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
     ArmPlayStuckWatch_Frame();
     // ArmPlay (armplayMidnightFirstPicture): a real game picture is being shown (the game's own frames come through here from
     // GXCopyDisp, gx_copy.cpp; the retrace path above only for black and start-up frames)
-    if (presentedXfb) settings_overlay::NotifyGamePicturePresented();
+    // (armplayMidnightAfterStrap: not while the warning screen's scene is the current one. Midnight skips its button check, but the
+    // warning still draws as it fades out, and it flashed up for a moment when the cover went with its first picture.
+    // EGG::TSystem::sInstance (PAL 0x80385FC8) +0x54 the scene manager, +0x0C its current scene, whose vtable's calc (+0x0C) is StrapScene::calc, PAL 0x800079D0)
+    if (presentedXfb) {
+        uint32_t system = 0, manager = 0, scene = 0, vtable = 0, calc = 0;
+        const bool strap = Memory::TryRead32(MKW_GADDR(80385FC8), system) && system != 0 && Memory::TryRead32(system + 0x54u, manager) &&
+                           manager != 0 && Memory::TryRead32(manager + 0x0Cu, scene) && scene != 0 && Memory::TryRead32(scene, vtable) &&
+                           vtable != 0 && Memory::TryRead32(vtable + 0x0Cu, calc) && calc == MKW_GADDR(800079D0);
+        if (!strap) settings_overlay::NotifyGamePicturePresented();
+    }
     if (s_presentSequenceActive.exchange(true, std::memory_order_acq_rel)) {
         return;
     }

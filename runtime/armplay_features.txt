@@ -189,3 +189,5 @@ armplayTexelGuard
 armplayMidnightFirstFrame
 armplayPlainCover
 armplayCourseCredit
+armplayMidnightAfterStrap
+armplayMidnightOffFrame
