@@ -331,12 +331,39 @@ byte[] LoadBinaryInput(string spec, string outDir, string downloadFileName)
             }
             return cachedBytes;
         }
+        // ArmPlay (2026-12-26, armplayFetchFallback): the Retro WFC server didn't answer within HttpClient's 100 s and the whole
+        // build stopped (an unhandled TaskCanceledException). Now: three tries of 40 s each, then the last copy fetched before
+        // (whatever spec it came from) rather than stopping; only with no copy at all does it fail, as an HttpRequestException
         Console.Error.WriteLine($"[translator] fetching {uri}");
-        using var client = new System.Net.Http.HttpClient();
-        var bytes = client.GetByteArrayAsync(uri).GetAwaiter().GetResult();
-        File.WriteAllBytes(downloadPath, bytes);
-        File.WriteAllText(downloadPath + ".source", spec);
-        return bytes;
+        using var client = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(40) };
+        Exception? lastError = null;
+        for (var attempt = 1; attempt <= 3; attempt++)
+        {
+            try
+            {
+                var bytes = client.GetByteArrayAsync(uri).GetAwaiter().GetResult();
+                File.WriteAllBytes(downloadPath, bytes);
+                File.WriteAllText(downloadPath + ".source", spec);
+                return bytes;
+            }
+            catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or TaskCanceledException or IOException)
+            {
+                lastError = ex;
+                Console.Error.WriteLine($"[translator] fetch {attempt} of 3 failed: {ex.Message}");
+            }
+        }
+        foreach (var stale in new[] { downloadPath, string.IsNullOrWhiteSpace(translateModInputCacheDirectory) ? null : Path.Combine(translateModInputCacheDirectory, downloadFileName) })
+        {
+            if (stale is not null && File.Exists(stale) && new FileInfo(stale).Length > 0)
+            {
+                Console.Error.WriteLine($"[translator] the server didn't answer: using the copy fetched before, {stale}");
+                var staleBytes = File.ReadAllBytes(stale);
+                if (!string.Equals(stale, downloadPath, StringComparison.OrdinalIgnoreCase))
+                    File.WriteAllBytes(downloadPath, staleBytes);
+                return staleBytes;
+            }
+        }
+        throw new System.Net.Http.HttpRequestException($"{uri.Host} didn't answer (3 tries) and there's no copy from before: {lastError?.Message}", lastError);
     }
 
     return File.ReadAllBytes(Path.GetFullPath(Path.Combine(root, spec)));
