@@ -138,3 +138,4 @@ armplayFastRepack2
 armplayWaitLog
 linkResultRowSlot
 linkOwnPicks
+linkNameDump

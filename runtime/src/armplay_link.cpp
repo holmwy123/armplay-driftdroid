@@ -800,6 +800,12 @@ void StartSyncedRace() {
         if (!seen) { Log("race %u: no other phone has answered: playing alone", g.epoch); g.phase = Phase::Idle; return; }
     }
     Log("race %u loaded, waiting for the other phone", g.epoch);
+    {   // (linkNameDump, 2026-12-25, user: on the guest the host's name tag is a blank line; the host sees the guest's name) both humans'
+        // player entries in the race settings, to find where their names (Mii data) differ between the two phones
+        uint32_t cfg = 0;
+        if (Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0)
+            for (uint32_t i = 0; i < 2; ++i) { char what[32]; std::snprintf(what, sizeof(what), "name dump player %u", i + 1); DumpWords(what, cfg + kRaceScenario + kScenarioPlayers + i * kPlayerSize, kPlayerSize); }
+    }
     const bool met = WaitFor([] { return g.peerReady; }, 20000, [] { Send(READY, g.epoch); }, 100);
     if (!met) { Log("the other phone never got to the race: playing alone"); g.phase = Phase::Idle; return; }
     if (g.host) {
