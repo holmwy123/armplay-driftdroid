@@ -527,6 +527,19 @@ extern "C" int g_armplayProjOrtho;
 
 namespace {
 
+// ArmPlay (2026-12-26, armplayMidnightWideMenus): a Mario Kart Midnight pack runs as the Retro Rewind product (its folder is the
+// mod root, WiiCompiled/Midnight1, Midnight2, Midnight2HM). Its menus aren't Retro Rewind's: they get the plain game's widening
+// (bars and corners out to the screen's edges) and their full-screen picture (the moonlit backdrop) is zoomed to fill the width
+static bool ArmPlayMidnightMenus() {
+    static const bool midnight = [] {
+        const std::string root = RuntimeConfigFile::RetroRewindRoot();
+        const auto slash = root.find_last_of("/\\");
+        const std::string leaf = slash == std::string::npos ? root : root.substr(slash + 1);
+        return RuntimeProduct::IsRetroRewind() && leaf.rfind("Midnight", 0) == 0;
+    }();
+    return midnight;
+}
+
 struct EdgeWiden {
     // ArmPlay: a bar that runs on past the 16:9 frame (the text bars at the bottom, "obi"): its picture past the frame was never seen on
     // a 16:9 TV and can lack what it shows inside (a thin black line under the text bar stopped at the frame). Then the picture is drawn
@@ -543,6 +556,8 @@ struct EdgeWiden {
     uint32_t texCoords = 0;
     uint32_t texSets = 0;
     float savedU[2][4] = {};
+    bool zoomed = false;        // (Midnight's backdrop: v cropped as well, savedV puts it back)
+    float savedV[2][4] = {};
 };
 
 // ArmPlay: one texel of a GX texture in guest memory, as RGBA (the formats menu pictures use; palette formats: false). For finding
@@ -604,7 +619,7 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
     // (its "line" pane, the menus' see-through horizontal stripes over the title picture, is the exception: it carries on to the
     // edges as in the plain game, over the title screen's added panels too, user 2026-12-15: they stopped at the 16:9 frame)
     if (!Extending() || g_armplayProjOrtho == 0 ||
-        (RuntimeProduct::IsRetroRewind() && !(Memory::Read32(pic + 0xBC) == 0x6C696E65u /* "line" */ && Memory::Read8(pic + 0xC0) == 0 &&
+        (RuntimeProduct::IsRetroRewind() && !ArmPlayMidnightMenus() && !(Memory::Read32(pic + 0xBC) == 0x6C696E65u /* "line" */ && Memory::Read8(pic + 0xC0) == 0 &&
                                                Memory::ReadFloat32(pic + 0x4C) >= 800.0f))) {          // (the whole-screen one only)
         return widen;
     }
@@ -715,6 +730,50 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
     widen.active = true;
     widen.savedWidth = width;
     widen.savedX = baseX;
+    // Midnight's full-screen backdrop (as tall as the screen, reaching both sides): drawn wider to the screen's edges and zoomed, its
+    // picture kept in proportion by cropping a little off its top and bottom, instead of carried on or stretched
+    if (ArmPlayMidnightMenus() && extraLeft > 0.0f && extraRight > 0.0f && Memory::ReadFloat32(pic + 0x50) >= 400.0f && texCoords != 0) {
+        const uint32_t sets = std::min<uint32_t>(texCoordNum, 2u);
+        const float grow = (width + extraLeft + extraRight) / width;
+        Memory::WriteFloat32(basePt, baseX - extraLeft);
+        Memory::WriteFloat32(pic + 0x4C, width + extraLeft + extraRight);
+        widen.texCoords = texCoords;
+        widen.texSets = sets;
+        widen.zoomed = true;
+        for (uint32_t set = 0; set < sets; ++set) {
+            const uint32_t tc = texCoords + set * 0x20u;
+            for (uint32_t k = 0; k < 4; ++k) {
+                widen.savedU[set][k] = Memory::ReadFloat32(tc + (k / 2) * 0x10u + (k % 2) * 8u);
+                widen.savedV[set][k] = Memory::ReadFloat32(tc + (k / 2) * 0x10u + (k % 2) * 8u + 4u);
+            }
+            // v: top row (k 0, 1) and bottom row (k 2, 3) pulled toward the middle by the same factor the width grew
+            for (uint32_t col = 0; col < 2; ++col) {
+                const float top = widen.savedV[set][col];
+                const float bottom = widen.savedV[set][2 + col];
+                const float mid = 0.5f * (top + bottom);
+                const float half = 0.5f * (bottom - top) / grow;
+                Memory::WriteFloat32(tc + col * 8u + 4u, mid - half);
+                Memory::WriteFloat32(tc + 0x10u + col * 8u + 4u, mid + half);
+            }
+        }
+#if defined(__ANDROID__)
+        {   // (TEMP-MIDNIGHT: which pictures were zoomed, WiiCompiled/armplay_edges.txt is the plain game's list)
+            static std::vector<std::string> seen;
+            char name[17] = {};
+            for (int i = 0; i < 16; ++i) name[i] = static_cast<char>(Memory::Read8(pic + 0xBC + i));
+            if (seen.size() < 60 && std::find(seen.begin(), seen.end(), std::string(name)) == seen.end()) {
+                seen.push_back(name);
+                static const std::string path = (RuntimeConfigFile::ApplicationDataDirectory() / "armplay_midnight_menus.txt").string();
+                if (FILE* f = std::fopen(path.c_str(), seen.size() == 1 ? "w" : "a")) {
+                    std::fprintf(f, "%-16s zoom %.3f  left %.1f right %.1f frame %.1f width %.1f h %.1f\n", name, grow, left, right, frameHalf,
+                                 width, Memory::ReadFloat32(pic + 0x50));
+                    std::fclose(f);
+                }
+            }
+        }
+#endif
+        return widen;
+    }
     {
         // a clamped picture running on past the frame on a side being widened: the column just inside the frame carries on there
         const uint32_t material = Memory::Read32(pic + 0x28);
@@ -1006,6 +1065,10 @@ void PutPictureBack(uint32_t pic, const EdgeWiden& widen) {
         for (uint32_t row = 0; row < 2; ++row) {
             Memory::WriteFloat32(tc + row * 0x10u, widen.savedU[set][row * 2]);
             Memory::WriteFloat32(tc + row * 0x10u + 8, widen.savedU[set][row * 2 + 1]);
+            if (widen.zoomed) {
+                Memory::WriteFloat32(tc + row * 0x10u + 4, widen.savedV[set][row * 2]);
+                Memory::WriteFloat32(tc + row * 0x10u + 0xC, widen.savedV[set][row * 2 + 1]);
+            }
         }
     }
 }
