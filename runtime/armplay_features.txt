@@ -188,3 +188,4 @@ armplayMidnightFirstPicture
 armplayTexelGuard
 armplayMidnightFirstFrame
 armplayPlainCover
+armplayCourseCredit

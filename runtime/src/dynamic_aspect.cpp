@@ -460,7 +460,12 @@ extern "C" void ControlLoader_LoadVariant_HLE_805c33a8(CpuContext* ctx)
         // Black backdrops (fades, pause and message backgrounds): stretched to the full width.
         position[0] *= wide;
         position[3] *= wide;
-    } else if (wide > 1.02f && inRace && !award && screens <= 2 && std::fabs(position[0]) >= 150.0f) {
+    } else if (wide > 1.02f && inRace && !award && screens <= 2 &&
+               (std::fabs(position[0]) >= 150.0f ||
+                // ArmPlay (2026-12-26, armplayCourseCredit): a Pulsar pack's course credit at the start of a race ("<course> by
+                // <author>": CtrlRaceTrackInfoDisplay, layout live_message from its CTInfo control, x -120 on 16:9) sits on the left
+                // nearer the middle than the HUD; it goes out with the HUD, so it lines up with the position under it
+                (named && std::strcmp(layout, "live_message") == 0 && position[0] <= -100.0f))) {
         // Race HUD on the sides (position, lap, item box, timer, map: |x| >= 150 in 16:9 units,
         // as tested in Dolphin) moves out by the extra width, keeping its distance from the
         // screen edge; centred controls (countdown, banners, pause menu, name tags) stay.
