@@ -793,6 +793,7 @@ uint32_t OnePlayerSection(uint32_t s) {
     return s;
 }
 
+Clock::time_point gHostSectionAt{};          // (linkGuestNoOwnStart: when the host last sent this phone to a race)
 void SetNextSection(CpuContext* ctx, uint32_t section) {
     if (!ctx || section < 0x1E || section > 0x2B) { Log("not a race section (%08x): the guest stays where it is", section); return; }  // (ffffffff crashed the guest, 2026-12-17)
     uint32_t sm = 0;
@@ -811,6 +812,7 @@ void SetNextSection(CpuContext* ctx, uint32_t section) {
     ctx->gpr[5] = 0x000000FFu;
     MKW_GUEST_FUNC(80635AC8)(ctx);
     saved.Restore(ctx);
+    gHostSectionAt = Clock::now();
     LogShared("going to section %02x", section);
 }
 
@@ -1090,6 +1092,29 @@ void OnInputFrame(CpuContext* ctx) {
                     LogShared("the guest picked character %u, vehicle %u", c, v);
                     SendHello();
                 }
+            }
+        }
+    }
+
+    // (linkGuestStraightToCharacters, 22:02: the guest had to choose Grand Prix / VS / ... itself, and could choose wrong; and it could
+    // start a race of its own. Single Player (section 48) goes to the "change driver" menus (49) instead, which start at the character
+    // select, with the menu settings set as the VS button sets them (game mode 1, 12 racers). A race the guest's own menus start goes back
+    // to the character select: only the host starts races)
+    if (!g.host && g.ownScreen && g.phase == Phase::Idle) {
+        uint32_t sm = 0, cur = 0, cfg = 0;
+        if (Memory::TryRead32(kSectionManagerPtr, sm) && sm != 0) {
+            const uint32_t next = Memory::Read32(sm + kSectionNext);
+            const uint32_t curId = Memory::TryRead32(sm + kSectionCurrent, cur) && cur != 0 ? Memory::Read32(cur) : 0xFFFFFFFFu;
+            if (next != curId && next == 0x48 && Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0) {
+                const uint32_t menu = cfg + kMenuScenario;
+                Memory::Write32(menu + 0xB50, 1);
+                Memory::Write32(menu + 0xB54, 5);
+                for (uint32_t i = 0; i < 12; ++i) Memory::Write32(menu + kScenarioPlayers + i * kPlayerSize + kPlayerType, i == 0 ? 0 : 1);
+                Memory::Write32(sm + kSectionNext, 0x49);
+                LogShared("the guest goes straight to the character select (section 49 instead of 48)");
+            } else if (next != curId && InRaceSectionId(next) && Clock::now() - gHostSectionAt > std::chrono::seconds(10)) {
+                Memory::Write32(sm + kSectionNext, 0x49);
+                LogShared("the guest's own menus started a race (section %02x): back to the character select, the host starts races", next);
             }
         }
     }

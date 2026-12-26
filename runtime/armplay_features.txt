@@ -144,3 +144,5 @@ linkHostOnePlayerRaceOnly
 linkOnePlayerOneLocal
 linkGuestBeforeBuild
 linkSetupLog
+linkGuestStraightToCharacters
+linkGuestNoOwnStart
