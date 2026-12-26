@@ -141,3 +141,4 @@ linkOwnPicks
 linkNameDump
 linkHostOnePlayer
 linkHostOnePlayerRaceOnly
+linkOnePlayerOneLocal

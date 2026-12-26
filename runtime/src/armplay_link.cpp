@@ -649,7 +649,8 @@ void BindGuestControllers(CpuContext* ctx) {
 bool OwnScreenScenario(uint32_t scenario, const char* when) {
     // (linkHostOnePlayer: a host that chose in the 1-player menus sends 1 screen and 2 local players; the guest's one screen then
     // still has to show its own player, and its player the screen)
-    if (g.ownScreen && !g.host && Memory::Read8(scenario + 5) == 1 && Memory::Read8(scenario + 6) == 2) {
+    if (g.ownScreen && !g.host && Memory::Read8(scenario + 5) == 1 && Memory::Read8(scenario + kScenarioPlayers + static_cast<uint32_t>(g.me) * kPlayerSize + kPlayerLocal) == static_cast<uint8_t>(g.me)
+        && Memory::Read8(scenario + kScenarioPlayers + static_cast<uint32_t>(g.me) * kPlayerSize + kPlayerScreen) != 0) {
         Memory::Write8(scenario + 0xB64, static_cast<uint8_t>(g.me));
         for (uint32_t i = 0; i < 12; ++i) {
             const uint32_t pl = scenario + kScenarioPlayers + i * kPlayerSize;
@@ -697,7 +698,9 @@ void OwnScreenSetupImpl(CpuContext* ctx, uint32_t scenario) {
         uint32_t pick;
         { std::lock_guard<std::mutex> lock(g.mutex); pick = g.peerPick; }
         if (pick != 0xFFFFFFFFu) { Memory::Write32(pl + kPlayerCharacter, pick >> 16); Memory::Write32(pl + kPlayerVehicle, pick & 0xFFFF); }
-        Memory::Write8(sp + 8, 2);
+        // (linkOnePlayerOneLocal, 21:37: with the local player count 2 both phones crashed in RaceBalloons::Update asking for screen 2's
+        // projection, as the split-screen race did on 2026-12-23 (linkOwnScreenOneLocal): the count stays 1; the guest's racer keeps
+        // its local index (1) and type, its inputs still come over the link)
         Memory::Write8(scenario + 0xB64, 0);
         for (uint32_t k = 1; k < 4; ++k) Memory::Write8(scenario + 0xB64 + k, 0xFF);
         uint32_t sm = 0;
@@ -710,10 +713,12 @@ void OwnScreenSetupImpl(CpuContext* ctx, uint32_t scenario) {
             }
         }
         BindGuestControllers(ctx);
-        LogShared("1-player menus: player 2 is the guest (%s), 2 local players, 1 screen", pick != 0xFFFFFFFFu ? "its own pick" : "no pick yet: the computer's character");
+        LogShared("1-player menus: player 2 is the guest (%s), 1 local player counted, 1 screen", pick != 0xFFFFFFFFu ? "its own pick" : "no pick yet: the computer's character");
         return;
     }
-    if (!g.host && Memory::Read8(sp + 9) == 1 && Memory::Read8(sp + 8) == 2) {          // (the guest, a race from a 1-player-menus host)
+    // (the guest, a race from a 1-player-menus host: 1 screen, 1 counted local player, its own racer local player 1 with no screen yet)
+    if (!g.host && Memory::Read8(sp + 9) == 1 && Memory::Read8(scenario + kScenarioPlayers + static_cast<uint32_t>(g.me) * kPlayerSize + kPlayerLocal) == static_cast<uint8_t>(g.me)
+        && Memory::Read8(scenario + kScenarioPlayers + static_cast<uint32_t>(g.me) * kPlayerSize + kPlayerScreen) != 0) {
         Memory::Write8(scenario + 0xB64, static_cast<uint8_t>(g.me));
         for (uint32_t k = 1; k < 4; ++k) Memory::Write8(scenario + 0xB64 + k, 0xFF);
         for (uint32_t i = 0; i < 12; ++i) {
