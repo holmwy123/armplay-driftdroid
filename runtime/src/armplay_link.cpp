@@ -1154,13 +1154,17 @@ void OnInputFrame(CpuContext* ctx) {
         if (Memory::TryRead32(kSectionManagerPtr, sm) && sm != 0) {
             const uint32_t next = Memory::Read32(sm + kSectionNext);
             const uint32_t curId = Memory::TryRead32(sm + kSectionCurrent, cur) && cur != 0 ? Memory::Read32(cur) : 0xFFFFFFFFu;
+            {   // (linkSectionLog, 22:36: none of the menu skips showed in the log: every change of this phone's section, current and next)
+                static uint32_t lastCur = 0xFFFFFFFEu, lastNext = 0xFFFFFFFEu;
+                if (curId != lastCur || next != lastNext) { lastCur = curId; lastNext = next; LogShared("sections: current %02x, next %02x", curId, next); }
+            }
             if (next != curId && next == 0x41) {
                 Memory::Write32(sm + kSectionNext, 0x48);
                 LogShared("straight to the Single Player menus (section 48 instead of the main menu)");
             } else if (!g.host && next != curId && InRaceSectionId(next) && Clock::now() - gHostSectionAt > std::chrono::seconds(10)) {
                 Memory::Write32(sm + kSectionNext, 0x48);
                 LogShared("the guest's own menus started a race (section %02x): back to the character select, the host starts races", next);
-            } else if (!g.host && curId == 0x48 && next == curId && cur != 0 && Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0) {
+            } else if (!g.host && curId == 0x48 && cur != 0 && Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0) {          // (any next: it needn't read 48 once there)
                 static auto lastSkip = Clock::time_point{};
                 const uint32_t modePage = Memory::Read32(cur + 0x08 + 0x69 * 4);
                 const uint32_t cupPage = Memory::Read32(cur + 0x08 + 0x6E * 4);

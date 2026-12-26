@@ -152,3 +152,4 @@ linkGuestNoCups
 linkKartArchiveReload
 linkNoTwins
 armplayFold43
+linkSectionLog
