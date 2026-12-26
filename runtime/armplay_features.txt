@@ -197,3 +197,4 @@ armplayRuntimeOneByOne
 armplayLinkMultiOwnScreen
 armplayLinkNextRaceInStep
 armplayLinkNextRaceMeet
+armplayLinkDropOut
