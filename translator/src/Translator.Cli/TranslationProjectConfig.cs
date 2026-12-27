@@ -424,7 +424,7 @@ internal sealed class TranslationProjectConfig
 
         private static TranslationDto Translation(YamlMappingNode m)
         {
-            Only(m, "translation", "entry_points", "function_map", "allow_unsupported_instructions");
+            Only(m, "translation", "entry_points", "function_map", "allow_unsupported_instructions", "player_slot_sites", "array_sites");
             FunctionMapDto? functionMap = null;
             if (Map(m, "function_map") is { } f)
             {
@@ -435,6 +435,7 @@ internal sealed class TranslationProjectConfig
             {
                 EntryPoints = List(m, "entry_points"), FunctionMap = functionMap,
                 AllowUnsupportedInstructions = Bool(m, "allow_unsupported_instructions"),
+                PlayerSlotSites = Str(m, "player_slot_sites"), ArraySites = Str(m, "array_sites"),          // (armplayBigRacesSites)
             };
         }
 
