@@ -1,3 +1,5 @@
+// ArmPlay (armplayPcSwitchNet): only the Switch launcher uses this, so a Windows build (the PC test version) leaves it out.
+#if !defined(_WIN32)
 #include "switch_net.h"
 
 #ifndef SWITCHNET_JSON_ONLY  // (the PC test of the JSON reader skips the network half)
@@ -656,3 +658,4 @@ std::string HttpsDownload(const std::string& url, const std::filesystem::path& d
 #endif  // SWITCHNET_JSON_ONLY
 
 }  // namespace SwitchNet
+#endif  // !_WIN32 (armplayPcSwitchNet)

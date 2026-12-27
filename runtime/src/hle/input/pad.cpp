@@ -196,14 +196,14 @@ void ApplyArmPlayTricks(PADStatus* statuses) {
         t.rWasDown = rDown;
         const int rx = pad.substickX;
         const int ry = pad.substickY;
-        const int far = std::max(std::abs(rx), std::abs(ry));
-        if (far > 76 && !t.flicked) {
+        const int farAxis = std::max(std::abs(rx), std::abs(ry));
+        if (farAxis > 76 && !t.flicked) {
             t.flicked = true;
             t.tapButtons = std::abs(rx) > std::abs(ry) ? (rx > 0 ? PAD_BUTTON_RIGHT : PAD_BUTTON_LEFT)
                                                        : (ry > 0 ? PAD_BUTTON_UP : PAD_BUTTON_DOWN);
             t.tapUntil = now + 110;
             t.tapFromR = false;
-        } else if (far < 38) {
+        } else if (farAxis < 38) {
             t.flicked = false;
         }
         if (t.tapAt >= 0 && now >= t.tapAt) {

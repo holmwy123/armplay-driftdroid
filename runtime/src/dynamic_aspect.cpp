@@ -1523,11 +1523,11 @@ static void ArmPlayLoadPaneMtx(CpuContext* ctx, bool textBox) {
             it->second.maxU = std::max(it->second.maxU, u);
             const float edge = frameHalf;
             const float knee = edge - 0.3f * frameHalf;
-            const float far = std::max(it->second.maxU, edge);
+            const float farU = std::max(it->second.maxU, edge);
             float add = 0.0f;
             if (it->second.maxU >= edge - 0.02f * frameHalf && u > knee) {
-                const float t = std::min(1.0f, (u - knee) / std::max(far - knee, 1e-4f));
-                add = (screenHalf - edge + 0.3f * frameHalf) * t + std::max(0.0f, u - far);
+                const float t = std::min(1.0f, (u - knee) / std::max(farU - knee, 1e-4f));
+                add = (screenHalf - edge + 0.3f * frameHalf) * t + std::max(0.0f, u - farU);
                 m[0][3] += add;
             }
             // a piece that shows, standing still past the 16:9 frame's right edge (where a 16:9 TV shows nothing): moved on past the
