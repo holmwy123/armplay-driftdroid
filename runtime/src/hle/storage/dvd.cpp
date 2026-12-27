@@ -562,6 +562,11 @@ static bool DvdEntryExists(const std::string& dvdPath) {
            g_pathToEntry.end();
 }
 
+// (armplayBigRacesStubs, from MKW100) base_skins.cpp asks whether a disc file exists
+bool MKW100_DvdPathExists(const std::string& dvdPath) {
+    return DvdEntryExists(dvdPath);
+}
+
 // Walk `root` and hand every entry to `visit`. Uses the error_code iterator forms so an
 // unreadable entry doesn't abort the rest of the overlay. `announceErrors` keeps the
 // disc-index scan noisy and the by-name mapping quiet, matching each caller's old behavior.

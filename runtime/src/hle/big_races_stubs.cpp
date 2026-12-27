@@ -184,3 +184,34 @@ namespace KartScratch {
 Kept::Kept() {}
 Kept::~Kept() {}
 } // namespace KartScratch
+
+// (team_ui.cpp: the team colours on result and award rows; teams aren't ported)
+#include "hle/teams.h"
+namespace Teams {
+void TintAwardRow(CpuContext*, uint32_t, uint32_t, bool) {}
+void ForgetAwardRows() {}
+void TintResultRow(CpuContext*, uint32_t, uint32_t) {}
+} // namespace Teams
+
+// (kart_loops.cpp: karts on several threads, not ported: one thread)
+namespace KartWorkers {
+bool Allowed() { return false; }
+void SetAllowed(bool) {}
+} // namespace KartWorkers
+
+// (base_product.cpp: the base game is no Retro Rewind build)
+extern "C" const uint8_t kMkwRetroRewindBuild = 0;
+
+// (tests and tools MKW100 builds in: star_trace.cpp, test_profiler.cpp, thread_cpu_time.cpp, far_pairs.cpp, kart_lod.cpp,
+// hud_speedometer.cpp: off)
+namespace StarTrace {
+void* PairBegin(uint32_t, uint32_t) { return nullptr; }
+void PairEnd(void*) {}
+} // namespace StarTrace
+void TestProfiler_StartLoad() {}
+bool TestProfiler_LoadMode() { return false; }
+void TestProfiler_Dump() {}
+uint64_t GameThreadCpuNanos() { return 0; }
+bool FarPairs_Skip(uint32_t, uint32_t) { return false; }
+void KartLod_OnLoadKartArchive(CpuContext*) {}
+bool HudSpeedometerNative() { return false; }
