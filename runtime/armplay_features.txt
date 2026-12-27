@@ -212,3 +212,4 @@ armplayLinkNextRaceIntro
 armplayLinkFinishWatch
 linkFinishTogether
 linkIntroTogether
+armplayFewFastCores
