@@ -10,6 +10,7 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -29,6 +30,63 @@
 #endif
 
 struct RuntimeUserConfig {
+    // (armplayBigRacesConfig, from MKW100) its [local_vs], [formula_kart] and [netplay] settings and paths
+    std::optional<uint32_t> localVsPlayers;
+    std::optional<std::string> localVsGraphicsMemory;    // "auto", "save" or "full" (LocalVs::PlanStart)
+    std::optional<bool> localVsUnlocks;
+    std::optional<bool> localVsDiversity;
+    std::optional<bool> localVsThirtyFps;
+    std::optional<bool> localVsAdaptiveFps;
+    std::optional<bool> localVsSeveralCores;
+    std::optional<bool> localVsInstantBoxes;
+    std::optional<std::string> localVsRivals;            // who the computer racers are (hle/rivals.h)
+    std::optional<std::string> localVsCpuSkins;          // base game: "off", "retro_rewind", "character_expansion"
+    std::optional<std::string> localVsCpuMiis;           // base game: "none", "some", "all" (mii_racers.cpp)
+    std::optional<std::string> skinsRetroRewind;         // [paths] a Retro Rewind Character (or RetroRewind6) folder
+    std::optional<std::string> skinsCharacterExpansion;  // [paths] the same from Character Expansion
+    std::optional<bool> localVsMyStuff;                  // replacement files from the My Stuff folder (default true)
+    std::optional<std::string> myStuffFolder;            // [paths] my_stuff: the My Stuff folder (default <exe>/MyStuff)
+    std::optional<uint32_t> localVsLaps;                 // 0: the game's 3, else 1..9
+    std::optional<uint32_t> localVsStartPosition;        // your grid position in race 1: 0 last, 65535 random
+    std::map<std::string, int> chaos;                   // [chaos]: the chaos options by name (hle/chaos.h)
+    std::optional<bool> localVsCrowdThrough;             // past 255 racers: karts in a jam pass through each other (default true)
+    std::optional<bool> localVsResultsScroll;            // past 12 racers: the results roll up to the winner by themselves (default false)
+    std::optional<bool> localVsRacerTotal;               // past 255 racers: the count under your place (default false)
+    std::optional<bool> localVsPlaceSound;               // the sound when your place changes (default true)
+    std::optional<uint32_t> localVsCpuDifficulty;        // 0: the rules page, 1..5 Easy..Impossible
+    std::optional<uint32_t> localVsVeryHardBoost;        // CPU speed added above Hard (40)
+    std::optional<uint32_t> localVsImpossibleBoost;      // (80)
+    std::optional<uint32_t> localVsLapKoPerLap;          // 0: Retro Rewind's setting, else 1..25
+    std::optional<bool> localVsImpossibleCpus;
+    std::optional<std::string> localVsScoring;           // "classic_spread", "classic_top12", "linear"
+    std::optional<std::string> localVsItemDistribution;  // "even", "generous", "tight", "classic_top11"
+    std::optional<std::string> localVsItemCycler;        // "off", "debug", "infinite"
+    std::optional<uint32_t> localVsTeams;                // Team VS past 12: 2..8 teams
+    std::optional<uint32_t> localVsTeamSize;             // 0: by team count, else racers per team
+    std::optional<std::string> localVsTeamScoring;       // "average" or "total"
+    std::optional<bool> localVsTeamHits;                 // items hit teammates (default true)
+    std::optional<bool> localVsSpeedometer;              // HUD speedometer (default true)
+    // [formula_kart]: the Formula Kart Wii options its code reads during races (formula_kart.cpp).
+    std::optional<std::string> formulaKartGreenShell;    // "green", "red", "banana", "fib", "bomb", "blue", "feather", "pow"
+    std::optional<bool> formulaKartBetterItems;          // Newbie Helper's better item pool (default true)
+    std::optional<bool> formulaKartBulletClouds;         // Bullet Bill thunderclouds (default true)
+    std::optional<bool> formulaKartFeatherCuts;          // feather cut indicators (default false)
+    std::optional<std::string> formulaKartDriftBikes;    // "default", "outside", "inside"
+    std::optional<std::string> formulaKartDriftKarts;    // "default", "inside"
+    std::optional<std::string> formulaKartRaceMusic;     // "normal", "accelerating"
+    std::optional<std::string> localVsTeamColour;        // "random" or a colour name ("red".."cyan")
+    std::optional<std::string> localVsTeamColourP2, localVsTeamColourP3, localVsTeamColourP4;  // split screen
+    std::optional<bool> localVsTeamCustom;               // team_sizes instead of count/size
+    std::optional<std::string> localVsTeamSizes;         // per colour, "10,0,40,..." (0 = unused)
+    std::optional<uint32_t> localVsBattleRed;            // battle past 12: red team size, 0 = even
+    std::optional<std::string> localVsBattleTeam;        // battle past 12: "random", "red", "blue"
+    // [netplay]: the in-game online panel's last choices (netplay_panel.cpp)
+    std::optional<std::string> netplayName, netplayJoin;
+    std::optional<uint32_t> netplayCharacter, netplayVehicle, netplayPort, netplayCourse, netplayRacers, netplayDelay;
+    std::optional<uint32_t> netplaySlowPercent, netplaySlowSeconds;  // the host's slow-player drop (0%: off)
+    std::optional<bool> netplayThisPcOnly;
+    std::optional<bool> netplayWatching;  // the host's room shows its races to newcomers
+    std::optional<uint32_t> netplayGpRaces;  // races per friend room GP, as host (1..32; default 4)
     std::optional<bool> widescreen;
     std::optional<int32_t> windowPosX;
     std::optional<int32_t> windowPosY;
@@ -405,6 +463,74 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
             FindConfigValue<std::string>(document, "controller", buttonKeys[index]);
     }
 
+    // (armplayBigRacesConfig, from MKW100)
+    config.localVsPlayers = FindConfigUint(document, "local_vs", "players");
+    config.localVsGraphicsMemory = FindConfigValue<std::string>(document, "local_vs", "graphics_memory");
+    config.localVsUnlocks = FindConfigValue<bool>(document, "local_vs", "unlock_all");
+    config.localVsDiversity = FindConfigValue<bool>(document, "local_vs", "diverse_roster");
+    config.localVsThirtyFps = FindConfigValue<bool>(document, "local_vs", "render_30fps");
+    config.localVsAdaptiveFps = FindConfigValue<bool>(document, "local_vs", "adaptive_30fps");
+    config.localVsSeveralCores = FindConfigValue<bool>(document, "local_vs", "several_cores");
+    config.localVsInstantBoxes = FindConfigValue<bool>(document, "local_vs", "instant_boxes");
+    config.localVsRivals = FindConfigValue<std::string>(document, "local_vs", "rivals");
+    config.localVsCpuSkins = FindConfigValue<std::string>(document, "local_vs", "cpu_skins");
+    config.localVsCpuMiis = FindConfigValue<std::string>(document, "local_vs", "cpu_miis");
+    config.skinsRetroRewind = FindConfigValue<std::string>(document, "paths", "skins_retro_rewind");
+    config.skinsCharacterExpansion = FindConfigValue<std::string>(document, "paths", "skins_character_expansion");
+    config.localVsMyStuff = FindConfigValue<bool>(document, "local_vs", "my_stuff");
+    config.myStuffFolder = FindConfigValue<std::string>(document, "paths", "my_stuff");
+    config.localVsLaps = FindConfigUint(document, "local_vs", "laps");
+    config.localVsStartPosition = FindConfigUint(document, "local_vs", "start_position");
+    config.localVsCrowdThrough = FindConfigValue<bool>(document, "local_vs", "crowd_through");
+    if (document.contains("chaos") && document.at("chaos").is_table()) {
+        for (const auto& [name, value] : document.at("chaos").as_table()) {
+            if (const auto number = FindConfigInt(document, "chaos", name)) config.chaos[name] = *number;
+        }
+    }
+    config.localVsResultsScroll = FindConfigValue<bool>(document, "local_vs", "results_scroll");
+    config.localVsRacerTotal = FindConfigValue<bool>(document, "local_vs", "racer_total");
+    config.localVsPlaceSound = FindConfigValue<bool>(document, "local_vs", "place_sound");
+    config.localVsCpuDifficulty = FindConfigUint(document, "local_vs", "cpu_difficulty");
+    config.localVsVeryHardBoost = FindConfigUint(document, "local_vs", "very_hard_boost");
+    config.localVsImpossibleBoost = FindConfigUint(document, "local_vs", "impossible_boost");
+    config.localVsLapKoPerLap = FindConfigUint(document, "local_vs", "lap_ko_per_lap");
+    config.localVsImpossibleCpus = FindConfigValue<bool>(document, "local_vs", "impossible_cpus");
+    config.localVsScoring = FindConfigValue<std::string>(document, "local_vs", "scoring");
+    config.localVsItemDistribution = FindConfigValue<std::string>(document, "local_vs", "item_distribution");
+    config.localVsItemCycler = FindConfigValue<std::string>(document, "local_vs", "item_cycler");
+    config.localVsTeams = FindConfigUint(document, "local_vs", "teams");
+    config.localVsTeamSize = FindConfigUint(document, "local_vs", "team_size");
+    config.localVsTeamScoring = FindConfigValue<std::string>(document, "local_vs", "team_scoring");
+    config.localVsTeamHits = FindConfigValue<bool>(document, "local_vs", "team_hits");
+    config.localVsSpeedometer = FindConfigValue<bool>(document, "local_vs", "speedometer");
+    config.formulaKartGreenShell = FindConfigValue<std::string>(document, "formula_kart", "green_shell");
+    config.formulaKartBetterItems = FindConfigValue<bool>(document, "formula_kart", "better_items");
+    config.formulaKartBulletClouds = FindConfigValue<bool>(document, "formula_kart", "bullet_thunderclouds");
+    config.formulaKartFeatherCuts = FindConfigValue<bool>(document, "formula_kart", "feather_cut_indicators");
+    config.formulaKartDriftBikes = FindConfigValue<std::string>(document, "formula_kart", "drift_bikes");
+    config.formulaKartDriftKarts = FindConfigValue<std::string>(document, "formula_kart", "drift_karts");
+    config.formulaKartRaceMusic = FindConfigValue<std::string>(document, "formula_kart", "race_music");
+    config.localVsTeamColour = FindConfigValue<std::string>(document, "local_vs", "team_colour");
+    config.localVsTeamColourP2 = FindConfigValue<std::string>(document, "local_vs", "team_colour_p2");
+    config.localVsTeamColourP3 = FindConfigValue<std::string>(document, "local_vs", "team_colour_p3");
+    config.localVsTeamColourP4 = FindConfigValue<std::string>(document, "local_vs", "team_colour_p4");
+    config.localVsTeamCustom = FindConfigValue<bool>(document, "local_vs", "team_custom");
+    config.localVsTeamSizes = FindConfigValue<std::string>(document, "local_vs", "team_sizes");
+    config.localVsBattleRed = FindConfigUint(document, "local_vs", "battle_red");
+    config.localVsBattleTeam = FindConfigValue<std::string>(document, "local_vs", "battle_team");
+    config.netplayName = FindConfigValue<std::string>(document, "netplay", "name");
+    config.netplayJoin = FindConfigValue<std::string>(document, "netplay", "join");
+    config.netplayCharacter = FindConfigUint(document, "netplay", "character");
+    config.netplayVehicle = FindConfigUint(document, "netplay", "vehicle");
+    config.netplayPort = FindConfigUint(document, "netplay", "port");
+    config.netplayCourse = FindConfigUint(document, "netplay", "course");
+    config.netplayRacers = FindConfigUint(document, "netplay", "racers");
+    config.netplayDelay = FindConfigUint(document, "netplay", "delay");
+    config.netplaySlowPercent = FindConfigUint(document, "netplay", "slow_kick_percent");
+    config.netplaySlowSeconds = FindConfigUint(document, "netplay", "slow_kick_seconds");
+    config.netplayThisPcOnly = FindConfigValue<bool>(document, "netplay", "this_pc_only");
+    config.netplayWatching = FindConfigValue<bool>(document, "netplay", "watching");
+    config.netplayGpRaces = FindConfigUint(document, "netplay", "gp_races");
     config.widescreen = FindConfigValue<bool>(document, "video", "widescreen");
     config.windowPosX = FindConfigInt(document, "video", "window_x");
     config.windowPosY = FindConfigInt(document, "video", "window_y");

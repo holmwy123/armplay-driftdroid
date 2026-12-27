@@ -1,7 +1,7 @@
-#if defined(__SWITCH__)
 #include "boot_race.h"          // (armplayBigRacesBoot)
 #include "local_vs.h"
 #include <sstream>
+#if defined(__SWITCH__)
 #include "switch_bundled_files.h"
 #include "switch_launcher.h"
 namespace GuestFlat {

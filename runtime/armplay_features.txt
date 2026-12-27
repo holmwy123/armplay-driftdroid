@@ -214,3 +214,4 @@ armplayBigRacesMemory
 armplayBigRacesBoot
 armplayBigRacesCore
 armplayBigRacesRegions
+armplayBigRacesConfig
