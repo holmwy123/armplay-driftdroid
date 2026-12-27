@@ -821,7 +821,7 @@ void TestItems(CpuContext* ctx, uint32_t info) {
     ctx->gpr[3]=count-1;
     MKW_GUEST_FUNC(807B7C20)(ctx);
     *ctx=saved;
-    const uint32_t manager=Memory::Read32(0x809C3660); // PAL PowMgr singleton
+    const uint32_t manager=Memory::Read32(::GuestRegion::Translate(0x809C3660u)); // PAL PowMgr singleton
     const uint32_t players=Memory::Read32(info+0xC);
     uint32_t powOwner=12, worstPlace=0;
     for (uint32_t i=12;i<count;++i) {
@@ -1263,15 +1263,15 @@ namespace results_scroll {
 constexpr uint32_t kRows = 12;
 constexpr uint32_t kStateFrames = 0x1C, kDuration = 0x44;  // Page: frames in this state; Leaderboard: its length
 constexpr float kPageSeconds = 60.0f;
-constexpr uint32_t kPositionPane = 0x808AA470;  // "position", CtrlRaceResult's place text box
-constexpr uint32_t kGetPointPane = 0x808AF204;  // "get_point", hidden on the standings page
+const uint32_t kPositionPane = ::GuestRegion::Translate(0x808AA470u);// "position", CtrlRaceResult's place text box
+const uint32_t kGetPointPane = ::GuestRegion::Translate(0x808AF204u);// "get_point", hidden on the standings page
 constexpr uint32_t kNumberMessage = 1313;       // FillScore's style message ("pts")
 constexpr uint32_t kVrMessage = 1343;           // "VR", as WWLeaderboardUpdate::FillRows (1344: BR)
 constexpr uint32_t kOnlineVs = 8;               // Racedata game mode: online VS
 constexpr uint32_t kIntegerMessage = 1314;      // Race.bmg: just integer 0 (the score's number)
-constexpr uint32_t kPointsPane = 0x808AA416;     // "get_point", the "+N" text box
+const uint32_t kPointsPane = ::GuestRegion::Translate(0x808AA416u);// "get_point", the "+N" text box
 constexpr uint32_t kSignedMessage = 1315;       // Race.bmg: signed integer 0 ("+N")
-constexpr uint32_t kNamePane = 0x808AA39F;       // "player_name"
+const uint32_t kNamePane = ::GuestRegion::Translate(0x808AA39Fu);// "player_name"
 uint32_t page = 0;       // the leaderboard page being scrolled, 0 when none
 bool standingsPage = false;
 uint32_t offset = 0;
@@ -1839,7 +1839,7 @@ extern "C" void LocalVs_Lightning_80580438(CpuContext* ctx) {
     const uint32_t place=WideBytes::Read(Memory::Read32(Memory::Read32(info+0xC)+4*id)+0x20);
     if (!place || place>count) { ctx->gpr[3]=0; return; }
     const uint32_t row=(place-1)*11/(count-1);
-    const uint32_t frames=Chaos::LightningFrames(Memory::Read16(0x80891A20u+2*row)+72); // PAL duration table; chaos option
+    const uint32_t frames=Chaos::LightningFrames(Memory::Read16(::GuestRegion::Translate(0x80891A20u)+2*row)+72); // PAL duration table; chaos option
     ctx->gpr[4]=frames; ctx->gpr[5]=0; ctx->gpr[6]=0;
     MKW_GUEST_FUNC(80580778)(ctx);
     static const bool logAll=std::getenv("MKW100_TEST_ITEMS")!=nullptr; // run-hash.ps1 reads them
@@ -1986,8 +1986,8 @@ REGISTER_NATIVE_WRAPPER_AS(0x8062C3A4, LocalVs_SectionPages_8062c3a4, "LocalVs_S
 // the list and picks the trophy next, follows the local players' team: first (a tie counts) is
 // "CONGRATULATIONS!" (Race.bmg 1219), anything else "BETTER LUCK NEXT TIME!" (1222), as the scene.
 namespace {
-constexpr uint32_t kAwardNamePane = 0x80892C57;   // "mii_name": the name text box of an item
-constexpr uint32_t kAwardPointPane = 0x80892C69;  // "point": its score
+const uint32_t kAwardNamePane = ::GuestRegion::Translate(0x80892C57u);// "mii_name": the name text box of an item
+const uint32_t kAwardPointPane = ::GuestRegion::Translate(0x80892C69u);// "point": its score
 constexpr uint32_t kAwardMessage = 0x488;         // the page's congratulations control
 const uint32_t kSetMessageAll = ::GuestRegion::Translate(0x8063DDB4u);// LayoutUIControl::SetMessageAll(control, bmg, info)
 
@@ -2131,10 +2131,10 @@ extern "C" void LocalVs_IsBattle_80860a8c(CpuContext* ctx) {
     // (armplayBigRacesRegions: the callers by their PAL names, matched in this game's region)
     const uint32_t lr = ctx->lr;
     using ::GuestRegion::Is;
-    if (Is<0x805F55A0>(lr) || Is<0x805F563C>(lr) ||  // Pages::ModelRenderer::OnActivate: team colour, archive colour
-        Is<0x805F5778>(lr) || Is<0x805F5834>(lr) ||  // LoadKartModelsByCharacter and its twin: archive colour
-        Is<0x8081E594>(lr) || Is<0x8081EDF8>(lr) ||  // MenuModelBRRESHandle::BindKartBRRES / LoadKartModel: names
-        Is<0x8084A46C>(lr) || Is<0x8084A618>(lr)) {  // MultiKartSelect::FillPossibleKarts and its count
+    if (Is<::GuestRegion::Translate(0x805F55A0u)>(lr) || Is<::GuestRegion::Translate(0x805F563Cu)>(lr) ||  // Pages::ModelRenderer::OnActivate: team colour, archive colour
+        Is<::GuestRegion::Translate(0x805F5778u)>(lr) || Is<::GuestRegion::Translate(0x805F5834u)>(lr) ||  // LoadKartModelsByCharacter and its twin: archive colour
+        Is<::GuestRegion::Translate(0x8081E594u)>(lr) || Is<::GuestRegion::Translate(0x8081EDF8u)>(lr) ||  // MenuModelBRRESHandle::BindKartBRRES / LoadKartModel: names
+        Is<::GuestRegion::Translate(0x8084A46Cu)>(lr) || Is<::GuestRegion::Translate(0x8084A618u)>(lr)) {  // MultiKartSelect::FillPossibleKarts and its count
         if (const uint32_t rd = Memory::Read32(MKW_GADDR(809BD728)); rd != 0 && Memory::Read32(rd + 0x1760) == 3) {
             ctx->gpr[3] = 0;
             ctx->cr = (ctx->cr & 0x0FFFFFFFu) | 0x20000000u;  // cr0 = eq, as the vanilla cmpwi r0, 0

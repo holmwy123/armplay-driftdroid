@@ -38,6 +38,8 @@ constexpr uint32_t Rlwimi(uint32_t a, uint32_t s, uint32_t sh, uint32_t mb, uint
 uint32_t Tick() { return PPC_Mftb(); }
 } // namespace
 
+extern "C" void BigRaces_AfterInitRng(uint32_t scenario);
+
 extern "C" void RaceConfig_Scenario_initRng_HLE_8052f924(CpuContext* ctx)
 {
     if (!ctx) {
@@ -69,6 +71,7 @@ extern "C" void RaceConfig_Scenario_initRng_HLE_8052f924(CpuContext* ctx)
     ArmLink::HostRaceSeeds(scenario, seed1, seed2);
     Memory::Write32(scenario + kSeed1, seed1);
     Memory::Write32(scenario + kSeed2, seed2);
+    BigRaces_AfterInitRng(scenario);          // (armplayBigRacesBoot: MKW100's boot races: a Grand Prix's course, fixed seeds)
 }
 
 PPC_NATIVE_OVERRIDE_VOID(8052F924, RaceConfig_Scenario_initRng_HLE_8052f924, (CpuContext* ctx), (ctx));

@@ -60,7 +60,7 @@ namespace {
 
 namespace fs = std::filesystem;
 
-constexpr uint32_t kNameTables = 0x808B3960;              // LoadKartArchive's r29
+const uint32_t kNameTables = ::GuestRegion::Translate(0x808B3960u);// LoadKartArchive's r29
 constexpr uint32_t kCharacterNames = kNameTables + 304;   // const char*[character]: "mr", "bpc", ...
 constexpr uint32_t kKartNames = kNameTables + 496;        // const char*[kart < 36]: "sdf_kart", ...
 constexpr uint32_t kKarts = 36;

@@ -253,7 +253,8 @@ struct RoadSlot { float x, y, z, heading; uint32_t point; float back, side; uint
 // first floor: a drivable one gives the slot its height, a fall floor or none drops the slot.
 const uint32_t kGridCourseColl = ::GuestRegion::Translate(0x809C2F44u);
 const uint32_t kGridIsColliding = ::GuestRegion::Translate(0x8078F500u);
-constexpr uint32_t kGridPrevPos = 0x809C3C04;
+// (ArmPlay big races: MKW100 passed the game's own previous-position global (PAL 0x809C3C04) as the previous position; the probe
+// passes the same point twice instead, so no region's copy of that global is needed)
 // Road, sand, off-road, boost panel and ramp, jump pad, item road (0x00-0x09), half-pipe ramp
 // (0x13), moving and sticky road, road 2 (0x15-0x17), rotating road (0x1D).
 constexpr uint32_t kGridDrivable = 0x3FFu | (1u << 0x13) | (7u << 0x15) | (1u << 0x1D);
@@ -274,7 +275,10 @@ bool Touches(CpuContext* ctx, float x, float y, float z, uint32_t types, float r
     Memory::WriteFloat32(vec + 8, z);
     ctx->gpr[3] = course;
     ctx->gpr[4] = vec;
-    ctx->gpr[5] = kGridPrevPos;
+    Memory::WriteFloat32(vec + 0x10, x);
+    Memory::WriteFloat32(vec + 0x14, y);
+    Memory::WriteFloat32(vec + 0x18, z);
+    ctx->gpr[5] = vec + 0x10;          // (armplayBigRacesRegions: the previous position, the same point)
     ctx->gpr[6] = types;
     ctx->gpr[7] = 0;
     ctx->gpr[8] = 0;
@@ -338,7 +342,9 @@ constexpr uint32_t kGridObjectFloorCount = 0x4;
 class CourseFloorOnly {
 public:
     explicit CourseFloorOnly(bool on) {
-        manager_ = on ? Memory::Read32(kGridObjectFloors) : 0;
+        // (armplayBigRacesRegions: the object-floor manager's global is known for PAL only; elsewhere the objects' floors stay, which
+        // matters only past a few thousand racers)
+        manager_ = on && ::GuestRegion::Current() == ::GuestRegion::Id::Pal ? Memory::Read32(kGridObjectFloors) : 0;
         if (manager_ == 0) return;
         count_ = Memory::Read16(manager_ + kGridObjectFloorCount);
         Memory::Write16(manager_ + kGridObjectFloorCount, 0);

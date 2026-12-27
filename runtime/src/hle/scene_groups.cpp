@@ -48,7 +48,7 @@ uint32_t ScnPlayerCount() {
 // heap fallback (race_heap.cpp) does not cover: scaled for 512 racers its root asked that heap for
 // 404,964 bytes, got none, and the race crashed at its first Mii model (r1k-512y). It keeps the
 // stock sizes; every other scene manager (race, menu) is scaled as before.
-constexpr uint32_t kScnMgrMiiVtable = 0x808B6920;
+const uint32_t kScnMgrMiiVtable = ::GuestRegion::Translate(0x808B6920u);
 
 bool ScaledScnMgr(uint32_t scnMgr) {
     return scnMgr != 0 && Memory::Read32(scnMgr) != kScnMgrMiiVtable;

@@ -36,11 +36,11 @@ const uint32_t kTeamBattleFlag = ::GuestRegion::Translate(0x809C38BBu);// non-ze
 const uint32_t kTeamCheckFlag = ::GuestRegion::Translate(0x809C38BDu);// non-zero: team-mates are left out
 const uint32_t kItemManager = ::GuestRegion::Translate(0x809C3618u);// item players at +0x14, 0x248 apart
 constexpr uint32_t kItemPlayerStride = 0x248;
-constexpr uint32_t kScreenDistance = 0x808A5860;   // f32[3] by weight class
-constexpr uint32_t kScreenScale = 0x808A586C;      // f32[3] by weight class
-constexpr uint32_t kGessoManager = 0x809C3648;
+const uint32_t kScreenDistance = ::GuestRegion::Translate(0x808A5860u);// f32[3] by weight class
+const uint32_t kScreenScale = ::GuestRegion::Translate(0x808A586Cu);// f32[3] by weight class
+const uint32_t kGessoManager = ::GuestRegion::Translate(0x809C3648u);
 const uint32_t kItemPlayerCount = ::GuestRegion::Translate(0x809C38B8u);// the racers
-constexpr uint32_t kInkDelays = 0x808D1DA0;        // s32[12]: a racer's ink comes three times that many frames after the start
+const uint32_t kInkDelays = ::GuestRegion::Translate(0x808D1DA0u);// s32[12]: a racer's ink comes three times that many frames after the start
 constexpr uint32_t kTwelfthStrength = 1;           // 3 - (12 - 1) / 4
 
 uint32_t InkAddress(uint32_t mgr, uint32_t player) {

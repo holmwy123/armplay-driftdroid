@@ -51,8 +51,8 @@ constexpr uint32_t kKartPlayers = 0x20;
 constexpr uint32_t kKartClip = 0x50;             // Kart::Link::GetClipInfo: *(*player + 0x50)
 constexpr uint32_t kClipFlags = 0x20;            // u8 per screen, bit 0: clipped
 constexpr uint32_t kClipDistance = 0xC;          // float per screen
-constexpr uint32_t kConstants = 0x8089B778;      // floats: +0x34 own kart, +0x38 clipped, +0x3C far
-constexpr uint32_t kFarDistance = 0x808C0F34;    // float: from here a kart is far
+const uint32_t kConstants = ::GuestRegion::Translate(0x8089B778u);// floats: +0x34 own kart, +0x38 clipped, +0x3C far
+const uint32_t kFarDistance = ::GuestRegion::Translate(0x808C0F34u);// float: from here a kart is far
 const uint32_t kRacedata = ::GuestRegion::Translate(0x809BD728u);// RaceConfig*, s8 hudPlayerIds[4] at +0xB84
 constexpr uint32_t kHudPlayers = 0xB84;
 

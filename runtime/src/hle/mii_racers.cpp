@@ -78,7 +78,7 @@ constexpr uint32_t kCpu = 1;
 constexpr uint32_t kGameMode = 0xB50;
 
 constexpr uint32_t kMiiObject = 0xB8;        // sizeof(Mii)
-constexpr uint32_t kMiiVtable = 0x808B3148;
+const uint32_t kMiiVtable = ::GuestRegion::Translate(0x808B3148u);
 constexpr uint32_t kMiiStoreType = 6;        // made from RFLStoreData
 constexpr uint32_t kMiiStore = 0x10;
 constexpr uint32_t kMiiInfo = 0x9C;          // top bit: female
@@ -712,6 +712,6 @@ REGISTER_NATIVE_WRAPPER_AS(0x800BC3D0, MiiRacers_LibraryFree_800bc3d0, "MiiRacer
 extern "C" void MiiRacers_AwardItem_805bbbd0(CpuContext* ctx) {
     const uint32_t item = ctx->gpr[3], index = ctx->gpr[4];
     MKW_GUEST_NEXT(805BBBD0)(ctx);
-    MiiRacers::SlotNameOnPane(ctx, item, 0x80892C57, MiiRacers::AwardSlot(index));  // "mii_name"
+    MiiRacers::SlotNameOnPane(ctx, item, ::GuestRegion::Translate(0x80892C57u), MiiRacers::AwardSlot(index));  // "mii_name"
 }
 REGISTER_NATIVE_WRAPPER_AS(0x805BBBD0, MiiRacers_AwardItem_805bbbd0, "MiiRacers_AwardItem_805bbbd0");

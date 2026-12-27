@@ -935,12 +935,12 @@ extern "C" void DriverMgr_IsHuman_807bd5bc(CpuContext* ctx) {
     MKW_GUEST_NEXT(807BD5BC)(ctx);
     if (NetplayHumanPaths() && Netplay::IsRemoteHuman(racer & 0xFF)) ctx->gpr[3] = 1;
 }
-REGISTER_NATIVE_WRAPPER_AS(0x807BD5BC, DriverMgr_IsHuman_807bd5bc, "DriverMgr_IsHuman_807bd5bc");
+// (ArmPlay big races: not registered: race_driver.cpp replaces 0x807BD5BC already, and this only matters online, not ported)
 
 // RacedataScenario::InitRNG; fixed seeds keep --race-cpu runs repeatable for benchmarking.
-extern "C" void RacedataScenario_InitRng_8052f924(CpuContext* ctx) {
-    const uint32_t scenario = ctx->gpr[3];
-    MKW_GUEST_FUNC(8052F924)(ctx);
+// (ArmPlay big races: race_seeds.cpp replaces InitRNG already (the Link race's seeds); it calls this after its own work, in place of
+// MKW100's wrapper registration)
+extern "C" void BigRaces_AfterInitRng(uint32_t scenario) {
     // A Grand Prix takes its course from the cup and the race number (0x8052F1E0, earlier in the scenario's Init), so
     // --race-gp ran on Luigi Circuit whatever --race said. A boot race's first race keeps --race's.
     if (g_gp && g_course && !Netplay::Active() && Memory::Read8(scenario + 0xB6C) == 0) {
@@ -952,7 +952,7 @@ extern "C" void RacedataScenario_InitRng_8052f924(CpuContext* ctx) {
         Memory::Write32(scenario + kSettingsOffset + 0x30, 0x1234567u);
     }
 }
-REGISTER_NATIVE_FUNCTION_AS(0x8052F924, RacedataScenario_InitRng_8052f924, "RacedataScenario_InitRng_8052f924");
+
 
 // SectionPad::GetFirstDeactivatedPad; a CPU driven racer needs no controller.
 extern "C" void SectionPad_GetFirstDeactivatedPad_8061b9bc(CpuContext* ctx) {
