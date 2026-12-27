@@ -1505,6 +1505,35 @@ void RunSyncedFrame() {
 bool Active() { Configure(); return g.active; }
 bool IsHost() { return Active() && g.host; }
 int Me() { return g.me; }
+
+// (armplayTestAutopilotRoute) the kart of player Me() (player 1 when there is no link); the route from CourseMap (PAL *0x809BD6E8):
+// +0x0C the ENPT accessor: +0 the entries (pointers), +4 their count (u16); each entry +0 -> the raw point: x y z, then its width
+bool OwnKartPos(float out[3]) {
+    uint32_t at = 0;
+    if (!KartPos(static_cast<uint32_t>(g.me > 0 ? g.me : 0), at)) return false;
+    for (int k = 0; k < 3; ++k) { const uint32_t v = Memory::Read32(at + 4u * k); std::memcpy(&out[k], &v, 4); }
+    return std::isfinite(out[0]) && std::isfinite(out[1]) && std::isfinite(out[2]);
+}
+
+int CourseRoute(float* xyz, int maxPoints) {
+    uint32_t map = 0, acc = 0, entries = 0;
+    if (!Memory::TryRead32(MKW_GADDR(809BD6E8), map) || map == 0 || !Memory::TryRead32(map + 0x0C, acc) || acc == 0) return 0;
+    if (!Memory::TryRead32(acc, entries) || entries == 0 || !Memory::Contains(acc + 4, 2)) return 0;
+    const int count = std::min<int>(Memory::Read16(acc + 4), maxPoints);
+    int got = 0;
+    for (int i = 0; i < count; ++i) {
+        uint32_t e = 0, raw = 0;
+        if (!Memory::TryRead32(entries + 4u * i, e) || e == 0 || !Memory::TryRead32(e, raw) || raw == 0 || !Memory::Contains(raw, 12)) return 0;
+        for (int k = 0; k < 3; ++k) {
+            const uint32_t v = Memory::Read32(raw + 4u * k);
+            float f; std::memcpy(&f, &v, 4);
+            if (!std::isfinite(f) || std::fabs(f) > 1.0e6f) return 0;
+            xyz[3 * got + k] = f;
+        }
+        ++got;
+    }
+    return got;
+}
 bool Synced() { return g.active && g.phase == Phase::Synced; }
 void SetLocalReader(LocalReader reader) { g.reader = reader; }
 

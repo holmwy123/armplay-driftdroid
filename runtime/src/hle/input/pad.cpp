@@ -237,11 +237,63 @@ static void ArmPlayTestAutopilot(PADStatus* statuses)
     p.err = PAD_ERR_NONE;
     if (g_playerDriving.load(std::memory_order_relaxed)) {
         p.button = PAD_BUTTON_A;
+        // (armplayTestAutopilotRoute, 2026-12-26: the weave alone never finished a lap in 10 minutes, so no race ended and Next Race
+        // went untested. Now it steers along the computer racers' route: the next route point, heading from where the kart was 10
+        // frames ago; a point counts as passed within 1500 units, and after a respawn (the point is far) the nearest point is taken
+        // again. The weave stays as a small wobble so the copies don't drive identically, and if the steering turns out mirrored
+        // (|angle| stays big for 5 s) it flips itself and says so in the log.)
+        static float route[3 * 256];
+        static int routeCount = 0, target = -1, sign = 1, badFrames = 0;
+        static uint32_t routeAt = 0;
+        static float hist[16][3];
+        static uint32_t histCount = 0;
+        float pos[3];
+        double steer = 0.0;
+        bool steered = false;
+        if (ArmLink::OwnKartPos(pos)) {
+            if (routeCount == 0 || tick - routeAt > 600u) {
+                const int n = ArmLink::CourseRoute(route, 256);
+                if (n != routeCount) {
+                    std::fprintf(stderr, "[armplay] autopilot: route %d points%s\n", n, n > 0 ? "" : " (not found: weaving)");
+                    if (n > 0) std::fprintf(stderr, "[armplay] autopilot: first point %.0f %.0f %.0f, kart at %.0f %.0f %.0f\n", route[0], route[1], route[2], pos[0], pos[1], pos[2]);
+                    target = -1;
+                }
+                routeCount = n;
+                routeAt = tick;
+            }
+            std::memcpy(hist[histCount % 16], pos, sizeof(pos));
+            ++histCount;
+            auto dist2 = [&](int i) { const float dx = route[3 * i] - pos[0], dz = route[3 * i + 2] - pos[2]; return dx * dx + dz * dz; };
+            if (routeCount > 1) {
+                if (target < 0 || dist2(target) > 6000.0f * 6000.0f) {
+                    int best = 0;
+                    for (int i = 1; i < routeCount; ++i) if (dist2(i) < dist2(best)) best = i;
+                    target = (best + 1) % routeCount;
+                }
+                for (int guard = 0; guard < 4 && dist2(target) < 1500.0f * 1500.0f; ++guard) target = (target + 1) % routeCount;
+                if (histCount > 10) {
+                    const float* was = hist[(histCount - 11) % 16];
+                    const double hx = pos[0] - was[0], hz = pos[2] - was[2];
+                    const double dx = route[3 * target] - pos[0], dz = route[3 * target + 2] - pos[2];
+                    if (hx * hx + hz * hz > 25.0) {
+                        const double angle = std::atan2(hz * dx - hx * dz, hx * dx + hz * dz);
+                        steer = -sign * angle * 1.6;
+                        steered = true;
+                        badFrames = std::fabs(angle) > 2.0 ? badFrames + 1 : std::max(0, badFrames - 2);
+                        if (badFrames > 300) {
+                            sign = -sign;
+                            badFrames = 0;
+                            std::fprintf(stderr, "[armplay] autopilot: steering looked mirrored: flipped\n");
+                        }
+                    }
+                }
+            }
+        }
         const double t = tick / 60.0 + seed * 1.7;
-        const double x = 0.55 * std::sin(t * (0.6 + 0.13 * seed)) + 0.35 * std::sin(t * 2.3 + seed);
+        const double wobble = 0.15 * std::sin(t * (0.6 + 0.13 * seed));
+        const double x = steered ? steer + wobble : 0.55 * std::sin(t * (0.6 + 0.13 * seed)) + 0.35 * std::sin(t * 2.3 + seed);
         p.stickX = static_cast<s8>(std::clamp(x * 110.0, -110.0, 110.0));
         if ((tick + static_cast<uint32_t>(seed) * 97u) % 400u < 8u) p.button |= PAD_TRIGGER_L;          // (an item)
-        if ((tick + static_cast<uint32_t>(seed) * 53u) % 300u < 40u) { p.button |= PAD_TRIGGER_R; p.triggerR = 255; }          // (a drift)
     } else if (tick % 30u < 4u) {
         p.button = PAD_BUTTON_A;
     }
