@@ -1351,6 +1351,7 @@ void RunSyncedFrame() {
     g.localFrame[(g.frame + g.delay) % kRing] = g.frame + g.delay + 1;
     SendInputs();
     Pad12 mine = g.frame < g.delay ? Neutral() : g.local[g.frame % kRing];
+    if (g.frame % 600 == 300) Log("own input (frame %u): read buttons %04x stick %d, used buttons %04x stick %d, as player %d", g.frame, local[0].button, local[0].stickX, mine.button, mine.sx, g.me + 1);
     Pad12 inputs[kMaxRacePhones];          // (linkMultiPhone: per player of the race)
     for (auto& x : inputs) x = Neutral();
     if (g.frame >= g.delay) {

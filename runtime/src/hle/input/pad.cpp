@@ -250,7 +250,7 @@ static void ArmPlayTestAutopilot(PADStatus* statuses)
         // again. The weave stays as a small wobble so the copies don't drive identically, and if the steering turns out mirrored
         // (|angle| stays big for 5 s) it flips itself and says so in the log.)
         static float route[3 * 256];
-        static int routeCount = 0, target = -1, sign = 1, badFrames = 0;
+        static int routeCount = 0, target = -1, nearest = -1, sign = 1, badFrames = 0;
         static uint32_t routeAt = 0;
         static float hist[16][3];
         static uint32_t histCount = 0;
@@ -264,6 +264,7 @@ static void ArmPlayTestAutopilot(PADStatus* statuses)
                     std::fprintf(stderr, "[armplay] autopilot: route %d points%s\n", n, n > 0 ? "" : " (not found: weaving)");
                     if (n > 0) std::fprintf(stderr, "[armplay] autopilot: first point %.0f %.0f %.0f, kart at %.0f %.0f %.0f\n", route[0], route[1], route[2], pos[0], pos[1], pos[2]);
                     target = -1;
+                    nearest = -1;
                 }
                 routeCount = n;
                 routeAt = tick;
@@ -272,18 +273,21 @@ static void ArmPlayTestAutopilot(PADStatus* statuses)
             ++histCount;
             auto dist2 = [&](int i) { const float dx = route[3 * i] - pos[0], dz = route[3 * i + 2] - pos[2]; return dx * dx + dz * dz; };
             if (routeCount > 1) {
-                if (target < 0 || dist2(target) > 6000.0f * 6000.0f) {
-                    int best = 0;
-                    for (int i = 1; i < routeCount; ++i) if (dist2(i) < dist2(best)) best = i;
-                    target = (best + 1) % routeCount;
+                // (2nd round, 2026-12-26: "passed" points skipped 20 ahead in one go.) Now: the route point nearest the kart, looked
+                // for only a little behind and ahead of the last one (so a part of the course that passes close by isn't taken for it),
+                // the whole route after a respawn; the kart steers at the point 2 after it
+                if (nearest < 0 || dist2(nearest) > 6000.0f * 6000.0f) {
+                    nearest = 0;
+                    for (int i = 1; i < routeCount; ++i) if (dist2(i) < dist2(nearest)) nearest = i;
+                } else {
+                    int best = nearest;
+                    for (int d = -3; d <= 6; ++d) {
+                        const int i = ((nearest + d) % routeCount + routeCount) % routeCount;
+                        if (dist2(i) < dist2(best)) best = i;
+                    }
+                    nearest = best;
                 }
-                // a point is passed once the kart is within 1500 of it or beyond it (past the line through it, square to the route)
-                for (int guard = 0; guard < 4; ++guard) {
-                    const int nx = (target + 1) % routeCount;
-                    const float sx = route[3 * nx] - route[3 * target], sz = route[3 * nx + 2] - route[3 * target + 2];
-                    const float px = pos[0] - route[3 * target], pz = pos[2] - route[3 * target + 2];
-                    if (dist2(target) < 1500.0f * 1500.0f || sx * px + sz * pz > 0.0f) target = nx; else break;
-                }
+                target = (nearest + 2) % routeCount;
                 if (histCount > 10) {
                     const float* was = hist[(histCount - 11) % 16];
                     const double hx = pos[0] - was[0], hz = pos[2] - was[2];
@@ -314,6 +318,7 @@ static void ArmPlayTestAutopilot(PADStatus* statuses)
         const double x = steered ? steer + wobble : 0.55 * std::sin(t * (0.6 + 0.13 * seed)) + 0.35 * std::sin(t * 2.3 + seed);
         p.stickX = static_cast<s8>(std::clamp(x * 110.0, -110.0, 110.0));
         if ((tick + static_cast<uint32_t>(seed) * 97u) % 400u < 8u) p.button |= PAD_TRIGGER_L;          // (an item)
+        if (tick % 600u == 7u) ArmLink::Note("autopilot gives: buttons %04x stick %d (steering %s, me %d)", p.button, p.stickX, steered ? "on the route" : "weaving", ArmLink::Me());
     } else if (tick % 30u < 4u) {
         p.button = PAD_BUTTON_A;
     }
