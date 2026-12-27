@@ -1315,6 +1315,24 @@ void StartSyncedRace() {
     LogShared("race %u in step (delay %u), %d phones, this one player %d", g.epoch, g.delay, g.players, g.me + 1);
 }
 
+// (armplayTestSkipToFinish, PC test version only: ARMPLAY_TEST_SKIP_SECONDS=n) n seconds into a race run in step, every copy ends the race
+// of every human player at the same frame (Raceinfo::EndPlayerRace, PAL 80533C6C: r3 the race manager, r4 the player), so race end,
+// the results and Next Race get tested without anybody driving a lap. Off unless the variable is set; phones never set it
+void TestSkipToFinish(CpuContext* ctx) {
+    static const int seconds = [] { const char* v = std::getenv("ARMPLAY_TEST_SKIP_SECONDS"); return v ? std::atoi(v) : 0; }();
+    if (seconds <= 0 || !ctx || g.frame != static_cast<uint32_t>(seconds) * 60u) return;
+    uint32_t race = 0;
+    if (!Memory::TryRead32(kRaceManagerPtr, race) || race == 0) return;
+    for (int pl = 0; pl < g.players && pl < kMaxRacePhones; ++pl) {
+        const SavedRegs saved(ctx);
+        ctx->gpr[3] = race;
+        ctx->gpr[4] = static_cast<uint32_t>(pl);
+        MKW_GUEST_FUNC(80533C6C)(ctx);
+        saved.Restore(ctx);
+    }
+    LogShared("test: the race ended for the %d human players at frame %u (ARMPLAY_TEST_SKIP_SECONDS=%d)", g.players, g.frame, seconds);
+}
+
 void RunSyncedFrame() {
     // this phone's input now is for frame + delay; the frame itself waits for the other phone's
     PADStatus local[PAD_CHANMAX]{};
@@ -1811,6 +1829,7 @@ void OnInputFrame(CpuContext* ctx) {
                 return;
             }
         }
+        TestSkipToFinish(ctx);
         RunSyncedFrame();
         return;
     }

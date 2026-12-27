@@ -207,3 +207,4 @@ armplayPcNoWinrt
 armplayPcDiscRead
 armplayPcSwitchNet
 armplayTestAutopilotRoute
+armplayTestSkipToFinish
