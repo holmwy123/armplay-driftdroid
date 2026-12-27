@@ -211,3 +211,4 @@ armplayTestSkipToFinish
 armplayLinkNextRaceIntro
 armplayLinkFinishWatch
 linkFinishTogether
+linkIntroTogether
