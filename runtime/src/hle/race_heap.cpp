@@ -910,6 +910,78 @@ void RaceHeap_Check(const char* when) {
     for (const Arena& arena : g_arenas) race_heap_check::Check(arena.heap, "arena", when);
 }
 
+// (armplayBigRacesAiRankWatch) diagnostic: the 100-racer PC run crashed at the finish because the AI rank manager's
+// sub-objects (+0x168/+0x16C/+0x170) had been handed out again. Logs (up to 40 lines) every free of one of those blocks,
+// and every heap emptied or destroyed while it holds the rank manager, with the guest caller.
+namespace airank_watch {
+const uint32_t kAiManagerGlobal = ::GuestRegion::Translate(0x809C2BE8u);  // AI::Manager::spInstance
+int g_lines = 0;
+uint32_t Rank() {
+    const uint32_t m = Memory::Read32(kAiManagerGlobal);
+    if (m < 0x80000000u || m >= 0x94000000u) return 0;
+    const uint32_t r = Memory::Read32(m + 0x84);
+    return (r >= 0x80000000u && r < 0x94000000u) ? r : 0;
+}
+void Block(CpuContext* ctx, uint32_t block, const char* what) {
+    if (g_lines >= 40) return;
+    const uint32_t r = Rank();
+    if (r == 0) return;
+    const uint32_t m = Memory::Read32(kAiManagerGlobal);
+    for (uint32_t off : {0x168u, 0x16Cu, 0x170u, 0x190u}) {
+        if (Memory::Read32(r + off) == block) {
+            ++g_lines;
+            std::fprintf(stderr, "[airank-watch] %s frees rank+0x%X block 0x%08X (rank 0x%08X) lr=0x%08X\n", what, off, block, r, ctx->lr);
+        }
+    }
+    for (uint32_t off : {0x84u, 0x88u, 0x8Cu, 0x90u}) {
+        if (Memory::Read32(m + off) == block) {
+            ++g_lines;
+            std::fprintf(stderr, "[airank-watch] %s frees AI::Manager+0x%X object 0x%08X lr=0x%08X\n", what, off, block, ctx->lr);
+        }
+    }
+    if (block == m) { ++g_lines; std::fprintf(stderr, "[airank-watch] %s frees AI::Manager 0x%08X lr=0x%08X\n", what, block, ctx->lr); }
+}
+void Heap(CpuContext* ctx, uint32_t rvl, const char* what) {
+    if (g_lines >= 40 || rvl < 0x80000000u) return;
+    const uint32_t r = Rank();
+    if (r == 0) return;
+    const uint32_t start = Memory::Read32(rvl + 0x18), end = Memory::Read32(rvl + 0x1C);
+    if (r >= start && r < end) {
+        ++g_lines;
+        std::fprintf(stderr, "[airank-watch] %s heap 0x%08X (0x%08X-0x%08X) holding the rank manager 0x%08X lr=0x%08X\n", what, rvl, start, end, r, ctx->lr);
+    }
+}
+// An allocation that lands on one of the rank manager's live sub-objects (or AI::Manager's objects).
+void Made(CpuContext* ctx, uint32_t block, uint32_t size, uint32_t heap) {
+    if (g_lines >= 40 || block == 0) return;
+    const uint32_t r = Rank();
+    if (r == 0) return;
+    const uint32_t m = Memory::Read32(kAiManagerGlobal);
+    const auto hit = [&](uint32_t obj, uint32_t len, const char* name) {
+        if (obj < 0x80000000u) return;
+        if (block < obj + len && obj < block + size + 0x10u) {
+            ++g_lines;
+            std::fprintf(stderr, "[airank-watch] alloc 0x%08X+0x%X from heap 0x%08X overlaps live %s 0x%08X lr=0x%08X\n", block, size, heap, name, obj, ctx->lr);
+        }
+    };
+    hit(Memory::Read32(r + 0x168), 0x30, "rank+0x168");
+    hit(Memory::Read32(r + 0x16C), 0x2C, "rank+0x16C");
+    hit(Memory::Read32(r + 0x170), 0x2C, "rank+0x170");
+    hit(r, 0x194, "rank manager");
+    hit(Memory::Read32(m + 0x90), 0x34, "AI::Manager+0x90");
+}
+void NewHeap(CpuContext* ctx, uint32_t start, uint32_t size) {
+    if (g_lines >= 40) return;
+    const uint32_t r = Rank();
+    if (r == 0) return;
+    const uint32_t s3 = Memory::Read32(r + 0x170);
+    if ((r >= start && r - start < size) || (s3 >= start && s3 - start < size)) {
+        ++g_lines;
+        std::fprintf(stderr, "[airank-watch] MEMCreateExpHeapEx over 0x%08X+0x%X holds the live rank manager 0x%08X lr=0x%08X\n", start, size, r, ctx->lr);
+    }
+}
+} // namespace airank_watch
+
 // MEMAllocFromExpHeapEx(heap, size, alignment)
 extern "C" void MEM_AllocFromExpHeapEx_80198d88(CpuContext* ctx) {
     const uint32_t heap = ctx->gpr[3];
@@ -921,6 +993,7 @@ extern "C" void MEM_AllocFromExpHeapEx_80198d88(CpuContext* ctx) {
     const race_heap_census::Chain chain = counting || checking || guarding ? race_heap_census::Walk(ctx) : race_heap_census::Chain{};
     const uint64_t allocStart = race_heap_timing::On() ? race_heap_timing::Now() : 0;
     MKW_GUEST_NEXT(80198D88)(ctx);
+    airank_watch::Made(ctx, ctx->gpr[3], size, heap);
     if (allocStart != 0) {
         race_heap_timing::g_allocNs += race_heap_timing::Now() - allocStart;
         ++race_heap_timing::g_allocs;
@@ -1008,49 +1081,6 @@ extern "C" void MEM_FindContainHeap_80198658(CpuContext* ctx) {
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80198658, MEM_FindContainHeap_80198658, "MEM_FindContainHeap_80198658");
 
-// (armplayBigRacesAiRankWatch) diagnostic: the 100-racer PC run crashed at the finish because the AI rank manager's
-// sub-objects (+0x168/+0x16C/+0x170) had been handed out again. Logs (up to 40 lines) every free of one of those blocks,
-// and every heap emptied or destroyed while it holds the rank manager, with the guest caller.
-namespace airank_watch {
-const uint32_t kAiManagerGlobal = ::GuestRegion::Translate(0x809C2BE8u);  // AI::Manager::spInstance
-int g_lines = 0;
-uint32_t Rank() {
-    const uint32_t m = Memory::Read32(kAiManagerGlobal);
-    if (m < 0x80000000u || m >= 0x94000000u) return 0;
-    const uint32_t r = Memory::Read32(m + 0x84);
-    return (r >= 0x80000000u && r < 0x94000000u) ? r : 0;
-}
-void Block(CpuContext* ctx, uint32_t block, const char* what) {
-    if (g_lines >= 40) return;
-    const uint32_t r = Rank();
-    if (r == 0) return;
-    const uint32_t m = Memory::Read32(kAiManagerGlobal);
-    for (uint32_t off : {0x168u, 0x16Cu, 0x170u, 0x190u}) {
-        if (Memory::Read32(r + off) == block) {
-            ++g_lines;
-            std::fprintf(stderr, "[airank-watch] %s frees rank+0x%X block 0x%08X (rank 0x%08X) lr=0x%08X\n", what, off, block, r, ctx->lr);
-        }
-    }
-    for (uint32_t off : {0x84u, 0x88u, 0x8Cu, 0x90u}) {
-        if (Memory::Read32(m + off) == block) {
-            ++g_lines;
-            std::fprintf(stderr, "[airank-watch] %s frees AI::Manager+0x%X object 0x%08X lr=0x%08X\n", what, off, block, ctx->lr);
-        }
-    }
-    if (block == m) { ++g_lines; std::fprintf(stderr, "[airank-watch] %s frees AI::Manager 0x%08X lr=0x%08X\n", what, block, ctx->lr); }
-}
-void Heap(CpuContext* ctx, uint32_t rvl, const char* what) {
-    if (g_lines >= 40 || rvl < 0x80000000u) return;
-    const uint32_t r = Rank();
-    if (r == 0) return;
-    const uint32_t start = Memory::Read32(rvl + 0x18), end = Memory::Read32(rvl + 0x1C);
-    if (r >= start && r < end) {
-        ++g_lines;
-        std::fprintf(stderr, "[airank-watch] %s heap 0x%08X (0x%08X-0x%08X) holding the rank manager 0x%08X lr=0x%08X\n", what, rvl, start, end, r, ctx->lr);
-    }
-}
-} // namespace airank_watch
-
 // MEMFreeToExpHeap(heap, block)
 extern "C" void MEM_FreeToExpHeap_80199038(CpuContext* ctx) {
     const uint32_t block = ctx->gpr[4];
@@ -1128,6 +1158,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x80198E38, MEM_ResizeForMBlockExpHeap_80198e38, "MEM
 
 // MEMCreateExpHeapEx(start, size, flags): a heap at a destroyed heap's address is a heap again.
 extern "C" void MEM_CreateExpHeapEx_80198ca8(CpuContext* ctx) {
+    airank_watch::NewHeap(ctx, ctx->gpr[3], ctx->gpr[4]);
     MKW_GUEST_NEXT(80198CA8)(ctx);
     if (ctx->gpr[3] != 0) {
         std::lock_guard<std::mutex> guard(g_lock);
