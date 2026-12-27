@@ -210,3 +210,4 @@ armplayTestAutopilotRoute
 armplayTestSkipToFinish
 armplayLinkNextRaceIntro
 armplayLinkFinishWatch
+linkFinishTogether

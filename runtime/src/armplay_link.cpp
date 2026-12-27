@@ -1601,6 +1601,7 @@ int CourseRoute(float* xyz, int maxPoints) {
     return got;
 }
 bool Synced() { return g.active && g.phase == Phase::Synced; }
+int Humans() { return Synced() ? std::min(g.players, kMaxRacePhones) : 0; }
 void SetLocalReader(LocalReader reader) { g.reader = reader; }
 
 void OnInputFrame(CpuContext* ctx) {
