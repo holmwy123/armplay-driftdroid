@@ -228,3 +228,4 @@ armplayBigRacesRankLook
 armplayBigRacesRankWide
 armplayBigRacesRandomSeeds
 armplayBigRacesSkinTurns
+armplayHangDump
