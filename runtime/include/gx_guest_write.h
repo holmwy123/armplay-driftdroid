@@ -34,6 +34,10 @@ inline uint32_t CanonicalizeGxMainRamAddress(uint32_t addr) noexcept {
     if (addr >= Memory::kMem2UncachedBase && addr < Memory::kMem2UncachedEnd) {
         return addr - 0xC0000000u;
     }
+    // (armplayBigRacesExtraRam) its physical alias comes back unchanged below.
+    if (addr >= Memory::kExtraRamCachedBase && addr < Memory::kExtraRamCachedEnd) {
+        return addr - 0x80000000u;
+    }
     return addr;
 }
 

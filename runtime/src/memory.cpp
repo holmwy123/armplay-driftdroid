@@ -445,6 +445,12 @@ GuestFlat::Backing ClassifyBacking(uint32_t baseAddress) {
         return GuestFlat::Backing::Mem2;
     }
 
+    // (armplayBigRacesExtraRam) the race scene's extra RAM, physical (0x04000000) and cached (0x84000000).
+    if ((baseAddress >= Memory::kExtraRamPhysicalBase && baseAddress < Memory::kExtraRamPhysicalEnd) ||
+        (baseAddress >= Memory::kExtraRamCachedBase && baseAddress < Memory::kExtraRamCachedEnd)) {
+        return GuestFlat::Backing::Extra;
+    }
+
     return GuestFlat::Backing::Owned;
 }
 
@@ -547,6 +553,11 @@ Memory::Config Memory::Config::WiiDefaults() {
 
     // (armplayBigRacesMemory, from MKW100) racers past 12: the objadd tables, the overflow player slots, the native tables and the
     // per-class shadow windows (guest_abi/player_slots.h, guest_abi/array_overflow.h)
+    // (armplayBigRacesExtraRam) the race scene's extra RAM (hle/race_heap.cpp's arena): two views of the same bytes.
+    config.regions.push_back(RegionConfig{.name = "MKW100_EXTRA_RAM_PHYSICAL", .baseAddress = Memory::kExtraRamPhysicalBase,
+                                          .sizeBytes = Memory::kExtraRamSize});
+    config.regions.push_back(RegionConfig{.name = "MKW100_EXTRA_RAM", .baseAddress = Memory::kExtraRamCachedBase,
+                                          .sizeBytes = Memory::kExtraRamSize});
     config.regions.push_back(RegionConfig{.name = "MKW100_OBJECT_SHADOW", .baseAddress = ArrayOverflow::kObjectShadowBase,
                                           .sizeBytes = ArrayOverflow::kObjectShadowSize});
     config.regions.push_back(RegionConfig{.name = "MKW100_PLAYER_OVERFLOW", .baseAddress = PlayerSlots::kOverflowBase,

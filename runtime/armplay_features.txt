@@ -216,3 +216,4 @@ armplayBigRacesCore
 armplayBigRacesRegions
 armplayBigRacesConfig
 armplayBigRacesStubs
+armplayBigRacesExtraRam

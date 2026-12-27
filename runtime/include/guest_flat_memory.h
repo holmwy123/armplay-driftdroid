@@ -64,6 +64,7 @@ enum class Backing {
     Owned,
     Mem1,
     Mem2,
+    Extra,  // (armplayBigRacesExtraRam) Memory::kExtraRam*
 };
 
 struct RegionRequest {

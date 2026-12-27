@@ -26,20 +26,25 @@ public:
         kMem2CachedBase + static_cast<uint32_t>(kMem2Size);
     static constexpr uint32_t kMem2UncachedEnd =
         kMem2UncachedBase + static_cast<uint32_t>(kMem2Size);
-    // (armplayBigRacesMemory, from MKW100) its extra race-scene RAM (past 2048 racers) isn't mapped here: big races stop at 255.
-    // The names stay so its code compiles; HasExtraRam2 is always false and the extra RAM is never an object's.
+    // (armplayBigRacesMemory, from MKW100) the race scene's extra RAM: 192 MiB below MEM2, physical (0x04000000) and cached
+    // (0x84000000) views of the same bytes (armplayBigRacesExtraRam). The second block (past 4096 racers) isn't mapped:
+    // HasExtraRam2 is always false.
     static constexpr size_t kExtraRamSize = 192u * 1024u * 1024u;
     static constexpr uint32_t kExtraRamPhysicalBase = 0x04000000u;
     static constexpr uint32_t kExtraRamCachedBase = 0x84000000u;
+    static constexpr uint32_t kExtraRamPhysicalEnd = kExtraRamPhysicalBase + static_cast<uint32_t>(kExtraRamSize);
+    static constexpr uint32_t kExtraRamCachedEnd = kExtraRamCachedBase + static_cast<uint32_t>(kExtraRamSize);
+    static_assert(kExtraRamCachedEnd <= kMem2CachedBase && kExtraRamPhysicalEnd <= kMem2PhysicalBase);
     static constexpr size_t kExtraRam2Size = 512u * 1024u * 1024u;
     static constexpr uint32_t kExtraRam2PhysicalBase = 0x20000000u;
     static constexpr uint32_t kExtraRam2CachedBase = 0xA0000000u;
     static void UseExtraRam2() noexcept {}
     static bool HasExtraRam2() noexcept { return false; }
-    // A cached address a game object can live at: MEM1 or MEM2.
+    // A cached address a game object can live at: MEM1, MEM2 or the extra RAM.
     static bool IsObjectRam(uint32_t a) noexcept {
         return (a >= kMem1CachedBase && a < kMem1CachedBase + static_cast<uint32_t>(kMem1Size)) ||
-               (a >= kMem2CachedBase && a < kMem2CachedEnd);
+               (a >= kMem2CachedBase && a < kMem2CachedEnd) ||
+               (a >= kExtraRamCachedBase && a < kExtraRamCachedEnd);
     }
 
     struct RegionConfig {
