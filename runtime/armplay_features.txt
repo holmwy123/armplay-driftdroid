@@ -217,3 +217,7 @@ armplayBigRacesRegions
 armplayBigRacesConfig
 armplayBigRacesStubs
 armplayBigRacesExtraRam
+armplayBigRacesAudioCap
+armplayBigRacesCheckpoints
+armplayBigRacesEffectPools
+armplayBigRacesHeapCheck
