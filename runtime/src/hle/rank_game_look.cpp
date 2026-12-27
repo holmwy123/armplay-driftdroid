@@ -192,11 +192,33 @@ Rgb TierColour(uint32_t place, uint32_t racers) {
     return {255 / 255.f, 70 / 255.f, 70 / 255.f};                   // red
 }
 
-// The tint over a piece's own shading: the black outline and the white rim stay, the coloured, striped fill takes the colour
+// The tint over a piece's own shading: the black outline and the white rim along it stay, the striped fill takes the colour. The rim is
+// the bright, grey pixels within 4 px of the outline; the silver shine inside the game's "2nd" is grey too but further in, so it takes
+// the colour as well (user 2026-12-27: 22nd, 23rd, 112th were half silver)
 Image Tint(const Image& src, Rgb c) {
     Image im = src;
-    for (size_t i = 0; i + 3 < im.px.size(); i += 4) {
-        uint8_t* p = &im.px[i];
+    const int w = im.w, h = im.h;
+    auto lum = [&](const uint8_t* p) { return (0.3f * p[0] + 0.59f * p[1] + 0.11f * p[2]) / 255.f; };
+    // distance (8 neighbours, up to 5) from the outline or the outside
+    std::vector<uint8_t> dist(size_t(w) * h, 255);
+    std::deque<int> q;
+    for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
+        const uint8_t* p = src.at(x, y);
+        if (p[3] < 40 || lum(p) < 0.15f) { dist[size_t(y) * w + x] = 0; q.push_back(y * w + x); }
+    }
+    while (!q.empty()) {
+        const int i = q.front(); q.pop_front();
+        const int cx = i % w, cy = i / w, d = dist[i];
+        if (d >= 5) continue;
+        for (int dy = -1; dy <= 1; ++dy) for (int dx = -1; dx <= 1; ++dx) {
+            const int x = cx + dx, y = cy + dy;
+            if (x < 0 || y < 0 || x >= w || y >= h) continue;
+            uint8_t& o = dist[size_t(y) * w + x];
+            if (o > d + 1) { o = uint8_t(d + 1); q.push_back(y * w + x); }
+        }
+    }
+    for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
+        uint8_t* p = im.at(x, y);
         const float r = p[0] / 255.f, g = p[1] / 255.f, b = p[2] / 255.f;
         const float mx = std::max({r, g, b}), mn = std::min({r, g, b});
         const float sat = mx > 0 ? (mx - mn) / std::max(mx, 1e-6f) : 0.f;
@@ -204,7 +226,8 @@ Image Tint(const Image& src, Rgb c) {
         const float t = std::clamp(L * 1.25f, 0.f, 1.f);
         const float k = std::clamp(0.35f + t, 0.f, 1.3f), hi = std::clamp(t - 0.8f, 0.f, 1.f) * 0.8f;
         const float nr = std::clamp(c.r * k + hi, 0.f, 1.f), ng = std::clamp(c.g * k + hi, 0.f, 1.f), nb = std::clamp(c.b * k + hi, 0.f, 1.f);
-        const float rim = std::clamp((L - 0.8f) / 0.08f, 0.f, 1.f) * std::clamp((0.3f - sat) / 0.15f, 0.f, 1.f);
+        const float nearEdge = dist[size_t(y) * w + x] <= 4 ? 1.f : 0.f;
+        const float rim = nearEdge * std::clamp((L - 0.75f) / 0.08f, 0.f, 1.f) * std::clamp((0.35f - sat) / 0.15f, 0.f, 1.f);
         const float wgt = std::clamp((L - 0.12f) / 0.08f, 0.f, 1.f) * (1.f - rim);
         p[0] = uint8_t(std::lround((r * (1 - wgt) + nr * wgt) * 255));
         p[1] = uint8_t(std::lround((g * (1 - wgt) + ng * wgt) * 255));
