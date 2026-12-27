@@ -2131,10 +2131,10 @@ extern "C" void LocalVs_IsBattle_80860a8c(CpuContext* ctx) {
     // (armplayBigRacesRegions: the callers by their PAL names, matched in this game's region)
     const uint32_t lr = ctx->lr;
     using ::GuestRegion::Is;
-    if (Is<::GuestRegion::Translate(0x805F55A0u)>(lr) || Is<::GuestRegion::Translate(0x805F563Cu)>(lr) ||  // Pages::ModelRenderer::OnActivate: team colour, archive colour
-        Is<::GuestRegion::Translate(0x805F5778u)>(lr) || Is<::GuestRegion::Translate(0x805F5834u)>(lr) ||  // LoadKartModelsByCharacter and its twin: archive colour
-        Is<::GuestRegion::Translate(0x8081E594u)>(lr) || Is<::GuestRegion::Translate(0x8081EDF8u)>(lr) ||  // MenuModelBRRESHandle::BindKartBRRES / LoadKartModel: names
-        Is<::GuestRegion::Translate(0x8084A46Cu)>(lr) || Is<::GuestRegion::Translate(0x8084A618u)>(lr)) {  // MultiKartSelect::FillPossibleKarts and its count
+    if (Is<0x805F55A0>(lr) || Is<0x805F563C>(lr) ||  // Pages::ModelRenderer::OnActivate: team colour, archive colour
+        Is<0x805F5778>(lr) || Is<0x805F5834>(lr) ||  // LoadKartModelsByCharacter and its twin: archive colour
+        Is<0x8081E594>(lr) || Is<0x8081EDF8>(lr) ||  // MenuModelBRRESHandle::BindKartBRRES / LoadKartModel: names
+        Is<0x8084A46C>(lr) || Is<0x8084A618>(lr)) {  // MultiKartSelect::FillPossibleKarts and its count
         if (const uint32_t rd = Memory::Read32(MKW_GADDR(809BD728)); rd != 0 && Memory::Read32(rd + 0x1760) == 3) {
             ctx->gpr[3] = 0;
             ctx->cr = (ctx->cr & 0x0FFFFFFFu) | 0x20000000u;  // cr0 = eq, as the vanilla cmpwi r0, 0
