@@ -80,7 +80,16 @@ constexpr uint32_t kCpuType = 1;
 const uint32_t kPathReturn = ::GuestRegion::Translate(0x80540EF8u);// snprintf in LoadKartArchive
 const uint32_t kPathReturn2 = ::GuestRegion::Translate(0x8054104Cu);// and in its twin
 constexpr uint32_t kMaxSkin = 100;
-constexpr uint32_t kMostSkinned = 255;
+constexpr uint32_t kMostSkinnedDefault = 255;
+// ARMPLAY_SKINNED_MOST=N: at most N skinned racers (tests of the memory skins take).
+uint32_t MostSkinned() {
+    static const uint32_t most = [] {
+        const char* v = std::getenv("ARMPLAY_SKINNED_MOST");
+        const long n = v ? std::strtol(v, nullptr, 10) : 0;
+        return n > 0 ? uint32_t(n) : kMostSkinnedDefault;
+    }();
+    return most;
+}
 constexpr const char* kDiscPrefix = "/mkw100/skins/";
 
 enum Source : int { kOff = 0, kRetroRewind = 1, kCharacterExpansion = 2 };
@@ -266,8 +275,8 @@ bool BaseSkins::OnLoadKartArchive(CpuContext* ctx) {
     if (!g_active || ctx->gpr[7] != kNoColour || ctx->gpr[8] != kFullDetail) return false;
     const uint32_t racer = ctx->gpr[4], kart = ctx->gpr[5], character = ctx->gpr[6];
     if (kart >= kKarts || character >= kCharacters || !IsCpu(racer)) return false;
-    if (const uint32_t racers = WideBytes::Read(Memory::Read32(kRacedata) + kRacerCount); racers > kMostSkinned + 1) {
-        const auto before = [&](uint32_t r) { return uint64_t(r) * kMostSkinned / racers; };
+    if (const uint32_t racers = WideBytes::Read(Memory::Read32(kRacedata) + kRacerCount); racers > MostSkinned() + 1) {
+        const auto before = [&](uint32_t r) { return uint64_t(r) * MostSkinned() / racers; };
         if (racer == 0 || before(racer) == before(racer - 1)) return false;
     }
     const std::string kartName = GuestString(Memory::Read32(kKartNames + kart * 4), 32);
