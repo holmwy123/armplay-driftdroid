@@ -296,13 +296,25 @@ Image Tint(const Image& src, Rgb c) {
             if (o > d + 1) { o = uint8_t(d + 1); q.push_back(y * w + x); }
         }
     }
+    // armplayBigRacesRankEvenTint: the pieces come from places the game paints differently (the 2 from silver 2nd, the 3 from bronze 3rd,
+    // the rest from the grey 4th-12th), so their fills are not equally bright and one colour came out yellow on one digit and orange on
+    // the next (user 2026-12-27). The fill's brightness is scaled so its average is the same for every piece; the stripes stay.
+    double fillSum = 0;
+    size_t fillCount = 0;
+    for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
+        const uint8_t* p = src.at(x, y);
+        const float L = lum(p);
+        if (p[3] >= 40 && L >= 0.2f && dist[size_t(y) * w + x] > 4) { fillSum += L; ++fillCount; }
+    }
+    constexpr float kFillLuminance = 0.62f;
+    const float even = fillCount ? std::clamp(kFillLuminance / float(fillSum / double(fillCount)), 0.5f, 2.0f) : 1.0f;
     for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
         uint8_t* p = im.at(x, y);
         const float r = p[0] / 255.f, g = p[1] / 255.f, b = p[2] / 255.f;
         const float mx = std::max({r, g, b}), mn = std::min({r, g, b});
         const float sat = mx > 0 ? (mx - mn) / std::max(mx, 1e-6f) : 0.f;
         const float L = 0.3f * r + 0.59f * g + 0.11f * b;
-        const float t = std::clamp(L * 1.25f, 0.f, 1.f);
+        const float t = std::clamp(L * even * 1.25f, 0.f, 1.f);
         const float k = std::clamp(0.35f + t, 0.f, 1.3f), hi = std::clamp(t - 0.8f, 0.f, 1.f) * 0.8f;
         const float nr = std::clamp(c.r * k + hi, 0.f, 1.f), ng = std::clamp(c.g * k + hi, 0.f, 1.f), nb = std::clamp(c.b * k + hi, 0.f, 1.f);
         const float nearEdge = dist[size_t(y) * w + x] <= 4 ? 1.f : 0.f;

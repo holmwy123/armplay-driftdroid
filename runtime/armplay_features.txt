@@ -229,3 +229,5 @@ armplayBigRacesRankWide
 armplayBigRacesRandomSeeds
 armplayBigRacesSkinTurns
 armplayHangDump
+armplayWideOffFrame
+armplayBigRacesRankEvenTint

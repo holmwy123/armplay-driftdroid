@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include <chrono>
 #include "hle_stubs.h"
 #include "guest_abi/guest_region.h"
@@ -1433,6 +1434,18 @@ static bool ArmPlayPaneShows(uint32_t pane) {
 extern "C" int ArmPlayHudBandOn();
 extern "C" int ArmPlayLinkViewHalf();
 extern "C" float g_armplayProjScaleY;
+// armplayWideOffFrame: whether pieces wholly past the menus' frame are drawn past the screen's edge now (below)
+static bool ArmPlayOffFrameNow() {
+    const uint32_t raceinfo = Memory::Read32(MKW_GADDR(809BD730));
+    if (ArmPlayMidnightMenus() && raceinfo == 0) return true;
+    static const bool on = [] { const char* v = std::getenv("ARMPLAY_WIDE_OFFFRAME"); return !(v && v[0] == '0'); }();
+    if (!on) return false;
+    if (raceinfo == 0) return true;
+    // Raceinfo +0xC: its players; the first one's state flags +0x38, bit 0x2 finished
+    const uint32_t players = Memory::Read32(raceinfo + 0xCu);
+    const uint32_t first = players >= 0x80000000u ? Memory::Read32(players) : 0;
+    return first >= 0x80000000u && (Memory::Read32(first + 0x38u) & 0x2u) != 0;
+}
 static void ArmPlayLoadPaneMtx(CpuContext* ctx, bool textBox) {
     const uint32_t pane = ctx->gpr[3];
     const uint32_t drawInfo = ctx->gpr[4];
@@ -1591,8 +1604,12 @@ static void ArmPlayLoadPaneMtx(CpuContext* ctx, bool textBox) {
     // moment, then slid through). A piece of a menu that is wholly past the 16:9 frame (where a 16:9 TV shows nothing) and isn't part of
     // a widened backdrop (those are centred inside it) is drawn past the phone's edge instead, as the TV would have it; once any of it
     // is inside the frame it is drawn where the game puts it. Menus only (not in a race, not the award screen's own slide above)
-    if (!g_armplayAwardClip && ArmPlayMidnightMenus() && g_armplayProjOrtho != 0 && std::fabs(g_armplayProjOffsetX) < 0.001f &&
-        g_armplayProjScaleX > 1e-6f && Memory::Read32(MKW_GADDR(809BD730)) == 0) {
+    // (armplayWideOffFrame, user 2026-12-27: the base game too, in every menu and on the race's end screens: results, standings and
+    // panels showed for a moment at the screen's edges before sliding in or after sliding out. In a race only once the first local
+    // player has finished, so name tags and the HUD near the edges of a wide screen are left alone while racing. ARMPLAY_WIDE_OFFFRAME=0
+    // turns it off except for Midnight's menus)
+    if (!g_armplayAwardClip && ArmPlayOffFrameNow() && g_armplayProjOrtho != 0 && std::fabs(g_armplayProjOffsetX) < 0.001f &&
+        g_armplayProjScaleX > 1e-6f) {
         const float share = ArmPlayFrameShare();
         if (share < 0.999f) {
             const float screenHalf = 1.0f / g_armplayProjScaleX;
