@@ -227,3 +227,4 @@ armplayBigRacesHwWatch
 armplayBigRacesRankLook
 armplayBigRacesRankWide
 armplayBigRacesRandomSeeds
+armplayBigRacesSkinTurns

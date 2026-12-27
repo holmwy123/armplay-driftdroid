@@ -132,6 +132,7 @@ bool seriesRivals = false;  // the player chose who they are (rivals.h): counts 
 void DealSeriesRoster(uint32_t firstCpu, uint32_t racers) {
     std::mt19937 random(uint32_t(std::chrono::steady_clock::now().time_since_epoch().count()) ^ (seriesId.load() * 0x9E3779B9u));
     std::array<uint8_t, 24> bag{};
+    std::array<uint16_t, 24> used{};  // armplayBigRacesSkinTurns: the vehicles each character has so far
     uint32_t left = 0;
     for (uint32_t i = 0; i < seriesCharacter.size(); ++i) {
         if (left == 0) {
@@ -139,8 +140,14 @@ void DealSeriesRoster(uint32_t firstCpu, uint32_t racers) {
             std::shuffle(bag.begin(), bag.end(), random);
             left = uint32_t(bag.size());
         }
-        seriesCharacter[i] = bag[--left];
-        seriesVehicle[i] = uint8_t(random() % 12);
+        const uint8_t character = bag[--left];
+        seriesCharacter[i] = character;
+        // A repeated character gets a vehicle its earlier racers don't have (all 12 taken: any).
+        if (used[character] == 0xFFF) used[character] = 0;
+        uint32_t vehicle = random() % 12;
+        while (used[character] & (1u << vehicle)) vehicle = (vehicle + 1) % 12;
+        used[character] |= uint16_t(1u << vehicle);
+        seriesVehicle[i] = uint8_t(vehicle);
     }
     const std::vector<Rivals::Pick> rivals = Rivals::DealForMenuRace(racers > firstCpu ? racers - firstCpu : 0, uint32_t(random()));
     seriesRivals = !rivals.empty();

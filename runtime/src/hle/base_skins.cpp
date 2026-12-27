@@ -14,12 +14,15 @@
 //
 // The folders: [paths] skins_retro_rewind / skins_character_expansion (a Character folder, a
 // RetroRewind6 folder or the folder holding it), else the installer's stages next to this one
-// (play-rr, play-rr-cx, or a stage named after them such as play-rr-cx-094). No skin files are shipped. Off by default; the choice applies from the next
+// (play-rr, play-rr-cx, or a stage named after them such as play-rr-cx-094). No skin files are shipped. Retro Rewind by default (armplayBigRacesSkinTurns; nothing changes without a folder); the choice applies from the next
 // start, as the disc index is built once. Base game product only: the mods have their own skins.
 //
-// Every racer of a character draws from that character's skins for its vehicle plus the stock
-// look. In a menu series the draw changes every series; a direct-boot race (tests) draws the same
-// way each run. MKW100_TEST_CPU_SKINS=rr / cx / 0 overrides the setting, and so does --race-skins=rr / cx / off for one run
+// Every character's looks (its skins plus the stock look) are shuffled for each series, and the racers
+// of one character take them in turn (armplayBigRacesSkinTurns), so no look repeats until a
+// character has more racers than looks; a human keeps the stock look, so its CPUs take the skins first.
+// Repeated characters also get different vehicles (local_vs.cpp, boot_race.cpp's varied roster).
+// The order changes every series and every run (fixed with ARMPLAY_RACE_FIXED_SEEDS=1, and the same on
+// every machine of a netplay room). MKW100_TEST_CPU_SKINS=rr / cx / 0 overrides the setting, and so does --race-skins=rr / cx / off for one run
 // (boot_race.cpp, scripts/mkw100/start-race.ps1).
 //
 // Each skin is a file of its own in memory and has only full-detail models, so past 255 racers no more than 255 of them wear
@@ -31,6 +34,7 @@
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
 #include "local_vs.h"
+#include "netplay.h"
 #include "guest_abi/wide_bytes.h"
 #include "memory.h"
 #include "runtime_config.h"
@@ -44,6 +48,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <algorithm>
 #include <map>
 #include <mutex>
 #include <random>
@@ -70,6 +75,7 @@ constexpr uint32_t kFullDetail = 0;
 const uint32_t kRacedata = ::GuestRegion::Translate(0x809BD728u);// RaceConfig::spInstance
 constexpr uint32_t kRacerCount = 0x24;
 constexpr uint32_t kPlayerType = 0x38;                    // 1: CPU
+constexpr uint32_t kPlayerCharacter = 0x34;
 constexpr uint32_t kCpuType = 1;
 const uint32_t kPathReturn = ::GuestRegion::Translate(0x80540EF8u);// snprintf in LoadKartArchive
 const uint32_t kPathReturn2 = ::GuestRegion::Translate(0x8054104Cu);// and in its twin
@@ -90,7 +96,7 @@ int ParseSource(const std::string& value) {
 }
 
 int ConfiguredSource() {
-    return ParseSource(RuntimeConfigFile::Get().localVsCpuSkins.value_or("off"));
+    return ParseSource(RuntimeConfigFile::Get().localVsCpuSkins.value_or("retro_rewind"));
 }
 
 // The source the disc index was built with: the setting at start, or MKW100_TEST_CPU_SKINS.
@@ -197,20 +203,34 @@ const std::vector<uint8_t>& SkinsFor(const std::string& kart, const std::string&
     return skins;
 }
 
-uint32_t Hash(uint32_t racer, uint32_t character, uint32_t seed) {
-    uint32_t x = racer * 0x9E3779B1u ^ (character + 1) * 0x85EBCA77u ^ seed * 0xC2B2AE3Du;
-    x ^= x >> 15;
-    x *= 0x2C1B3C6Du;
-    x ^= x >> 12;
-    x *= 0x297A2D39u;
-    x ^= x >> 15;
-    return x;
+uint32_t SeriesSeed() {
+    static const uint32_t process = [] {
+        const char* fixed = std::getenv("ARMPLAY_RACE_FIXED_SEEDS");
+        return (fixed && fixed[0] == '1') ? 0u : uint32_t(std::random_device{}());
+    }();
+    const uint32_t series = LocalVs::SeriesId() * 0x27D4EB2Fu;
+    return Netplay::Active() ? series : process ^ series;
 }
 
-uint32_t SeriesSeed() {
-    static const uint32_t process = std::random_device{}();
-    const uint32_t series = LocalVs::SeriesId();
-    return series == 0 ? 0 : process ^ (series * 0x27D4EB2Fu);
+// armplayBigRacesSkinTurns: the look of CPU racer `racer` (0: stock). The racers of its character before
+// it take the looks before it in the character's shuffled order.
+uint8_t LookFor(uint32_t racer, uint32_t character, const std::vector<uint8_t>& skins) {
+    const uint32_t racedata = Memory::Read32(kRacedata);
+    const uint32_t racers = WideBytes::Read(racedata + kRacerCount);
+    uint32_t turn = 0;
+    bool human = false;
+    for (uint32_t i = 0; i < racers; ++i) {
+        const uint32_t slot = racedata + MKW100_PlayerSlotOffset(i);
+        if (Memory::Read32(slot + kPlayerCharacter) != character) continue;
+        if (Memory::Read32(slot + kPlayerType) != kCpuType) human = true;
+        else if (i < racer) ++turn;
+    }
+    std::vector<uint8_t> looks = skins;
+    std::mt19937 random(SeriesSeed() ^ (character + 1) * 0x85EBCA77u);
+    std::shuffle(looks.begin(), looks.end(), random);
+    // The stock look goes last when a human wears it, else anywhere.
+    looks.insert(looks.begin() + (human ? looks.size() : random() % (looks.size() + 1)), uint8_t(0));
+    return looks[turn % looks.size()];
 }
 
 uint8_t g_pendingSkin = 0;  // the skin the next archive path of this load gets
@@ -255,10 +275,8 @@ bool BaseSkins::OnLoadKartArchive(CpuContext* ctx) {
     if (kartName.empty() || characterName.empty()) return false;
     const std::vector<uint8_t>& skins = SkinsFor(kartName, characterName);
     if (skins.empty()) return false;
-    const uint32_t pick = Hash(racer, character, SeriesSeed()) % uint32_t(skins.size() + 1);  // 0: stock
-    if (pick == 0) return false;
-    g_pendingSkin = skins[pick - 1];
-    return true;
+    g_pendingSkin = LookFor(racer, character, skins);
+    return g_pendingSkin != 0;
 }
 
 // snprintf(buffer, size, format, ...): the archive path of a skinned racer.
