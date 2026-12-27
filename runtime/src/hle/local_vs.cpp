@@ -2112,7 +2112,9 @@ extern "C" void LocalVs_BattleKartArchive_80540e3c(CpuContext* ctx) {
 REGISTER_NATIVE_WRAPPER_AS(0x80540E3C, LocalVs_BattleKartArchive_80540e3c, "LocalVs_BattleKartArchive_80540e3c");
 extern "C" void LocalVs_BattleKartArchive2_80540f90(CpuContext* ctx) {
     if (ctx->gpr[7] < 2 && !TeamColouredKart(ctx->gpr[5])) ctx->gpr[7] = 2;
-    BaseSkins::OnLoadKartArchive(ctx);
+    // ARMPLAY_SKINS_NO_TWIN=1: no skins through the twin (a test of where skinned loads hang).
+    static const bool noTwin = [] { const char* v = std::getenv("ARMPLAY_SKINS_NO_TWIN"); return v && v[0] == '1'; }();
+    if (!noTwin) BaseSkins::OnLoadKartArchive(ctx);
     MKW_GUEST_NEXT(80540F90)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80540F90, LocalVs_BattleKartArchive2_80540f90, "LocalVs_BattleKartArchive2_80540f90");
