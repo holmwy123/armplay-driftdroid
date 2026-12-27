@@ -71,7 +71,7 @@ if (project?.Translation.ArraySitesPath is { } arraySitesPath)
         arraySites = arraySites.Where(site => !Translator.Core.Lifting.ArrayOverflowSites.IsBaseGameOnly(site.Kind));
     Translator.Core.Lifting.ArrayOverflowSites.Current = arraySites;
     Console.WriteLine($"[big-races] {Translator.Core.Lifting.PlayerSlotStrideSites.Current.Count} player-slot site(s), " +
-        $"{Translator.Core.Lifting.PlayerSlotStrideSites.Current.DerefCount} slot deref(s), {arraySites.All.Count} array site(s)");
+        $"{Translator.Core.Lifting.PlayerSlotStrideSites.Current.DerefCount} slot deref(s), {arraySites.All.Count()} array site(s)");
 }
 var root = project?.WorkspaceRoot ?? Directory.GetCurrentDirectory();
 var preferCachedInputs = HasFlag(tail, "--prefer-cached-inputs");
