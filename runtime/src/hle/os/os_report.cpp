@@ -110,6 +110,9 @@ static void HLE_LogOSReport(CpuContext* cpu, const char* fmt)
     if (buffer.find("Scene Exit") != std::string::npos) {
         settings_overlay::NotifyBootSceneExited();
     }
+    if (buffer.find("RVL_SDK - THP") != std::string::npos) {
+        settings_overlay::NotifyMoviePlayerStarted();          // (ArmPlay armplayMidnightAfterThp)
+    }
 
     // nw4r warnings arrive as "<file>:<line> Warning:" plus a bare newline, so
     // consecutive identical messages never land back to back. Blank lines are

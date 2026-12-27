@@ -460,7 +460,12 @@ extern "C" void ControlLoader_LoadVariant_HLE_805c33a8(CpuContext* ctx)
         // Black backdrops (fades, pause and message backgrounds): stretched to the full width.
         position[0] *= wide;
         position[3] *= wide;
-    } else if (wide > 1.02f && inRace && !award && screens <= 2 && std::fabs(position[0]) >= 150.0f) {
+    } else if (wide > 1.02f && inRace && !award && screens <= 2 &&
+               (std::fabs(position[0]) >= 150.0f ||
+                // ArmPlay (2026-12-26, armplayCourseCredit): a Pulsar pack's course credit at the start of a race ("<course> by
+                // <author>": CtrlRaceTrackInfoDisplay, layout live_message from its CTInfo control, x -120 on 16:9) sits on the left
+                // nearer the middle than the HUD; it goes out with the HUD, so it lines up with the position under it
+                (named && std::strcmp(layout, "live_message") == 0 && position[0] <= -100.0f))) {
         // Race HUD on the sides (position, lap, item box, timer, map: |x| >= 150 in 16:9 units,
         // as tested in Dolphin) moves out by the extra width, keeping its distance from the
         // screen edge; centred controls (countdown, banners, pause menu, name tags) stay.
@@ -527,6 +532,19 @@ extern "C" int g_armplayProjOrtho;
 
 namespace {
 
+// ArmPlay (2026-12-26, armplayMidnightWideMenus): a Mario Kart Midnight pack runs as the Retro Rewind product (its folder is the
+// mod root, WiiCompiled/Midnight1, Midnight2, Midnight2HM). Its menus aren't Retro Rewind's: they get the plain game's widening
+// (bars and corners out to the screen's edges) and their full-screen picture (the moonlit backdrop) is zoomed to fill the width
+static bool ArmPlayMidnightMenus() {
+    static const bool midnight = [] {
+        const std::string root = RuntimeConfigFile::RetroRewindRoot();
+        const auto slash = root.find_last_of("/\\");
+        const std::string leaf = slash == std::string::npos ? root : root.substr(slash + 1);
+        return RuntimeProduct::IsRetroRewind() && leaf.rfind("Midnight", 0) == 0;
+    }();
+    return midnight;
+}
+
 struct EdgeWiden {
     // ArmPlay: a bar that runs on past the 16:9 frame (the text bars at the bottom, "obi"): its picture past the frame was never seen on
     // a 16:9 TV and can lack what it shows inside (a thin black line under the text bar stopped at the frame). Then the picture is drawn
@@ -543,6 +561,8 @@ struct EdgeWiden {
     uint32_t texCoords = 0;
     uint32_t texSets = 0;
     float savedU[2][4] = {};
+    bool zoomed = false;        // (Midnight's backdrop: drawn bigger; its height is put back too)
+    float savedHeight = 0.0f;
 };
 
 // ArmPlay: one texel of a GX texture in guest memory, as RGBA (the formats menu pictures use; palette formats: false). For finding
@@ -560,6 +580,9 @@ bool TexelRgba(uint32_t image, uint32_t format, int width, int height, int x, in
     }
     const int blocksPerRow = (width + bw - 1) / bw;
     const uint32_t block = image + static_cast<uint32_t>(((y / bh) * blocksPerRow + x / bw) * bytes);
+    // (2026-12-26: a texture outside guest memory was read a texel at a time, each read a fault the runtime catches: thousands a
+    // frame, and Midnight's menus froze. Such a picture is left as it is)
+    if (!Memory::Contains(block) || !Memory::Contains(block + static_cast<uint32_t>(bytes) - 1u)) return false;
     const int lx = x % bw, ly = y % bh;
     const auto set = [&](uint8_t r, uint8_t g, uint8_t b, uint8_t a) { out[0] = r; out[1] = g; out[2] = b; out[3] = a; };
     switch (format) {
@@ -604,7 +627,7 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
     // (its "line" pane, the menus' see-through horizontal stripes over the title picture, is the exception: it carries on to the
     // edges as in the plain game, over the title screen's added panels too, user 2026-12-15: they stopped at the 16:9 frame)
     if (!Extending() || g_armplayProjOrtho == 0 ||
-        (RuntimeProduct::IsRetroRewind() && !(Memory::Read32(pic + 0xBC) == 0x6C696E65u /* "line" */ && Memory::Read8(pic + 0xC0) == 0 &&
+        (RuntimeProduct::IsRetroRewind() && !ArmPlayMidnightMenus() && !(Memory::Read32(pic + 0xBC) == 0x6C696E65u /* "line" */ && Memory::Read8(pic + 0xC0) == 0 &&
                                                Memory::ReadFloat32(pic + 0x4C) >= 800.0f))) {          // (the whole-screen one only)
         return widen;
     }
@@ -715,6 +738,18 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
     widen.active = true;
     widen.savedWidth = width;
     widen.savedX = baseX;
+    // Midnight's title backdrop (two pictures exactly as wide as the 16:9 frame, one over the other, its logo drawn into the top one):
+    // left as the game draws it, black past the frame on both sides (user, 2026-12-26: zoomed, it cut off the logo; carried-on edge
+    // colours looked bad). Marker for armplayMidnightTitleZoom kept: Midnight's title backdrop
+    if (ArmPlayMidnightMenus() && std::fabs(left + frameHalf) < 3.0f && std::fabs(right - frameHalf) < 3.0f) {
+        const uint32_t material = Memory::Read32(pic + 0x28);
+        const uint32_t texInfo = material != 0 ? Memory::Read32(material + 0x40) : 0;
+        if (texInfo != 0 && ((Memory::Read32(texInfo + 0x18) >> 25) & 3u) == 0) {          // (clamped: not the repeating "line" strip)
+            EdgeWiden none;
+            none.wholeWidth = widen.wholeWidth;
+            return none;
+        }
+    }
     {
         // a clamped picture running on past the frame on a side being widened: the column just inside the frame carries on there
         const uint32_t material = Memory::Read32(pic + 0x28);
@@ -933,9 +968,29 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
                 }
                 return true;
             };
-            const float colL = colLeft && !ownL ? plainColumn(mainL, 1.0f) : 0.0f;
-            const float colR = colRight && !ownR ? plainColumn(mainR, -1.0f) : 0.0f;
-            if (std::isnan(colL) || std::isnan(colR) || (colLeft && ownL && !plainEnd(L, 1.0f)) || (colRight && ownR && !plainEnd(R, -1.0f))) {
+            // ArmPlay (2026-12-26, armplayEdgeScanCache): the texel scans above (up to tens of thousands of texel reads a picture) ran
+            // every frame for every picture at the frame's edge; Midnight's menus have dozens of them (its character icons sit past the
+            // frame) and a frame took seconds ("no frame for 19 s", then closed). Each picture's answer is kept for the same picture,
+            // texture and place, so the scan runs once
+            struct ScanResult { float colL, colR; bool ok; };
+            static std::unordered_map<uint64_t, ScanResult> scanCache;
+            const uint64_t scanKey = (static_cast<uint64_t>(pic) << 32) ^ (static_cast<uint64_t>(image) * 0x9E3779B1ull) ^
+                (static_cast<uint64_t>(static_cast<int32_t>(mainL * 4.0f)) << 20) ^ (static_cast<uint64_t>(static_cast<int32_t>(mainR * 4.0f)) << 8) ^
+                (static_cast<uint64_t>(static_cast<int32_t>(width * 4.0f)) << 40) ^ ((colLeft ? 1u : 0u) | (colRight ? 2u : 0u) | (ownL ? 4u : 0u) | (ownR ? 8u : 0u));
+            ScanResult scanned;
+            if (const auto hit = scanCache.find(scanKey); hit != scanCache.end()) {
+                scanned = hit->second;
+            } else {
+                scanned.colL = colLeft && !ownL ? plainColumn(mainL, 1.0f) : 0.0f;
+                scanned.colR = colRight && !ownR ? plainColumn(mainR, -1.0f) : 0.0f;
+                scanned.ok = !(std::isnan(scanned.colL) || std::isnan(scanned.colR) || (colLeft && ownL && !plainEnd(L, 1.0f)) ||
+                               (colRight && ownR && !plainEnd(R, -1.0f)));
+                if (scanCache.size() > 4096) scanCache.clear();
+                scanCache.emplace(scanKey, scanned);
+            }
+            const float colL = scanned.colL;
+            const float colR = scanned.colR;
+            if (!scanned.ok) {
 #if defined(__ANDROID__)
                 edgeNote("nosmear", colLeft ? 1 : 0, colRight ? 1 : 0);
 #endif
@@ -1001,6 +1056,7 @@ void PutPictureBack(uint32_t pic, const EdgeWiden& widen) {
         return;
     }
     Memory::WriteFloat32(pic + 0x4C, widen.savedWidth);
+    if (widen.zoomed) Memory::WriteFloat32(pic + 0x50, widen.savedHeight);
     for (uint32_t set = 0; set < widen.texSets; ++set) {
         const uint32_t tc = widen.texCoords + set * 0x20u;
         for (uint32_t row = 0; row < 2; ++row) {
@@ -1064,6 +1120,49 @@ float ArmPlayRrLineAlpha(float d) {
 
 // draws the panels past the frame for one of the two title pictures, after the picture itself (its material is set up, with vertex
 // colours on). drawQuad draws with the picture's basePt / size / texCoords / colours as they stand in guest memory
+// ArmPlay (2026-12-26, armplayMidnightTitleBlack): Midnight's title backdrop (its two 832-wide pictures, 140 and 316 rows) on a screen
+// wider than 16:9: black from the picture's sides to the screen's edges (left alone, the sides showed whatever was drawn behind)
+static bool ArmPlayMidnightTitlePicture(uint32_t pic) {
+    if (!ArmPlayMidnightMenus() || !Extending()) return false;
+    const uint32_t material = Memory::Read32(pic + 0x28);
+    const uint32_t texInfo = material != 0 ? Memory::Read32(material + 0x40) : 0;
+    if (texInfo == 0) return false;
+    const int w = Memory::Read16(texInfo + 0x08), h = Memory::Read16(texInfo + 0x0A);
+    return w == 832 && (h == 140 || h == 316) && ((Memory::Read32(texInfo + 0x18) >> 25) & 3u) == 0;
+}
+template <typename DrawQuad>
+static void ArmPlayMidnightTitleBlackSides(uint32_t pic, uint32_t drawInfo, uint32_t basePt, uint32_t texCoords, uint32_t texSets,
+                                           DrawQuad drawQuad) {
+    float scaleX = Memory::ReadFloat32(pic + 0x84);
+    float transX = Memory::ReadFloat32(pic + 0x90);
+    if (!(scaleX > 1e-4f) || std::fabs(Memory::ReadFloat32(pic + 0x88)) > 1e-4f) return;
+    if (drawInfo != 0 && (Memory::Read8(drawInfo + 0x50) & 0x80) != 0) {
+        const float view = Memory::ReadFloat32(drawInfo + 0x04);
+        scaleX *= view; transX = transX * view + Memory::ReadFloat32(drawInfo + 0x10);
+    }
+    const float p0 = g_armplayProjScaleX;
+    if (!(p0 > 1e-4f) || std::fabs(g_armplayProjOffsetX) > 0.01f || g_armplayProjOrtho == 0) return;
+    const float screenHalf = 1.0f / p0;
+    const float baseX = Memory::ReadFloat32(basePt);
+    const float width = Memory::ReadFloat32(pic + 0x4C);
+    if (!(width > 1.0f)) return;
+    const float edgeL = (-screenHalf - transX) / scaleX - 2.0f;
+    const float edgeR = (screenHalf - transX) / scaleX + 2.0f;
+    uint32_t savedTc[16];
+    const uint32_t sets = std::min<uint32_t>(texSets, 2u);
+    for (uint32_t i = 0; i < sets * 8u; ++i) savedTc[i] = Memory::Read32(texCoords + 4u * i);
+    uint32_t savedCol[4];
+    for (int i = 0; i < 4; ++i) { savedCol[i] = Memory::Read32(pic + 0xD8u + 4u * i); Memory::Write32(pic + 0xD8u + 4u * i, 0x000000FFu); }
+    // every corner at the picture's middle texel (opaque), times black
+    for (uint32_t set = 0; set < sets; ++set)
+        for (uint32_t k = 0; k < 4; ++k) { Memory::WriteFloat32(texCoords + set * 0x20u + k * 8u, 0.5f); Memory::WriteFloat32(texCoords + set * 0x20u + k * 8u + 4u, 0.5f); }
+    if (edgeL < baseX - 0.5f) { Memory::WriteFloat32(basePt, edgeL); Memory::WriteFloat32(pic + 0x4C, baseX - edgeL + 0.5f); drawQuad(); }
+    if (edgeR > baseX + width + 0.5f) { Memory::WriteFloat32(basePt, baseX + width - 0.5f); Memory::WriteFloat32(pic + 0x4C, edgeR - (baseX + width - 0.5f)); drawQuad(); }
+    Memory::WriteFloat32(basePt, baseX); Memory::WriteFloat32(pic + 0x4C, width);
+    for (uint32_t i = 0; i < sets * 8u; ++i) Memory::Write32(texCoords + 4u * i, savedTc[i]);
+    for (int i = 0; i < 4; ++i) Memory::Write32(pic + 0xD8u + 4u * i, savedCol[i]);
+}
+
 template <typename DrawQuad>
 static void ArmPlayRrTitleSides(uint32_t pic, uint32_t drawInfo, uint32_t basePt, uint32_t texCoords, int part, DrawQuad drawQuad) {
     float scaleX = Memory::ReadFloat32(pic + 0x84);
@@ -1205,8 +1304,9 @@ extern "C" void Picture_DrawSelf_HLE_8007b220(CpuContext* ctx)
     // ArmPlay: Retro Rewind's title picture on a wide screen: vertex colours on (the panels past the frame are drawn coloured by them,
     // ArmPlayRrTitleSides); the picture itself is drawn with them all white, as before
     const int rrTitle = ArmPlayRrTitlePart(pic);
+    const bool midTitle = rrTitle == 0 && ArmPlayMidnightTitlePicture(pic);
     uint32_t rrSavedCol[4] = {0, 0, 0, 0};
-    if (rrTitle != 0) {
+    if (rrTitle != 0 || midTitle) {
         for (int i = 0; i < 4; ++i) rrSavedCol[i] = Memory::Read32(pic + 0xD8u + 4u * i);
         Memory::Write32(pic + 0xD8u, 0xFFFFFFFEu);          // (not all white: IsModulateVertexColor says yes)
     }
@@ -1226,7 +1326,7 @@ extern "C" void Picture_DrawSelf_HLE_8007b220(CpuContext* ctx)
     ctx->gpr[4] = Memory::Read8(pic + 0xE9);
     InvokeIndirectCpu(MKW_GADDR(800846D0), ctx);
 
-    if (rrTitle != 0) for (int i = 0; i < 4; ++i) Memory::Write32(pic + 0xD8u + 4u * i, 0xFFFFFFFFu);          // (the picture itself: white, unchanged)
+    if (rrTitle != 0 || midTitle) for (int i = 0; i < 4; ++i) Memory::Write32(pic + 0xD8u + 4u * i, 0xFFFFFFFFu);          // (the picture itself: white, unchanged)
     const uint32_t vtxColors = modulate != 0 ? pic + 0xD8u : 0u;
     const uint32_t texCoords = Memory::Read32(pic + 0xEC);
     const uint32_t texCoordNum = Memory::Read8(pic + 0xE9);
@@ -1273,6 +1373,10 @@ extern "C" void Picture_DrawSelf_HLE_8007b220(CpuContext* ctx)
     PutPictureBack(pic, widen);
     if (rrTitle != 0) {
         if (modulate != 0 && texCoords != 0 && texCoordNum >= 1) ArmPlayRrTitleSides(pic, drawInfo, basePt, texCoords, rrTitle, drawQuad);
+        for (int i = 0; i < 4; ++i) Memory::Write32(pic + 0xD8u + 4u * i, rrSavedCol[i]);
+    }
+    if (midTitle) {
+        if (modulate != 0 && texCoords != 0 && texCoordNum >= 1) ArmPlayMidnightTitleBlackSides(pic, drawInfo, basePt, texCoords, texCoordNum, drawQuad);
         for (int i = 0; i < 4; ++i) Memory::Write32(pic + 0xD8u + 4u * i, rrSavedCol[i]);
     }
     ctx->gpr[1] = callerSp;
@@ -1419,11 +1523,11 @@ static void ArmPlayLoadPaneMtx(CpuContext* ctx, bool textBox) {
             it->second.maxU = std::max(it->second.maxU, u);
             const float edge = frameHalf;
             const float knee = edge - 0.3f * frameHalf;
-            const float far = std::max(it->second.maxU, edge);
+            const float farU = std::max(it->second.maxU, edge);
             float add = 0.0f;
             if (it->second.maxU >= edge - 0.02f * frameHalf && u > knee) {
-                const float t = std::min(1.0f, (u - knee) / std::max(far - knee, 1e-4f));
-                add = (screenHalf - edge + 0.3f * frameHalf) * t + std::max(0.0f, u - far);
+                const float t = std::min(1.0f, (u - knee) / std::max(farU - knee, 1e-4f));
+                add = (screenHalf - edge + 0.3f * frameHalf) * t + std::max(0.0f, u - farU);
                 m[0][3] += add;
             }
             // a piece that shows, standing still past the 16:9 frame's right edge (where a 16:9 TV shows nothing): moved on past the
@@ -1459,6 +1563,24 @@ static void ArmPlayLoadPaneMtx(CpuContext* ctx, bool textBox) {
                         std::fclose(f);
                     }
                 }
+            }
+        }
+    }
+    // ArmPlay (2026-12-26, armplayMidnightOffFrame): Midnight's menus slide their buttons in from past the 16:9 frame's edge and keep
+    // them waiting just outside it (the kart and drift screens: the buttons' bars and karts sat at the left edge of a wider screen for a
+    // moment, then slid through). A piece of a menu that is wholly past the 16:9 frame (where a 16:9 TV shows nothing) and isn't part of
+    // a widened backdrop (those are centred inside it) is drawn past the phone's edge instead, as the TV would have it; once any of it
+    // is inside the frame it is drawn where the game puts it. Menus only (not in a race, not the award screen's own slide above)
+    if (!g_armplayAwardClip && ArmPlayMidnightMenus() && g_armplayProjOrtho != 0 && std::fabs(g_armplayProjOffsetX) < 0.001f &&
+        g_armplayProjScaleX > 1e-6f && Memory::Read32(MKW_GADDR(809BD730)) == 0) {
+        const float share = ArmPlayFrameShare();
+        if (share < 0.999f) {
+            const float screenHalf = 1.0f / g_armplayProjScaleX;
+            const float frameHalf = screenHalf * share;
+            const float halfW = 0.5f * std::fabs(m[0][0]) * std::fabs(Memory::ReadFloat32(pane + 0x4Cu));
+            const float px = m[0][3];
+            if (std::fabs(px) - halfW > frameHalf && std::fabs(px) - halfW < screenHalf) {
+                m[0][3] += px > 0.0f ? screenHalf + frameHalf : -(screenHalf + frameHalf);
             }
         }
     }

@@ -32,12 +32,26 @@
 
 #include <dolphin/pad.h>
 
+#if defined(_WIN32)
+// (armplayLinkWindows, 2026-12-26: the PC test version, three copies racing on one laptop) Winsock in place of the POSIX sockets
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+static inline int ArmLinkCloseSocket(int s) { return ::closesocket(static_cast<SOCKET>(s)); }
+#else
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <poll.h>
+static inline int ArmLinkCloseSocket(int s) { return ::close(s); }
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -143,7 +157,8 @@ void DumpWords(const char* what, uint32_t addr, uint32_t bytes) {
 // ---------------------------------------------------------------- packets
 constexpr uint32_t kMagic = 0x314B4C41;  // "ALK1"
 enum Type : uint8_t { HELLO = 1, INPUT = 2, SCEN = 3, SCEN_ACK = 4, READY = 5, GO = 6, GO_ACK = 7, HASH = 8, BYE = 9, PARTS = 10, INTRO_SKIP = 11,
-                     SEAT = 12 };          // (linkMultiPhone: the host gives a guest its seat: token, seat)
+                     SEAT = 12,
+                     DROP = 13 };          // (linkDropOut: the host tells the guests a phone is out of the race from a frame: seat, frame + 1)          // (linkMultiPhone: the host gives a guest its seat: token, seat)
 constexpr int kMaxPhones = 12;             // seats 0 (the host) .. 11
 constexpr int kMaxRacePhones = 4;          // humans in one race (this phone's 4 controller channels)
 constexpr uint8_t kNoSeat = 0xFF;          // a guest not given a seat yet
@@ -224,6 +239,11 @@ struct State {
     bool peerReady[kMaxPhones]{};    // that phone has the race loaded (this epoch)
     bool goReceived = false;         // guest: the host's GO arrived
     bool goAcked[kMaxPhones]{};      // host: that guest has the GO
+    bool seatBye[kMaxPhones]{};      // (linkNextRaceMeet) that phone said BYE since the phones met: it left the race, or went on to the next
+    // (linkDropOut, 2026-12-26, user: a phone that crashes or closes mustn't affect anyone else; its racer just does nothing) the frame
+    // (+1, 0 none) from which a seat's player has no inputs (neutral) in this race: the host decides it (that phone silent 2.5 s, or its
+    // BYE) and tells the guests (DROP); everyone else races on in step
+    uint32_t dropAt[kMaxPhones]{};
     bool scenAcked[kMaxPhones]{};    // host: that guest has the race's settings
     std::vector<uint8_t> scen;       // guest: the race's settings, put together from the parts
     std::vector<uint8_t> scenParts;  // which parts arrived
@@ -239,6 +259,16 @@ struct State {
     // the game thread's own
     Phase phase = Phase::Idle;
     uint32_t doneRace = 0;  // the RaceManager this phone already handled (raced, or gave up waiting on): not waited on again
+    // (linkNextRaceInStep, 2026-12-26) a next race built while the phones are still in step (the results' "Next Race" restarts the race
+    // scene without the RaceManager going): its seeds are made from what all the phones share, and its new Randoms get the same seeds
+    uint32_t syncDyn = 0;            // the race's dynamic Random when the phones met (a new one: the race was built again)
+    bool restartSeeds = false;       // seeds for a next race were given while in step: reseed once its new race is there
+    uint32_t restarts = 0;           // next races built while in step (each one's seeds come from its number, not from the frame:
+    uint32_t restartAskFrame = 0;    // the phones may ask on different frames); the frame of the last ask (+1, 0 none)
+    uint32_t waitDyn = 0;
+    uint32_t otherRandoms[16]{};     // (linkRandomsEveryFrame) the race's other Randoms found at the meeting point
+    uint32_t otherRandomCount = 0;            // guest: the finished race's dynamic Random, while it goes on to the host's next race (linkNextRaceMeet)
+    uint32_t syncEpoch = 0;          // the race the phones met for (linkNextRaceMeet: a guest whose host has sent another one stops)
     uint32_t frame = 0;              // the synced race's frame
     Pad12 local[kRing]{};
     uint32_t localFrame[kRing]{};    // +1
@@ -298,7 +328,7 @@ void SendRaw(const void* data, size_t len, int to = -1, int except = -1) {
     if (!g.host) {
         if (!g.havePeer.load()) return;
         sockaddr_in a; { std::lock_guard<std::mutex> lock(g.mutex); a = g.peer; }
-        ::sendto(g.sock, data, len, 0, reinterpret_cast<const sockaddr*>(&a), sizeof(a));
+        ::sendto(g.sock, static_cast<const char*>(data), static_cast<int>(len), 0, reinterpret_cast<const sockaddr*>(&a), sizeof(a));
         return;
     }
     sockaddr_in list[kMaxPhones]; int n = 0;
@@ -309,7 +339,7 @@ void SendRaw(const void* data, size_t len, int to = -1, int except = -1) {
             list[n++] = g.addr[s];
         }
     }
-    for (int i = 0; i < n; ++i) ::sendto(g.sock, data, len, 0, reinterpret_cast<const sockaddr*>(&list[i]), sizeof(list[i]));
+    for (int i = 0; i < n; ++i) ::sendto(g.sock, static_cast<const char*>(data), static_cast<int>(len), 0, reinterpret_cast<const sockaddr*>(&list[i]), sizeof(list[i]));
 }
 
 void Send(Type type, uint32_t epoch, const void* body = nullptr, size_t len = 0, int to = -1) {
@@ -357,7 +387,7 @@ void Receive(const uint8_t* data, size_t len, const sockaddr_in& from) {
             uint8_t reply[sizeof(Header) + 5];
             Header r{kMagic, SEAT, 0, 0, g.epoch};
             std::memcpy(reply, &r, sizeof(r)); std::memcpy(reply + sizeof(r), &token, 4); reply[sizeof(r) + 4] = static_cast<uint8_t>(seat);
-            ::sendto(g.sock, reply, sizeof(reply), 0, reinterpret_cast<const sockaddr*>(&from), sizeof(from));
+            ::sendto(g.sock, reinterpret_cast<const char*>(reply), static_cast<int>(sizeof(reply)), 0, reinterpret_cast<const sockaddr*>(&from), sizeof(from));
         } else if (from_ >= 1 && from_ < kMaxPhones && g.seatToken[from_] != 0) {
             g.addr[from_] = from; g.haveAddr[from_] = true;
         } else return;          // (not a guest with a seat)
@@ -407,6 +437,8 @@ void Receive(const uint8_t* data, size_t len, const sockaddr_in& from) {
             g.scenComplete = false;
             for (auto& r : g.peerReady) r = false;
             g.goReceived = false;
+            for (auto& d : g.dropAt) d = 0;          // (linkDropOut)
+            for (auto& b : g.seatBye) b = false;
             for (auto& rf : g.remoteFrame) for (auto& x : rf) x = 0;
             for (auto& hf : g.peerHashFrame) for (auto& x : hf) x = 0;
             for (auto& x : g.peerNewest) x = 0;
@@ -458,8 +490,15 @@ void Receive(const uint8_t* data, size_t len, const sockaddr_in& from) {
         g.skipUntil = Clock::now() + std::chrono::milliseconds(200);
         if (g.host) relayTo = -1;
         break;
+    case DROP:          // (linkDropOut: from the host: a seat is out from a frame)
+        if (!g.host && sf == 0 && body >= 5 && h.epoch == g.epoch && p[0] < kMaxPhones) {
+            uint32_t at; std::memcpy(&at, p + 1, 4);
+            if (at != 0 && (g.dropAt[p[0]] == 0 || at < g.dropAt[p[0]])) { g.dropAt[p[0]] = at; Log("the host: seat %d is out of the race from frame %u", p[0] + 1, at - 1); }
+        }
+        break;
     case BYE:
         Log("seat %d left", sf + 1);
+        g.seatBye[sf] = true;          // (linkNextRaceMeet: a phone waiting on it stops waiting)
         break;
     default:
         break;
@@ -473,7 +512,7 @@ void ReceiveLoop() {
     while (true) {
         sockaddr_in from{};
         socklen_t fl = sizeof(from);
-        const ssize_t n = ::recvfrom(g.sock, buf, sizeof(buf), 0, reinterpret_cast<sockaddr*>(&from), &fl);
+        const long n = static_cast<long>(::recvfrom(g.sock, reinterpret_cast<char*>(buf), static_cast<int>(sizeof(buf)), 0, reinterpret_cast<sockaddr*>(&from), &fl));
         if (n > 0) Receive(buf, static_cast<size_t>(n), from);
         else if (n < 0) std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
@@ -502,16 +541,21 @@ void Configure() {
     if (const char* v = std::getenv("ARMPLAY_LINK_DELAY")) { const int d = std::atoi(v); if (d >= 1 && d <= 12) g.delay = static_cast<uint32_t>(d); }
     if (const char* v = std::getenv("ARMPLAY_LINK_BUILD")) { uint32_t h = 2166136261u; for (const char* c = v; *c; ++c) h = (h ^ static_cast<uint8_t>(*c)) * 16777619u; g.build = h; }
     if (const char* v = std::getenv("ARMPLAY_LINK_PICK")) { int c = -1, vh = -1; if (std::sscanf(v, "%d,%d", &c, &vh) == 2 && c >= 0 && vh >= 0) g.pick = (static_cast<uint32_t>(c) << 16) | static_cast<uint32_t>(vh); }
+#if defined(_WIN32)
+    { WSADATA wsa; ::WSAStartup(MAKEWORD(2, 2), &wsa); }
+    g.sock = static_cast<int>(::socket(AF_INET, SOCK_DGRAM, 0));
+#else
     g.sock = ::socket(AF_INET, SOCK_DGRAM, 0);
+#endif
     if (g.sock < 0) { Log("no socket"); return; }
     sockaddr_in me{};
     me.sin_family = AF_INET;
     me.sin_addr.s_addr = htonl(INADDR_ANY);
     me.sin_port = htons(static_cast<uint16_t>(g.host ? g.port : 0));
-    if (::bind(g.sock, reinterpret_cast<sockaddr*>(&me), sizeof(me)) != 0) { Log("bind failed on port %d", g.port); ::close(g.sock); g.sock = -1; return; }
+    if (::bind(g.sock, reinterpret_cast<sockaddr*>(&me), sizeof(me)) != 0) { Log("bind failed on port %d", g.port); ArmLinkCloseSocket(g.sock); g.sock = -1; return; }
     if (!g.host) {
         const char* peer = std::getenv("ARMPLAY_LINK_PEER");
-        if (!peer || ::inet_pton(AF_INET, peer, &g.peer.sin_addr) != 1) { Log("guest without the host's address"); ::close(g.sock); g.sock = -1; return; }
+        if (!peer || ::inet_pton(AF_INET, peer, &g.peer.sin_addr) != 1) { Log("guest without the host's address"); ArmLinkCloseSocket(g.sock); g.sock = -1; return; }
         g.peer.sin_family = AF_INET;
         g.peer.sin_port = htons(static_cast<uint16_t>(g.port));
         g.havePeer = true;
@@ -598,6 +642,7 @@ uint32_t RaceHash() {
 // At the meeting point both phones find every Random (its vtable is the RaceManager's dynamic Random's first word) in MEM1/MEM2,
 // in address order, and give the i-th one the same seed on both (from the host's time base): x and seed (u64 at +8 and +0x10).
 uint32_t ReseedRandoms(uint64_t base) {
+    g.otherRandomCount = 0;
     uint32_t race = 0, dyn = 0, sta = 0, vt = 0;
     if (!Memory::TryRead32(kRaceManagerPtr, race) || race == 0) return 0;
     Memory::TryRead32(race + kRaceDynamicRandom, dyn);
@@ -613,6 +658,7 @@ uint32_t ReseedRandoms(uint64_t base) {
             if (mem[off] != want[0] || mem[off + 1] != want[1] || mem[off + 2] != want[2] || mem[off + 3] != want[3]) continue;
             const uint32_t addr = a.start + off;
             if (addr == dyn || addr == sta) continue;
+            if (g.otherRandomCount < 16) g.otherRandoms[g.otherRandomCount++] = addr;          // (linkRandomsEveryFrame: reseeded every frame)
             uint64_t z = base + 0x9E3779B97F4A7C15ull * (n + 1);          // (splitmix64)
             z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull; z = (z ^ (z >> 27)) * 0x94D049BB133111EBull; z ^= z >> 31;
             Memory::Write32(addr + 8, uint32_t(z >> 32)); Memory::Write32(addr + 12, uint32_t(z));
@@ -778,9 +824,18 @@ bool OwnScreenScenario(uint32_t scenario, const char* when) {
         LogShared("own screen (%s, from 1-player menus): showing player %u", when, g.me + 1);
         return true;
     }
-    if (!g.ownScreen || Memory::Read8(scenario + 5) != 2 || Memory::Read8(scenario + 6) != 2) return false;
+    const uint8_t sc5 = Memory::Read8(scenario + 5), sc6 = Memory::Read8(scenario + 6);
+    const bool multi = g.players >= 3 && sc5 >= 2 && sc5 <= 4 && sc6 >= 2 && sc6 <= 4;          // (linkMultiOwnScreen: 3-4 humans)
+    if (!g.ownScreen || (!(sc5 == 2 && sc6 == 2) && !multi)) return false;
     Memory::Write8(scenario + 5, 1);
     Memory::Write8(scenario + 0xB64, static_cast<uint8_t>(g.me));
+    if (multi) {
+        for (uint32_t k = 1; k < 4; ++k) Memory::Write8(scenario + 0xB64 + k, 0xFF);
+        for (uint32_t i = 0; i < 12; ++i) {
+            const uint32_t pl = scenario + kScenarioPlayers + i * kPlayerSize;
+            if (Memory::Read8(pl + kPlayerScreen) <= 3) Memory::Write8(pl + kPlayerScreen, i == static_cast<uint32_t>(g.me) ? 0 : 0xFF);
+        }
+    }
     LogShared("own screen (%s): 1 screen, showing player %u", when, g.me + 1);
     return true;
 }
@@ -978,7 +1033,13 @@ void OwnScreenSetupImpl(CpuContext* ctx, uint32_t scenario) {
         LogShared("own screen (set-up, from 1-player menus): showing player %u", g.me + 1);
         return;
     }
-    if (Memory::Read8(sp + 9) != 2 || Memory::Read8(sp + 8) != 2) return;
+    // (linkMultiOwnScreen, 2026-12-26, user: "it's doing 4 players split screen instead of each of us getting an individual screen":
+    // with two or three guests the race's set-up counted 3-4 local players and gave each a screen (screens 4, local 3), which only the
+    // 2-player counts below were turned back from. Now any 2-4 humans of a linked race: one screen, this phone's player, as 2 players)
+    const uint8_t screensNow = Memory::Read8(sp + 9), localNow = Memory::Read8(sp + 8);
+    const bool multi = g.players >= 3 && screensNow >= 2 && screensNow <= 4 && localNow >= 2 && localNow <= 4;
+    if (!(screensNow == 2 && localNow == 2) && !multi) return;
+    if (multi) LogShared("own screen (set-up): %u screens and %u local players made 1 and 1 (%d players)", screensNow, localNow, g.players);
     Memory::Write8(sp + 9, 1);
     // (linkOwnScreenOneLocal, 22:57: with 2 local players the race HUD (Pages::RaceHUD, its race balloons, reading the race settings'
     // local player count +0x26 inline in many places) was still the 2-player one over the full screen (two "12th", two countdowns)
@@ -997,7 +1058,7 @@ void OwnScreenSetupImpl(CpuContext* ctx, uint32_t scenario) {
     for (uint32_t i = 0; i < 12; ++i) {
         const uint32_t pl = scenario + kScenarioPlayers + i * kPlayerSize;
         const uint8_t d = Memory::Read8(pl + kPlayerScreen);
-        if (d == 0 || d == 1) Memory::Write8(pl + kPlayerScreen, i == g.me ? 0 : 0xFF);
+        if (d <= 3) Memory::Write8(pl + kPlayerScreen, i == g.me ? 0 : 0xFF);          // (screens 0-3: linkMultiOwnScreen)
     }
     // (21:42: the guest still crashed in DriverLimbs while its race was built: the full driver resources go to the console's FIRST
     // local player (local index +0xE == 0), which on the guest is the host's racer. So on the guest the two local indices swap: its
@@ -1025,7 +1086,7 @@ uint32_t OnePlayerSection(uint32_t s) {
 }
 
 Clock::time_point gHostSectionAt{};          // (linkGuestNoOwnStart: when the host last sent this phone to a race)
-void SetNextSection(CpuContext* ctx, uint32_t section) {
+void SetNextSection(CpuContext* ctx, uint32_t section, bool dropModels = true) {
     if (!ctx || section < 0x19 || section > 0x2B) { Log("not a race section (%08x): the guest stays where it is", section); return; }          // (19-1D: the course intros, linkSharedIntro)  // (ffffffff crashed the guest, 2026-12-17)
     uint32_t sm = 0;
     if (!Memory::TryRead32(kSectionManagerPtr, sm) || sm == 0) return;
@@ -1045,7 +1106,7 @@ void SetNextSection(CpuContext* ctx, uint32_t section) {
     saved.Restore(ctx);
     gHostSectionAt = Clock::now();
     const uint32_t nowSec = CurrentSection();
-    if (g.ownScreen && !(nowSec >= 0x19 && nowSec <= 0x1D)) {          // (from the host's intro its models are the host's already, and in use)
+    if (dropModels && g.ownScreen && !(nowSec >= 0x19 && nowSec <= 0x1D)) {          // (from the host's intro its models are the host's already, and in use; from the last race's results too: linkNextRaceMeet)
         DropKartArchives(ctx, 0xFFF, "the guest, the host's racers");
         uint32_t im = 0;          // (linkGuestDrift: this phone's own choice was made as player 1; in the race it is player 2)
         if (Memory::TryRead32(kInputManagerPtr, im) && im != 0) SetPlayerDrift(ctx, g.me, Memory::Read16(im + 4 + 0xC0) != 0, "the guest, its own choice");
@@ -1069,9 +1130,21 @@ bool WaitFor(F ready, int timeoutMs, void (*every)(), int everyMs) {
 }
 
 // (linkMultiPhone) every guest in the race (g.mask) has ... (call with g.mutex held)
-template <typename F> bool AllGuests(F has) { for (int s = 1; s < kMaxPhones; ++s) if ((g.mask & (1u << s)) && !has(s)) return false; return true; }
+template <typename F> bool AllGuests(F has) { for (int s = 1; s < kMaxPhones; ++s) if ((g.mask & (1u << s)) && g.dropAt[s] == 0 && !has(s)) return false; return true; }          // (a dropped phone isn't waited for: linkDropOut)
 // the race's blob ends with its phones (4 bytes, the mask) after the two scenarios
 constexpr size_t kBlobBase = 4 + kRegisteredPadsSize + kScenarioSize * 2;
+
+// (linkDropOut) the host: every dropped seat and its frame, to the guests still in the race
+void SendDrops() {
+    if (!g.host) return;
+    uint32_t at[kMaxPhones];
+    { std::lock_guard<std::mutex> lock(g.mutex); std::memcpy(at, g.dropAt, sizeof(at)); }
+    for (int x = 1; x < kMaxPhones; ++x) {
+        if (at[x] == 0) continue;
+        uint8_t body[5]; body[0] = static_cast<uint8_t>(x); std::memcpy(body + 1, &at[x], 4);
+        Send(DROP, g.epoch, body, sizeof(body));
+    }
+}
 
 void SendHello() {
     uint32_t body[3] = {g.build, g.pick, g.token};          // (linkMultiPhone: the guest's token, for its seat)
@@ -1177,13 +1250,23 @@ void StartSyncedRace() {
             for (uint32_t i = 0; i < static_cast<uint32_t>(g.players); ++i) { char what[32]; std::snprintf(what, sizeof(what), "name dump player %u", i + 1); DumpWords(what, cfg + kRaceScenario + kScenarioPlayers + i * kPlayerSize, kPlayerSize); }
     }
     // (linkMultiPhone: the host waits for every guest in the race; a guest for the host)
-    const bool met = WaitFor([] { return g.host ? AllGuests([](int x) { return g.peerReady[x]; }) : g.peerReady[0]; }, 20000, [] { Send(READY, g.epoch); }, 100);
+    const bool met = WaitFor([] { return g.host ? AllGuests([](int x) { return g.peerReady[x]; }) : g.peerReady[0]; }, 20000,
+                             [] { Send(READY, g.epoch);
+                                  if (g.host) { bool acked; { std::lock_guard<std::mutex> lock(g.mutex); acked = AllGuests([](int x) { return g.scenAcked[x]; }); }
+                                                if (!acked) SendScenario(); } }, 100);          // (linkNextRaceMeet: the settings again until every guest has them)
     if (!met) {
         std::string missing;
+        bool anyone = false;
         {   std::lock_guard<std::mutex> lock(g.mutex);
-            for (int x = 1; x < kMaxPhones; ++x) if ((g.mask & (1u << x)) && !g.peerReady[x]) { char w[16]; std::snprintf(w, sizeof(w), " %d", x + 1); missing += w; } }
-        Log("%s never got to the race: playing alone", g.host ? ("seat(s)" + missing).c_str() : "the host");
-        g.phase = Phase::Idle; return;
+            for (int x = 1; x < kMaxPhones; ++x) if ((g.mask & (1u << x)) && !g.peerReady[x]) { char w[16]; std::snprintf(w, sizeof(w), " %d", x + 1); missing += w; }
+            // (linkDropOut) the host: the phones that did come race on; the missing ones' racers do nothing (out from frame 0)
+            if (g.host) for (int x = 1; x < kMaxPhones; ++x) if (g.mask & (1u << x)) { if (g.peerReady[x]) anyone = true; else g.dropAt[x] = 1; }
+        }
+        if (!g.host || !anyone) {
+            Log("%s never got to the race: playing alone", g.host ? ("seat(s)" + missing).c_str() : "the host");
+            g.phase = Phase::Idle; return;
+        }
+        LogShared("seat(s)%s never got to the race: the others race on, their racers do nothing", missing.c_str());
     }
     if (g.host) {
         uint8_t body[8 + kRandomSize * 2]{};
@@ -1202,6 +1285,7 @@ void StartSyncedRace() {
         const bool acked = WaitFor([] { return AllGuests([](int x) { return g.goAcked[x] || g.remoteFrame[x][g.delay % kRing] == g.delay + 1; }); }, 30000,
                                    [] { Send(GO, g.epoch, goBody, sizeof(goBody)); }, 50);
         if (!acked) { Log("a guest never answered GO: playing alone"); g.phase = Phase::Idle; return; }
+        SendDrops();          // (linkDropOut: the phones that never came)
     } else {
         const bool go = WaitFor([] { return g.goReceived; }, 30000, [] { Send(READY, g.epoch); }, 100);
         if (!go) { Log("no GO from the host: playing alone"); g.phase = Phase::Idle; return; }
@@ -1215,6 +1299,8 @@ void StartSyncedRace() {
         for (int i = 0; i < 3; ++i) Send(GO_ACK, g.epoch);
     }
     {   const uint32_t n = ReseedRandoms(g.baseTime); LogShared("race %u: %u other random number makers given the same seeds", g.epoch, n); }
+    {   uint32_t race = 0, dyn = 0; if (Memory::TryRead32(kRaceManagerPtr, race) && race != 0) Memory::TryRead32(race + kRaceDynamicRandom, dyn); g.syncDyn = dyn; g.restartSeeds = false; g.restarts = 0; g.restartAskFrame = 0;
+        g.syncEpoch = g.epoch; }          // (linkNextRaceInStep, linkNextRaceMeet)
     LogHashParts("meeting point");
     DumpInput("meeting point");
     LogKartFlags("meeting point");
@@ -1227,6 +1313,24 @@ void StartSyncedRace() {
     g.desyncSaid = false;
     g.phase = Phase::Synced;
     LogShared("race %u in step (delay %u), %d phones, this one player %d", g.epoch, g.delay, g.players, g.me + 1);
+}
+
+// (armplayTestSkipToFinish, PC test version only: ARMPLAY_TEST_SKIP_SECONDS=n) n seconds into a race run in step, every copy ends the race
+// of every human player at the same frame (Raceinfo::EndPlayerRace, PAL 80533C6C: r3 the race manager, r4 the player), so race end,
+// the results and Next Race get tested without anybody driving a lap. Off unless the variable is set; phones never set it
+void TestSkipToFinish(CpuContext* ctx) {
+    static const int seconds = [] { const char* v = std::getenv("ARMPLAY_TEST_SKIP_SECONDS"); return v ? std::atoi(v) : 0; }();
+    if (seconds <= 0 || !ctx || g.frame != static_cast<uint32_t>(seconds) * 60u) return;
+    uint32_t race = 0;
+    if (!Memory::TryRead32(kRaceManagerPtr, race) || race == 0) return;
+    for (int pl = 0; pl < g.players && pl < kMaxRacePhones; ++pl) {
+        const SavedRegs saved(ctx);
+        ctx->gpr[3] = race;
+        ctx->gpr[4] = static_cast<uint32_t>(pl);
+        MKW_GUEST_FUNC(80533C6C)(ctx);
+        saved.Restore(ctx);
+    }
+    LogShared("test: the race ended for the %d human players at frame %u (ARMPLAY_TEST_SKIP_SECONDS=%d)", g.players, g.frame, seconds);
 }
 
 void RunSyncedFrame() {
@@ -1246,7 +1350,7 @@ void RunSyncedFrame() {
         {   std::lock_guard<std::mutex> lock(g.mutex);
             bool any = false;
             for (int x = 0; x < kMaxPhones; ++x) {
-                if (x == g.seat || !(g.mask & (1u << x)) || (!g.host && x != 0) || g.peerNewest[x] == 0) continue;
+                if (x == g.seat || !(g.mask & (1u << x)) || (!g.host && x != 0) || g.peerNewest[x] == 0 || g.dropAt[x] != 0) continue;
                 const double remoteNow = static_cast<double>(g.peerNewest[x] - 1) - static_cast<double>(g.delay);
                 const double mine = static_cast<double>(g.frame) - remoteNow;
                 const double r = (mine - g.peerAdvQ[x] / 16.0) / 2.0;
@@ -1265,13 +1369,42 @@ void RunSyncedFrame() {
     g.localFrame[(g.frame + g.delay) % kRing] = g.frame + g.delay + 1;
     SendInputs();
     Pad12 mine = g.frame < g.delay ? Neutral() : g.local[g.frame % kRing];
+    if (g.frame % 600 == 300) Log("own input (frame %u): read buttons %04x stick %d, used buttons %04x stick %d, as player %d", g.frame, local[0].button, local[0].stickX, mine.button, mine.sx, g.me + 1);
     Pad12 inputs[kMaxRacePhones];          // (linkMultiPhone: per player of the race)
     for (auto& x : inputs) x = Neutral();
     if (g.frame >= g.delay) {
         const uint32_t f = g.frame;
         const auto w0 = Clock::now();
-        const bool got = WaitFor([f] { for (int x = 0; x < kMaxPhones; ++x) if (x != g.seat && (g.mask & (1u << x)) && g.remoteFrame[x][f % kRing] != f + 1) return false; return true; },
-                                 15000, [] { SendInputs(); }, 16);
+        // (linkNextRaceMeet) a guest stops waiting when the host has sent its next race or said BYE: not 15 s of a frozen game
+        const auto moved = [] { return !g.host && (g.epoch != g.syncEpoch || g.seatBye[0]); };
+        // (linkDropOut) a seat that is out of the race from a frame on isn't waited for from then; the host puts a seat out when it said
+        // BYE (it left, or went on to the next race first) or after 2.5 s without its inputs
+        static uint32_t fNow; fNow = f;
+        const auto have = [](int x) { return g.remoteFrame[x][fNow % kRing] == fNow + 1 || (g.dropAt[x] != 0 && fNow + 1 >= g.dropAt[x]); };
+        if (g.host) {
+            std::lock_guard<std::mutex> lock(g.mutex);
+            for (int x = 1; x < kMaxPhones; ++x) if ((g.mask & (1u << x)) && g.seatBye[x] && g.dropAt[x] == 0 && !have(x)) { g.dropAt[x] = f + 1; Log("seat %d said bye: out of the race from frame %u", x + 1, f); }
+        }
+        // (the host: a seat that says BYE while this frame waits for it stops the wait at once: 17:04 log, the host sat 2.5 s at each race's
+        // end while a guest that had gone on to the next race's intro first was waited for)
+        const auto all = [have] { for (int x = 0; x < kMaxPhones; ++x) if (x != g.seat && (g.mask & (1u << x)) && !have(x) && !(g.host && g.seatBye[x])) return false; return true; };
+        bool got = WaitFor([moved, all] { return moved() || all(); }, g.host ? 8000 : 12000,          // (linkDropOutSlower: 2.5 s dropped a guest that only hitched at the start)
+                            [] { SendInputs(); if (g.host) SendDrops(); }, 16);
+        if (moved()) { LogShared("the host went on (to the next race, or left) at this phone's frame %u: this race ends here", g.frame); EndRace("the host went on"); return; }
+        if (g.host) {
+            bool any = false;
+            {   std::lock_guard<std::mutex> lock(g.mutex);
+                for (int x = 1; x < kMaxPhones; ++x) if ((g.mask & (1u << x)) && g.seatBye[x] && g.dropAt[x] == 0 && !have(x)) { g.dropAt[x] = f + 1; any = true; Log("seat %d said bye: out of the race from frame %u", x + 1, f); } }
+            if (any) SendDrops();
+        }
+        if (!got && g.host) {
+            std::string who;
+            {   std::lock_guard<std::mutex> lock(g.mutex);
+                for (int x = 1; x < kMaxPhones; ++x) if ((g.mask & (1u << x)) && !have(x)) { g.dropAt[x] = f + 1; char w[16]; std::snprintf(w, sizeof(w), " %d", x + 1); who += w; } }
+            LogShared("seat(s)%s silent for 8 s: out of the race from frame %u, their racers do nothing; the others race on", who.c_str(), f);
+            SendDrops();
+            got = true;
+        }
         {   // how long the frames waited for the other phone (logged every 600 frames with the frame rate: "quite laggy", 2026-12-20)
             const double ms = std::chrono::duration<double, std::milli>(Clock::now() - w0).count();
             g.waitMs += ms; if (ms > g.waitMax) g.waitMax = ms; if (ms > 2.0) ++g.waitCount; if (ms > 16.7) ++g.waitLong;
@@ -1287,14 +1420,43 @@ void RunSyncedFrame() {
             EndRace("no answer");
             return;
         }
+        if (g.host && f % 10 == 0) SendDrops();          // (linkDropOut: again now and then, for a lost packet)
         std::lock_guard<std::mutex> lock(g.mutex);
         for (int x = 0; x < kMaxPhones; ++x) {
             const int pl = PlayerOfSeat(g.mask, x);
             if (pl < 0 || pl >= kMaxRacePhones || x == g.seat) continue;
-            inputs[pl] = g.remote[x][f % kRing];
+            inputs[pl] = (g.dropAt[x] != 0 && f + 1 >= g.dropAt[x]) ? Neutral() : g.remote[x][f % kRing];          // (linkDropOut: out: does nothing)
         }
     }
     if (g.me >= 0 && g.me < kMaxRacePhones) inputs[g.me] = mine;
+    {   // (linkStaticRandomFrame, 2026-12-26: three phones in step, every kart in the same place, but the race's second Random (the
+        // "static" one) differed on every phone from the first check on: it is also used by what each phone draws (each shows its own
+        // player), so it is drawn from a different number of times. At the finish the racers not yet home got their times from it.)
+        // (linkRandomsEveryFrame, 17:04 Grand Prix log: then the race's main ("dynamic") Random split the same way near each race's end,
+        // only on the phone whose player had just finished (its finish screen draws from it too); an item roll later the whole race
+        // differed.) Every Random of the race now starts every in-step frame with the same seed on every phone, so the race's own logic,
+        // which runs first in a frame, draws the same numbers everywhere whatever each phone's screen drew the frame before
+        uint32_t race = 0, dyn = 0, sta = 0;
+        if (Memory::TryRead32(kRaceManagerPtr, race) && race != 0) {
+            Memory::TryRead32(race + kRaceDynamicRandom, dyn);
+            Memory::TryRead32(race + kRaceStaticRandom, sta);
+            uint32_t list[18]; uint32_t n = 0;
+            if (dyn != 0) list[n++] = dyn;
+            if (sta != 0) list[n++] = sta;
+            for (uint32_t i = 0; i < g.otherRandomCount && n < 18; ++i) list[n++] = g.otherRandoms[i];
+            uint32_t vt = 0;
+            if (dyn != 0) Memory::TryRead32(dyn, vt);
+            for (uint32_t i = 0; i < n; ++i) {
+                const uint32_t r = list[i];
+                uint32_t rv = 0;          // (still a Random: same vtable as the race's own; one freed since isn't written to)
+                if (!Memory::Contains(r, kRandomSize) || !Memory::TryRead32(r, rv) || vt == 0 || rv != vt) continue;
+                uint64_t z = g.baseTime + 0x9E3779B97F4A7C15ull * (static_cast<uint64_t>(g.frame) * 32 + 7 + i);
+                z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull; z = (z ^ (z >> 27)) * 0x94D049BB133111EBull; z ^= z >> 31;
+                Memory::Write32(r + 8, uint32_t(z >> 32)); Memory::Write32(r + 12, uint32_t(z));
+                Memory::Write32(r + 16, uint32_t(z >> 32)); Memory::Write32(r + 20, uint32_t(z));
+            }
+        }
+    }
     // the frame's pads: chan n player n (the host's player 0), the chans past the race's phones nobody
     // (linkOwnScreenGuestFirst, undone 2026-12-24: was "const bool mineFirst = g.host || g.ownScreen;"; linkMultiPhone: no swap at all)
     for (auto& s : g.framePads) { s = PADStatus{}; s.err = PAD_ERR_NO_CONTROLLER; }
@@ -1362,6 +1524,54 @@ void RunSyncedFrame() {
 bool Active() { Configure(); return g.active; }
 bool IsHost() { return Active() && g.host; }
 int Me() { return g.me; }
+
+// (armplayTestAutopilotRoute) the kart of player Me() (player 1 when there is no link); the route from CourseMap (PAL *0x809BD6E8):
+// +0x08 the ENPT accessor (KMP section order: the file 0, KTPT 4, ENPT 8, ENPH 0x0C; the first try read +0x0C and got the 6 paths): +0 the entries (pointers), +4 their count (u16); each entry +0 -> the raw point: x y z, then its width
+bool OwnKartPos(float out[3]) {
+    uint32_t at = 0;
+    if (!KartPos(static_cast<uint32_t>(g.me > 0 ? g.me : 0), at)) return false;
+    for (int k = 0; k < 3; ++k) { const uint32_t v = Memory::Read32(at + 4u * k); std::memcpy(&out[k], &v, 4); }
+    return std::isfinite(out[0]) && std::isfinite(out[1]) && std::isfinite(out[2]);
+}
+
+int CourseRoute(float* xyz, int maxPoints) {
+    // (the accessor's count read 1 on the 2nd try, so only its first entry is trusted: that is a pointer into the KMP file itself,
+    // where the ENPT section is "ENPT", u16 count, u16 0, then the points one after another, 0x14 bytes each: x y z, width, 4 bytes)
+    uint32_t map = 0, acc = 0, entries = 0, e = 0, raw = 0;
+    if (!Memory::TryRead32(MKW_GADDR(809BD6E8), map) || map == 0 || !Memory::TryRead32(map + 0x08, acc) || acc == 0) return 0;
+    if (!Memory::TryRead32(acc, entries) || entries == 0 || !Memory::TryRead32(entries, e) || e == 0 || !Memory::TryRead32(e, raw) || raw < 8) return 0;
+    // (the 3rd try found 'KTPT', the start points, there: the KMP's sections come one after another, KTPT then ENPT, so the ENPT
+    // header is looked for after it)
+    uint32_t magic = 0, header = raw - 8;
+    bool found = false;
+    for (uint32_t step = 0; step < 0x4000; step += 4) {
+        if (!Memory::TryRead32(header + step, magic)) break;
+        if (magic == 0x454E5054u) { header += step; found = true; break; }          // 'ENPT'
+    }
+    if (!found) {
+        static bool said = false;
+        if (!said) { said = true; LogShared("autopilot: no ENPT section after the start points"); }
+        return 0;
+    }
+    raw = header + 8;
+    const int count = std::min<int>(Memory::Read16(header + 4), maxPoints);
+    { static int said = -1; if (said != count) { said = count; LogShared("autopilot: route of %d points from the course file", count); } }
+    int got = 0;
+    for (int i = 0; i < count; ++i) {
+        const uint32_t at = raw + 0x14u * static_cast<uint32_t>(i);
+        if (!Memory::Contains(at, 12)) break;
+        bool ok = true;
+        for (int k = 0; k < 3; ++k) {
+            const uint32_t v = Memory::Read32(at + 4u * k);
+            float f; std::memcpy(&f, &v, 4);
+            if ((v & 0x7F800000u) == 0x7F800000u || std::fabs(f) > 1.0e6f) ok = false;          // (bits: fast-math builds drop isfinite)
+            xyz[3 * got + k] = f;
+        }
+        if (!ok) break;
+        ++got;
+    }
+    return got;
+}
 bool Synced() { return g.active && g.phase == Phase::Synced; }
 void SetLocalReader(LocalReader reader) { g.reader = reader; }
 
@@ -1589,7 +1799,37 @@ void OnInputFrame(CpuContext* ctx) {
     }
 
     if (g.phase == Phase::Synced) {
-        if (!RacePresent()) { EndRace("the race left"); return; }
+        if (!RacePresent()) { g.syncDyn = 0; EndRace("the race left"); return; }
+        {   // (linkNextRaceMeet, 2026-12-26: the results' "Next Race" builds the next race while the phones are still in step, but each
+            // phone got there on a different frame (8621, 8882, 8969 in one test: the frames counted while loading differ), so the next
+            // race ran out of step from its start. Now the phones stop at the next race and meet again, as at any race: the host sends
+            // the race's settings anew, every phone waits at the meeting point, then all start counting from frame 0 together)
+            uint32_t race = 0, dyn = 0;
+            if (Memory::TryRead32(kRaceManagerPtr, race) && race != 0 && Memory::TryRead32(race + kRaceDynamicRandom, dyn) && dyn != 0 && dyn != g.syncDyn && !InRaceSection()) {
+                // (linkNextRaceMeet, 16:27 test: the next race of a cup goes through its course intro first (section 19): the host sent
+                // the intro's settings as the race's (section ffffffff, local players 3) and a guest crashed. At the intro the phones
+                // just stop being in step; they meet again when the race itself is there)
+                LogShared("the next race's course intro (frame %u): out of step until the race itself", g.frame);
+                for (int i = 0; i < 3; ++i) Send(BYE, g.epoch);
+                EndRace("the next race's intro");
+                if (!g.host) g.syncDyn = 0;
+                return;
+            }
+            if (Memory::TryRead32(kRaceManagerPtr, race) && race != 0 && Memory::TryRead32(race + kRaceDynamicRandom, dyn) && dyn != 0 && dyn != g.syncDyn) {
+                LogShared("the next race was built while in step (frame %u): the phones meet again", g.frame);
+                EndRace("the next race");
+                if (g.host) {
+                    uint32_t cfg = 0;
+                    g.raceChosen = true; g.raceChosenAt = Clock::now();          // (the same phones)
+                    if (Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0) AfterInitRace(cfg);
+                } else {
+                    g.syncDyn = 0; g.waitDyn = 0;          // (its next race is here already: it waits for the host's settings)
+                    for (int i = 0; i < 3; ++i) Send(BYE, g.epoch);          // (the host stops waiting for this phone's inputs)
+                }
+                return;
+            }
+        }
+        TestSkipToFinish(ctx);
         RunSyncedFrame();
         return;
     }
@@ -1636,7 +1876,10 @@ void OnInputFrame(CpuContext* ctx) {
         uint32_t rm = 0;
         if (!Memory::TryRead32(kRaceManagerPtr, rm) || rm == 0) g.doneRace = 0;
         // (the game makes a RaceManager outside races too, 2026-12-17: one in section 1a before the menus' VS race: only a race section counts)
-        if (g.phase == Phase::Idle && rm != 0 && rm != g.doneRace && InRaceSection()) {
+        uint32_t dynIdle = 0;          // (linkNextRaceMeet: the next race built after this phone stopped waiting: a new race too)
+        const bool rebuilt = g.syncDyn != 0 && rm != 0 && Memory::TryRead32(rm + kRaceDynamicRandom, dynIdle) && dynIdle != 0 && dynIdle != g.syncDyn;
+        if (g.phase == Phase::Idle && rm != 0 && (rm != g.doneRace || rebuilt) && InRaceSection()) {
+            if (rebuilt) { LogShared("the next race is here: the phones meet again"); g.raceChosen = true; g.raceChosenAt = Clock::now(); g.syncDyn = 0; }
             uint32_t cfg = 0;
             if (Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0) AfterInitRace(cfg);
         }
@@ -1730,11 +1973,21 @@ void OnInputFrame(CpuContext* ctx) {
         } else {
             uint32_t smNow = 0;
             const bool there = CurrentSection() == section || (Memory::TryRead32(kSectionManagerPtr, smNow) && smNow != 0 && Memory::Read32(smNow + kSectionNext) == section);
-            if (there) { gHostSectionAt = Clock::now(); LogShared("already going to section %02x", section); }
+            // (linkNextRaceMeet) still in the finished race (its results) while the host has gone on: it goes on to the next race too
+            uint32_t raceNow = 0, dynNow = 0;
+            const bool oldRace = there && g.syncDyn != 0 && Memory::TryRead32(kRaceManagerPtr, raceNow) && raceNow != 0 &&
+                                 Memory::TryRead32(raceNow + kRaceDynamicRandom, dynNow) && dynNow == g.syncDyn;
+            if (oldRace) { g.waitDyn = dynNow; SetNextSection(ctx, section, false); LogShared("still in the last race: going on to the host's next race"); }
+            else if (there) { gHostSectionAt = Clock::now(); LogShared("already going to section %02x", section); }
             else SetNextSection(ctx, section);
             g.inHostIntro = false;
             g.phase = Phase::RaceComing;
         }
+    }
+    if (g.waitDyn != 0) {          // (linkNextRaceMeet: the last race still up: not met with)
+        uint32_t raceNow = 0, dynNow = 0;
+        if (Memory::TryRead32(kRaceManagerPtr, raceNow) && raceNow != 0 && Memory::TryRead32(raceNow + kRaceDynamicRandom, dynNow) && dynNow == g.waitDyn) return;
+        g.waitDyn = 0;
     }
     if (g.phase == Phase::RaceComing && RacePresent() && InRaceSection()) {          // (linkIntroRaceWait)
         uint32_t cfg = 0;
@@ -1784,6 +2037,28 @@ void HostRaceSeeds(uint32_t scenario, uint32_t& seed1, uint32_t& seed2) {
     OwnScreenScenario(scenario, "race seeds");
     uint32_t smNow = 0;
     const bool forRace = InRaceSection() || (Memory::TryRead32(kSectionManagerPtr, smNow) && smNow != 0 && InRaceSectionId(Memory::Read32(smNow + kSectionNext)));
+    // (linkNextRaceInStep) a next race built while the phones are in step (no race settings from the host come for it): its seeds from
+    // what every phone shares (the race's time base, its number and the in-step frame), the same on all of them; the players'
+    // controller types as the host's last race had them
+    if (g.phase == Phase::Synced && forRace) {
+        if (g.restartAskFrame == 0 || g.frame + 1 > g.restartAskFrame + 120) ++g.restarts;          // (a new next race; its other asks count with it)
+        g.restartAskFrame = g.frame + 1;
+        uint64_t z = g.baseTime ^ (static_cast<uint64_t>(g.epoch) << 40) ^ (static_cast<uint64_t>(g.restarts) << 8) ^ 0x5EEDull;
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull; z = (z ^ (z >> 27)) * 0x94D049BB133111EBull; z ^= z >> 31;
+        const uint32_t mine1 = seed1, mine2 = seed2;
+        seed1 = uint32_t(z >> 32); seed2 = uint32_t(z) & 0xFFFFu;
+        g.restartSeeds = true;
+        if (!g.host) {
+            uint8_t d0[12][4]; bool have = false;
+            {   std::lock_guard<std::mutex> lock(g.mutex);
+                const size_t race = 4 + kRegisteredPadsSize + kScenarioSize;
+                if (g.scen.size() >= race + kScenarioSize) { have = true; for (uint32_t i = 0; i < 12; ++i) std::memcpy(d0[i], g.scen.data() + race + kScenarioPlayers + i * kPlayerSize + 0xD0, 4); } }
+            if (have) for (const uint32_t sc : {scenario, cfg + kRaceScenario, cfg + kMenuScenario})
+                for (uint32_t i = 0; i < 12; ++i) std::memcpy(Memory::GetPointer(sc + kScenarioPlayers + i * kPlayerSize + 0xD0, 4), d0[i], 4);
+        }
+        LogShared("race seeds (next race %u, in step at frame %u): %08x %08x in place of this phone's %08x %08x", g.restarts, g.frame, seed1, seed2, mine1, mine2);
+        return;
+    }
     if (g.host) {
         if (g.introSeeds && forRace) {          // (linkIntroSeeds: the seeds sent with the intro)
             LogShared("race seeds: the ones sent with the intro %08x %08x in place of %08x %08x", g.introSeed1, g.introSeed2, seed1, seed2);
@@ -1794,6 +2069,35 @@ void HostRaceSeeds(uint32_t scenario, uint32_t& seed1, uint32_t& seed2) {
         return;
     }
     const bool fromIntro = g.inHostIntro && forRace && g.appliedEpoch == g.introEpoch;          // (linkIntroSeeds: the guest's race came first)
+    // (linkGuestWaitsForRace, 2026-12-26 Grand Prix test: after each race's intro one guest built the next race before the host's settings
+    // for it had come, from its own (seeds, the cup's standings): out of step from frame 0, a different guest each race. A guest of a
+    // linked session that builds a race with no settings from the host for it waits for them here (15 s at most), inside the game's
+    // player set-up, and builds the race from them: the host's settings in place of its own, this phone's screen and counts kept)
+    if (forRace && g.phase != Phase::RaceComing && !fromIntro && g.syncEpoch != 0 && g.havePeer.load() && g.seat != kNoSeat) {
+        const auto t0 = Clock::now();
+        const bool came = WaitFor([] { std::lock_guard<std::mutex> lock(g.mutex); return g.scenComplete && g.epoch != g.syncEpoch && g.epoch != g.appliedEpoch; },
+                                  15000, [] { SendHello(); }, 250);
+        std::vector<uint8_t> scen;
+        if (came) { std::lock_guard<std::mutex> lock(g.mutex); scen = g.scen; if (scen.size() >= kBlobBase + 4) { uint32_t m; std::memcpy(&m, scen.data() + kBlobBase, 4); SetMask(m); } }
+        if (came && scen.size() >= 4 + kRegisteredPadsSize + kScenarioSize * 2) {
+            const bool raceCopy = scenario == cfg + kRaceScenario;
+            uint8_t* mine = Memory::GetPointer(scenario, kScenarioSize);
+            uint8_t keep5 = mine[5], keep6 = mine[6], shown[4], screenOf[12], localOf[12]; uint32_t ghost = 0;
+            std::memcpy(shown, mine + 0xB64, 4); std::memcpy(&ghost, mine + kScenarioGhostBuffer, 4);
+            for (uint32_t i = 0; i < 12; ++i) { screenOf[i] = mine[kScenarioPlayers + i * kPlayerSize + kPlayerScreen]; localOf[i] = mine[kScenarioPlayers + i * kPlayerSize + kPlayerLocal]; }
+            std::memcpy(mine, scen.data() + 4 + kRegisteredPadsSize + (raceCopy ? kScenarioSize : 0), kScenarioSize);
+            mine[5] = keep5; mine[6] = keep6; std::memcpy(mine + 0xB64, shown, 4); std::memcpy(mine + kScenarioGhostBuffer, &ghost, 4);
+            for (uint32_t i = 0; i < 12; ++i) { mine[kScenarioPlayers + i * kPlayerSize + kPlayerScreen] = screenOf[i]; mine[kScenarioPlayers + i * kPlayerSize + kPlayerLocal] = localOf[i]; }
+            const uint8_t* hb = scen.data() + 4 + kRegisteredPadsSize + kScenarioSize + 0xB74;
+            const uint32_t mine1 = seed1, mine2 = seed2;
+            seed1 = (uint32_t(hb[0]) << 24) | (uint32_t(hb[1]) << 16) | (uint32_t(hb[2]) << 8) | hb[3];
+            seed2 = (uint32_t(hb[4]) << 24) | (uint32_t(hb[5]) << 16) | (uint32_t(hb[6]) << 8) | hb[7];
+            LogShared("this phone's next race was coming before the host's settings: waited %lld ms for them; built from them, seeds %08x %08x in place of %08x %08x",
+                      static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - t0).count()), seed1, seed2, mine1, mine2);
+            return;
+        }
+        LogShared("this phone's next race: the host's settings didn't come in 15 s: its own");
+    }
     if (g.phase != Phase::RaceComing && !fromIntro) { Log("race seeds: this phone's own (%08x %08x): no race from the host coming", seed1, seed2); return; }
     uint8_t b[8];
     uint8_t d0[12][4];   // each player's +0xD0 in the host's race (2026-12-23: ffffffff on the Fold, 00000002 on the host, players 1-2)
@@ -1805,10 +2109,11 @@ void HostRaceSeeds(uint32_t scenario, uint32_t& seed1, uint32_t& seed2) {
         for (uint32_t i = 0; i < 12; ++i) std::memcpy(d0[i], g.scen.data() + race + kScenarioPlayers + i * kPlayerSize + 0xD0, 4);
     }
     uint32_t fixed = 0;
-    for (uint32_t i = 0; i < 12; ++i) {
-        uint8_t* mine = Memory::GetPointer(scenario + kScenarioPlayers + i * kPlayerSize + 0xD0, 4);
-        if (std::memcmp(mine, d0[i], 4) != 0) { std::memcpy(mine, d0[i], 4); ++fixed; }
-    }
+    for (const uint32_t sc : {scenario, cfg + kRaceScenario, cfg + kMenuScenario})          // (linkNextRaceInStep: both copies; the race's kept its own)
+        for (uint32_t i = 0; i < 12; ++i) {
+            uint8_t* mine = Memory::GetPointer(sc + kScenarioPlayers + i * kPlayerSize + 0xD0, 4);
+            if (std::memcmp(mine, d0[i], 4) != 0) { std::memcpy(mine, d0[i], 4); if (sc == scenario) ++fixed; }
+        }
     if (fixed) LogShared("race settings: %u players' +0xD0 set to the host's", fixed);
     const uint32_t mine1 = seed1, mine2 = seed2;
     seed1 = (uint32_t(b[0]) << 24) | (uint32_t(b[1]) << 16) | (uint32_t(b[2]) << 8) | b[3];
@@ -1928,6 +2233,12 @@ void AfterInitRace(uint32_t raceConfig) {
         {
             std::lock_guard<std::mutex> lock(g.mutex);
             ++g.epoch;
+            {   // (linkDropOut: a new race, every phone in it again; one not heard from for 3 s (it crashed or closed) is out from the
+                // start, so nobody waits for it at the meeting point; its racer does nothing)
+                const auto nowT = Clock::now();
+                for (int x = 0; x < kMaxPhones; ++x) g.dropAt[x] = (x > 0 && (g.mask & (1u << x)) && nowT - g.heard[x] > std::chrono::seconds(3)) ? 1 : 0;
+            }
+            for (auto& b : g.seatBye) b = false;
             for (auto& a : g.scenAcked) a = false;
             for (auto& r : g.peerReady) r = false;
             for (auto& a : g.goAcked) a = false;
@@ -1955,12 +2266,12 @@ void AfterInitRace(uint32_t raceConfig) {
     if (scen.size() < 4 + kRegisteredPadsSize + kScenarioSize * 2) return;
     uint32_t ghost = 0;
     std::memcpy(&ghost, race + kScenarioGhostBuffer, 4);
-    uint8_t screens = race[5], shown[4], screenOf[12];
+    uint8_t screens = race[5], localCount = race[6], shown[4], screenOf[12];
     std::memcpy(shown, race + 0xB64, 4);
     uint8_t localOf[12];
     for (uint32_t i = 0; i < 12; ++i) { screenOf[i] = race[kScenarioPlayers + i * kPlayerSize + kPlayerScreen]; localOf[i] = race[kScenarioPlayers + i * kPlayerSize + kPlayerLocal]; }
     std::memcpy(race, scen.data() + 4 + kRegisteredPadsSize + kScenarioSize, kScenarioSize);
-    if (g.ownScreen) { race[5] = screens; std::memcpy(race + 0xB64, shown, 4); for (uint32_t i = 0; i < 12; ++i) { race[kScenarioPlayers + i * kPlayerSize + kPlayerScreen] = screenOf[i]; race[kScenarioPlayers + i * kPlayerSize + kPlayerLocal] = localOf[i]; } }          // (this phone's own screen: its own player)
+    if (g.ownScreen) { race[5] = screens; race[6] = localCount; std::memcpy(race + 0xB64, shown, 4); for (uint32_t i = 0; i < 12; ++i) { race[kScenarioPlayers + i * kPlayerSize + kPlayerScreen] = screenOf[i]; race[kScenarioPlayers + i * kPlayerSize + kPlayerLocal] = localOf[i]; } }          // (this phone's own screen: its own player)
     std::memcpy(race + kScenarioGhostBuffer, &ghost, 4);
     LogShared("race %u: the host's settings in place (%u players)", g.epoch, race[4]);
 }

@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdint>
 #include <cstdlib>
@@ -195,14 +196,14 @@ void ApplyArmPlayTricks(PADStatus* statuses) {
         t.rWasDown = rDown;
         const int rx = pad.substickX;
         const int ry = pad.substickY;
-        const int far = std::max(std::abs(rx), std::abs(ry));
-        if (far > 76 && !t.flicked) {
+        const int farAxis = std::max(std::abs(rx), std::abs(ry));
+        if (farAxis > 76 && !t.flicked) {
             t.flicked = true;
             t.tapButtons = std::abs(rx) > std::abs(ry) ? (rx > 0 ? PAD_BUTTON_RIGHT : PAD_BUTTON_LEFT)
                                                        : (ry > 0 ? PAD_BUTTON_UP : PAD_BUTTON_DOWN);
             t.tapUntil = now + 110;
             t.tapFromR = false;
-        } else if (far < 38) {
+        } else if (farAxis < 38) {
             t.flicked = false;
         }
         if (t.tapAt >= 0 && now >= t.tapAt) {
@@ -221,9 +222,112 @@ void ApplyArmPlayTricks(PADStatus* statuses) {
 
 // This phone's own controllers, read and prepared the ArmPlay way (tilt, triggers as clicks, the R trick). linkKart: in a
 // Link race, the kart this phone's player 1 drives (for the trick's in-the-air check).
+// ArmPlay (armplayTestAutopilot, 2026-12-26: the PC test version, three copies racing each other on one laptop with nobody playing)
+// ARMPLAY_TEST_AUTOPILOT=<number> replaces player 1's controller: in the menus A is tapped every half second (the first choice of
+// every menu: a license, Single Player, Grand Prix, a cup, the next race), in a race A is held and the stick weaves (its pattern
+// from the number, so each copy drives differently), with an item now and then
+static void ArmPlayTestAutopilot(PADStatus* statuses)
+{
+    static const int seed = [] { const char* v = std::getenv("ARMPLAY_TEST_AUTOPILOT"); return v ? std::atoi(v) : -1; }();
+    if (seed < 0) return;
+    static uint32_t tick = 0;
+    ++tick;
+    PADStatus& p = statuses[0];
+    p = PADStatus{};
+    p.err = PAD_ERR_NONE;
+    // (a guest's karts never moved in the 2026-12-26 tests: the game's own "driving" check said no there, so in a race run in step
+    // the autopilot drives anyway, and says once what that check found)
+    const bool drivingNow = g_playerDriving.load(std::memory_order_relaxed);
+    if (ArmLink::Synced() && !drivingNow) {
+        static bool said = false;
+        if (!said) { said = true; ArmLink::Note("autopilot: in a race in step but the driving check says no (driving anyway)"); }
+    }
+    if (drivingNow || ArmLink::Synced()) {
+        p.button = PAD_BUTTON_A;
+        // (armplayTestAutopilotRoute, 2026-12-26: the weave alone never finished a lap in 10 minutes, so no race ended and Next Race
+        // went untested. Now it steers along the computer racers' route: the next route point, heading from where the kart was 10
+        // frames ago; a point counts as passed within 1500 units, and after a respawn (the point is far) the nearest point is taken
+        // again. The weave stays as a small wobble so the copies don't drive identically, and if the steering turns out mirrored
+        // (|angle| stays big for 5 s) it flips itself and says so in the log.)
+        static float route[3 * 256];
+        static int routeCount = 0, target = -1, nearest = -1, sign = 1, badFrames = 0;
+        static uint32_t routeAt = 0;
+        static float hist[16][3];
+        static uint32_t histCount = 0;
+        float pos[3];
+        double steer = 0.0;
+        bool steered = false;
+        if (ArmLink::OwnKartPos(pos)) {
+            if (routeCount == 0 || tick - routeAt > 600u) {
+                const int n = ArmLink::CourseRoute(route, 256);
+                if (n != routeCount) {
+                    std::fprintf(stderr, "[armplay] autopilot: route %d points%s\n", n, n > 0 ? "" : " (not found: weaving)");
+                    if (n > 0) std::fprintf(stderr, "[armplay] autopilot: first point %.0f %.0f %.0f, kart at %.0f %.0f %.0f\n", route[0], route[1], route[2], pos[0], pos[1], pos[2]);
+                    target = -1;
+                    nearest = -1;
+                }
+                routeCount = n;
+                routeAt = tick;
+            }
+            std::memcpy(hist[histCount % 16], pos, sizeof(pos));
+            ++histCount;
+            auto dist2 = [&](int i) { const float dx = route[3 * i] - pos[0], dz = route[3 * i + 2] - pos[2]; return dx * dx + dz * dz; };
+            if (routeCount > 1) {
+                // (2nd round, 2026-12-26: "passed" points skipped 20 ahead in one go.) Now: the route point nearest the kart, looked
+                // for only a little behind and ahead of the last one (so a part of the course that passes close by isn't taken for it),
+                // the whole route after a respawn; the kart steers at the point 2 after it
+                if (nearest < 0 || dist2(nearest) > 6000.0f * 6000.0f) {
+                    nearest = 0;
+                    for (int i = 1; i < routeCount; ++i) if (dist2(i) < dist2(nearest)) nearest = i;
+                } else {
+                    int best = nearest;
+                    for (int d = -3; d <= 6; ++d) {
+                        const int i = ((nearest + d) % routeCount + routeCount) % routeCount;
+                        if (dist2(i) < dist2(best)) best = i;
+                    }
+                    nearest = best;
+                }
+                target = (nearest + 2) % routeCount;
+                if (histCount > 10) {
+                    const float* was = hist[(histCount - 11) % 16];
+                    const double hx = pos[0] - was[0], hz = pos[2] - was[2];
+                    const double dx = route[3 * target] - pos[0], dz = route[3 * target + 2] - pos[2];
+                    if (hx * hx + hz * hz > 25.0) {
+                        const double angle = std::atan2(hz * dx - hx * dz, hx * dx + hz * dz);
+                        steer = -sign * angle * 1.6;
+                        if (tick % 300u == 0u) {
+                            char line[200];
+                            std::snprintf(line, sizeof(line), "autopilot: point %d of %d, %.0f away, angle %.2f, steer %.2f, kart %.0f %.0f %.0f", target,
+                                          routeCount, std::sqrt(dist2(target)), angle, steer, pos[0], pos[1], pos[2]);
+                            ArmLink::Note("%s", line);
+                        }
+                        steered = true;
+                        badFrames = std::fabs(angle) > 2.0 ? badFrames + 1 : std::max(0, badFrames - 2);
+                        if (badFrames > 300) {
+                            sign = -sign;
+                            badFrames = 0;
+                            std::fprintf(stderr, "[armplay] autopilot: steering looked mirrored: flipped\n");
+                        }
+                    }
+                }
+            }
+        }
+        const double t = tick / 60.0 + seed * 1.7;
+        const double wobble = 0.15 * std::sin(t * (0.6 + 0.13 * seed));
+        if (!(steer > -10.0 && steer < 10.0)) steered = false;          // (a NaN fails both)
+        const double x = steered ? steer + wobble : 0.55 * std::sin(t * (0.6 + 0.13 * seed)) + 0.35 * std::sin(t * 2.3 + seed);
+        p.stickX = static_cast<s8>(std::clamp(x * 110.0, -110.0, 110.0));
+        if ((tick + static_cast<uint32_t>(seed) * 97u) % 400u < 8u) p.button |= PAD_TRIGGER_L;          // (an item)
+        if (tick % 600u == 7u) ArmLink::Note("autopilot gives: buttons %04x stick %d (steering %s, me %d)", p.button, p.stickX, steered ? "on the route" : "weaving", ArmLink::Me());
+    } else if (tick % 30u < 4u) {
+        p.button = PAD_BUTTON_A;
+    }
+}
+
 static uint32_t ReadLocalPads(PADStatus* statuses, int linkKart = 0)
 {
     uint32_t rumbleMask = PADRead(statuses);
+    ArmPlayTestAutopilot(statuses);
 #if defined(__ANDROID__)
     // Tilt steering also steers a real controller that is player 1 (a Pro Controller with the phone
     // in a clip): MotionSteering.kt's value otherwise only reaches the touch gamepad. As on Switch,

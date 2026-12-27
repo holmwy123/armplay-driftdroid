@@ -144,6 +144,15 @@ if(WIN32)
 else()
     target_link_libraries(mkw_runtime_common PRIVATE mkw::libco)
 endif()
+# ArmPlay (2026-12-26, armplayPcNoWinrt): a Windows build with no C++/WinRT headers (the PC test version) leaves out the media-session
+# monitor (music_attenuation.cpp) instead of failing
+if(WIN32 AND NOT MKW_CPPWINRT_INCLUDE_DIR)
+    include(CheckIncludeFileCXX)
+    check_include_file_cxx("winrt/base.h" MKW_HAVE_WINRT_BASE)
+    if(NOT MKW_HAVE_WINRT_BASE)
+        target_compile_definitions(mkw_runtime_common PRIVATE MKW_NO_WINRT)
+    endif()
+endif()
 if(MKW_CPPWINRT_INCLUDE_DIR)
     if(NOT EXISTS "${MKW_CPPWINRT_INCLUDE_DIR}/winrt/base.h")
         message(FATAL_ERROR
@@ -161,6 +170,11 @@ if(MKW_TARGET_SWITCH AND MKW_PGO STREQUAL "use")
     target_compile_options(mkw_runtime_common PRIVATE -fprofile-partial-training)
 endif()
 
+# ArmPlay (2026-12-26, armplayRuntimeOneByOne): MKW_RUNTIME_UNITY=OFF gives each file of the hashed runtime_N groups a group of its
+# own, so a phone updating after a change to one of them compiles that file alone, not its whole group (75-112 s each on a Pixel 8
+# Pro). The named groups (gx_bridge, network_ios, guest_system, diagnostics) stay whole: their files use each other's file-local
+# declarations (gx_texture.cpp uses gx_objects.cpp's), as they are compiled together. ON (the default) keeps the hashed groups
+option(MKW_RUNTIME_UNITY "Compile the runtime's hashed groups as unity batches" ON)
 # Keep runtime unity units small and semantically related. The old generated-TU
 # batch size put all 57 native runtime sources into one memory-heavy compiler job.
 foreach(source IN LISTS SOURCES)
@@ -179,6 +193,9 @@ foreach(source IN LISTS SOURCES)
         string(SUBSTRING "${source_hash}" 0 4 source_hash_prefix)
         math(EXPR runtime_bucket "0x${source_hash_prefix} % 8")
         set(runtime_group "runtime_${runtime_bucket}")
+        if(NOT MKW_RUNTIME_UNITY)
+            set(runtime_group "one_${source_name}")          # (armplayRuntimeOneByOne)
+        endif()
     endif()
     set_source_files_properties("${source}" PROPERTIES UNITY_GROUP "${runtime_group}")
 endforeach()

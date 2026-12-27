@@ -34,6 +34,11 @@ void MenuPads(PADStatus* statuses);
 // guest's "communication with the controller has been interrupted", 2026-12-18)
 void NotePads(const PADStatus* statuses);
 
+// The PC test version's autopilot (armplayTestAutopilotRoute, pad.cpp): where this phone's kart is, and the course's route for
+// the computer racers (the KMP's ENPT points, x y z each, in order). False / 0 when there is no race or they can't be found.
+bool OwnKartPos(float out[3]);
+int CourseRoute(float* xyz, int maxPoints);
+
 // OSGetTime during a synced race: the same value on both phones (from the race's frame number).
 bool LinkTime(uint64_t& timeBase);
 

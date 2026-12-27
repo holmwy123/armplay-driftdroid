@@ -27,6 +27,24 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#if defined(_WIN32)
+// ArmPlay (armplayPcDiscRead): the PC test version reads the disc through the C runtime: pread made of a seek and a read under
+// a lock, files opened in binary mode, and sizes past 4 GB taken from the file system.
+#include <io.h>
+#include <mutex>
+namespace wiidisc_win {
+inline long long pread(int fd, void* buf, size_t n, long long off) {
+    static std::mutex lock;
+    std::lock_guard<std::mutex> hold(lock);
+    if (_lseeki64(fd, off, SEEK_SET) < 0) return -1;
+    return _read(fd, buf, unsigned(std::min<size_t>(n, 0x40000000)));
+}
+}  // namespace wiidisc_win
+using wiidisc_win::pread;
+#define WIIDISC_OPEN_FLAGS (O_RDONLY | O_BINARY)
+#else
+#define WIIDISC_OPEN_FLAGS (O_RDONLY | O_CLOEXEC)
+#endif
 
 namespace fs = std::filesystem;
 
@@ -210,7 +228,7 @@ public:
             while (part < fds_.size() && o >= sizes_[part]) o -= sizes_[part++];
             if (part == fds_.size()) throw Error("Unexpected end of the disc image (it may be incomplete).");
             const size_t chunk = size_t(std::min<uint64_t>(size, sizes_[part] - o));
-            const ssize_t n = pread(fds_[part], out, chunk, off_t(o));
+            const ssize_t n = pread(fds_[part], out, chunk, int64_t(o));
             if (n <= 0) throw Error("Couldn't read the disc image.");
             out += n;
             offset += uint64_t(n);
@@ -220,12 +238,19 @@ public:
 
 private:
     void Add(const std::string& path) {
-        const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+        const int fd = open(path.c_str(), WIIDISC_OPEN_FLAGS);
         if (fd < 0) throw Error("Couldn't open " + path);
+#if defined(_WIN32)
+        std::error_code ec;
+        const uint64_t size = uint64_t(std::filesystem::file_size(path, ec));
+        fds_.push_back(fd);
+        sizes_.push_back(ec ? 0 : size);
+#else
         struct stat st{};
         fstat(fd, &st);
         fds_.push_back(fd);
         sizes_.push_back(uint64_t(st.st_size));
+#endif
     }
     std::vector<int> fds_;
     std::vector<uint64_t> sizes_;

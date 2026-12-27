@@ -12,7 +12,7 @@
 #include <mutex>
 #include <thread>
 
-#if defined(_WIN32)
+#if defined(_WIN32) && !defined(MKW_NO_WINRT)          // (armplayPcNoWinrt: a PC build without C++/WinRT)
 #include <winrt/base.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
@@ -156,7 +156,7 @@ bool ShouldAttenuate() noexcept {
            (g_enabled.load(std::memory_order_acquire) && g_externalMediaPlaying.load(std::memory_order_acquire));
 }
 
-#if defined(_WIN32)
+#if defined(_WIN32) && !defined(MKW_NO_WINRT)          // (armplayPcNoWinrt: a PC build without C++/WinRT)
 void MonitorWindowsMediaSessions() noexcept {
     using namespace winrt::Windows::Media::Control;
     using namespace std::chrono_literals;
@@ -196,7 +196,7 @@ void MonitorWindowsMediaSessions() noexcept {
 #endif
 
 void StartMonitor() noexcept {
-#if defined(_WIN32)
+#if defined(_WIN32) && !defined(MKW_NO_WINRT)          // (armplayPcNoWinrt: a PC build without C++/WinRT)
     // The process owns this monitor for its remaining lifetime. Keeping it
     // detached avoids shutdown ordering between WinRT and static audio state.
     std::thread(MonitorWindowsMediaSessions).detach();

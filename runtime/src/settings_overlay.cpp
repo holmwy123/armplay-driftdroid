@@ -1964,7 +1964,11 @@ void DrawStartupScreen() {
         // The shipped app branding is "DriftDroid" on both device ports (the Switch NRO carries
         // the DriftDroid name, icon and NACP too); desktop stays "WiiCompiled", the underlying
         // static-recompilation project's own name, unrelated to the port's rebrand.
-#if defined(__ANDROID__) || defined(__SWITCH__)
+#if defined(__ANDROID__)
+        // ArmPlay (2026-12-26, armplayPlainCover): plain black, no name (ArmPlay shows its own loading screen; "DriftDroid" flashed
+        // up between menus whenever the game went black with the cover still up)
+        constexpr const char* kTitle = "";
+#elif defined(__SWITCH__)
         constexpr const char* kTitle = "DriftDroid";
 #else
         constexpr const char* kTitle = "WiiCompiled";
@@ -3071,7 +3075,12 @@ bool OpenQuickPanel() noexcept {
     return g_quickPanelVisible && !wasOpen;  // false when the full menu is open or the panel already was
 }
 
+static bool ArmPlayMidnightPack();
 void NotifyStrapInputAccepted() noexcept {
+    if (ArmPlayMidnightPack()) {
+        std::cout << "[armplay] Midnight: the warning screen's button check ran; the cover waits for the title screen" << std::endl;
+        return;          // (armplayMidnightAfterThp)
+    }
     bool expected = false;
     if (g_strapInputAccepted.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
         g_startupDismissFrame.store(g_presentedFrame + kStrapTransitionCoverFrames,
@@ -3080,9 +3089,52 @@ void NotifyStrapInputAccepted() noexcept {
     }
 }
 
+static bool ArmPlayMidnightPack() {
+    static const bool midnight = [] {
+        const std::string root = RuntimeConfigFile::RetroRewindRoot();
+        const auto slash = root.find_last_of("/\\");
+        const std::string leaf = slash == std::string::npos ? root : root.substr(slash + 1);
+        return RuntimeProduct::IsRetroRewind() && leaf.rfind("Midnight", 0) == 0;
+    }();
+    return midnight;
+}
+
+// ArmPlay (armplayMidnightNoStrap, 2026-12-26): a game picture (not black) was handed to the screen. Midnight skips the warning
+// screen, so its first real picture is its title screen: the start-up cover (and ArmPlay's loading screen, which waits for it) goes
+// then. ("Scene Exit" alone came too late: the first one is only reported when the title screen is left)
+// ArmPlay (2026-12-26, armplayMidnightAfterThp): the movie player ("RVL_SDK - THP" reported) is set up as the title screen starts,
+// after the warning screen; Midnight's cover only goes with a picture shown after that (the warning screen still flashed up). Its
+// warning screen's own button check doesn't lift the cover either (NotifyStrapInputAccepted); "Scene Exit" still does, as a fallback
+static std::atomic_bool g_armplayThpSeen{false};
+void NotifyMoviePlayerStarted() noexcept {
+    g_armplayThpSeen.store(true, std::memory_order_release);
+}
+
+void NotifyGamePicturePresented() noexcept {
+    if (g_strapInputAccepted.load(std::memory_order_acquire) || !ArmPlayMidnightPack() ||
+        !g_armplayThpSeen.load(std::memory_order_acquire)) {
+        return;
+    }
+    std::cout << "[armplay] Midnight's first picture after the movie player started: the start-up cover goes" << std::endl;
+    g_strapInputAccepted.store(true, std::memory_order_release);
+    bool expected = false;
+    if (g_bootSceneExited.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
+        g_startupDismissFrame.store(g_presentedFrame + kSceneExitCoverFrames, std::memory_order_release);
+        g_startupDismissAtMs.store(StartupClockMs() + kSceneExitCoverMs, std::memory_order_release);
+    }
+}
+
 void NotifyBootSceneExited() noexcept {
     if (!g_strapInputAccepted.load(std::memory_order_acquire)) {
-        return;
+        // ArmPlay (2026-12-26, armplayMidnightNoStrap): the Mario Kart Midnight packs skip the warning screen (their Code.pul
+        // patches StrapScene, 0x8000785C), so its input check never ran, the start-up cover was never lifted: ArmPlay's loading
+        // screen stayed up over the running title screen (its music, its buttons working) and the cover's "DriftDroid" showed
+        // whenever the game went black between menus. For them the first scene to end counts as the warning screen accepted
+        const bool midnight = ArmPlayMidnightPack();
+        if (!midnight) {
+            return;
+        }
+        g_strapInputAccepted.store(true, std::memory_order_release);
     }
     bool expected = false;
     if (g_bootSceneExited.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
