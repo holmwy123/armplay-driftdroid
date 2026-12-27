@@ -35,6 +35,9 @@ translation:
   function_map:
     path: projects/mkwii-ntsc-u/MAP.txt
   allow_unsupported_instructions: false
+  # big races (armplayBigRacesSites, from MKW100): the sites that assume 12 racers, rewritten into runtime calls
+  player_slot_sites: projects/mkwii-ntsc-u/mkw100/player-slot-sites.txt
+  array_sites: projects/mkwii-ntsc-u/mkw100/array-sites.txt
 
 runtime:
   native_registration_root: runtime/src
