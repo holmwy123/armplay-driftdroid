@@ -947,7 +947,11 @@ extern "C" void BigRaces_AfterInitRng(uint32_t scenario) {
         Memory::Write32(scenario + kSettingsOffset, *g_course);
     }
     // Netplay clients must agree on every random draw, so they use the same fixed seeds.
-    if (g_cpuDriven || g_autoDriven || Netplay::Active()) {
+    // (ArmPlay, armplayBigRacesRandomSeeds, user 2026-12-27: every PC test race was the same race, a star hit the same racer in the same
+    // place each run. A direct-boot race now draws its own seeds like any race; the fixed ones only with ARMPLAY_RACE_FIXED_SEEDS=1,
+    // for repeatable benchmarks)
+    static const bool fixedSeeds = [] { const char* v = std::getenv("ARMPLAY_RACE_FIXED_SEEDS"); return v && *v == '1'; }();
+    if (((g_cpuDriven || g_autoDriven) && fixedSeeds) || Netplay::Active()) {
         Memory::Write32(scenario + kSettingsOffset + 0x2C, 0x74A1B095u);
         Memory::Write32(scenario + kSettingsOffset + 0x30, 0x1234567u);
     }
