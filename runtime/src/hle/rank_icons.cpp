@@ -18,6 +18,7 @@
 #include "guest_abi/guest_region.h"          // (armplayBigRacesRegions: MKW100's PAL addresses, translated)
 #include "rank_icons.h"
 #include "rank_compose.h"
+#include "rank_game_look.h"
 #include "save_state.h"
 
 #include "abi_bridge.h"
@@ -131,6 +132,7 @@ bool Want(uint32_t icon) {
             bytes.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
         }
         g_glyphs = RankCompose::LoadGlyphs(bytes);
+        if (RankGameLook::Ready()) g_glyphs = true;          // (armplayBigRacesRankLook: the game's own pictures, even without the glyph file)
         if (g_glyphs) RT_LOGF("rank-icons", "position icons past 12th are composed from rank_icons/rank_glyphs.bin\n");
         else RT_LOGF("rank-icons", "rank_icons/rank_glyphs.bin missing or invalid: using the overlay counter\n");
         if (g_glyphs) std::thread(Worker).detach();

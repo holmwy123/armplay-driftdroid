@@ -224,3 +224,4 @@ armplayBigRacesHeapCheck
 armplayBigRacesAiRankWatch
 armplayBigRacesRankGlyphs
 armplayBigRacesHwWatch
+armplayBigRacesRankLook

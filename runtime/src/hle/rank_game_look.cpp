@@ -1,0 +1,320 @@
+// ArmPlay (armplayBigRacesRankLook, 2026-12-26, user: "rework the 13 and higher to look way more like the originals ... keep their
+// special colors, but make them semi-transparent and give it more of the same font"): the position counter's pictures for 13th and up
+// are built from the game's own 1st-12th pictures, read from this disc's race HUD archive (Scene/UI/Race_<lang>.szs,
+// tt_position_no_st_64x64_NN.tpl) when the first one is needed. Each picture is cut into its digits and its "th" (the bright, coloured
+// parts are found as separate shapes; every other pixel, the black outline and the dark 3D side, goes with the nearest shape), and a
+// place is put together from those pieces the way the game's own 10th-12th are laid out: the same slanted, see-through, striped
+// digits with their outline and the game's "th". The colour by how far up the field the place is (MKW100's idea: gold, silver,
+// bronze, green, blue, red) is a tint over the pieces' own shading, so the stripes and the see-through parts stay. Nothing of the
+// game is shipped: it is all read from the player's own disc. Without the archive, or if a picture doesn't cut as expected,
+// rank_compose.cpp's own drawing is used, as before.
+
+#include "rank_game_look.h"
+
+#include "runtime_log.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <deque>
+#include <map>
+#include <mutex>
+#include <string>
+#include <vector>
+
+bool ArmPlay_DvdReadWhole(const std::string& dvdPath, std::vector<uint8_t>& out);  // storage/dvd.cpp
+
+namespace {
+
+constexpr int kW = 180, kH = 128;  // the game's position pictures
+
+struct Image {
+    int w = 0, h = 0;
+    std::vector<uint8_t> px;  // RGBA, straight alpha
+    uint8_t* at(int x, int y) { return &px[(size_t(y) * w + x) * 4]; }
+    const uint8_t* at(int x, int y) const { return &px[(size_t(y) * w + x) * 4]; }
+};
+
+uint32_t Be32(const std::vector<uint8_t>& d, size_t o) { return o + 4 <= d.size() ? (uint32_t(d[o]) << 24) | (uint32_t(d[o + 1]) << 16) | (uint32_t(d[o + 2]) << 8) | d[o + 3] : 0; }
+uint16_t Be16(const std::vector<uint8_t>& d, size_t o) { return o + 2 <= d.size() ? uint16_t((d[o] << 8) | d[o + 1]) : 0; }
+
+bool Yaz0(const std::vector<uint8_t>& in, std::vector<uint8_t>& out) {
+    if (in.size() < 16 || in[0] != 'Y' || in[1] != 'a' || in[2] != 'z' || in[3] != '0') { out = in; return true; }
+    const uint32_t n = Be32(in, 4);
+    out.clear();
+    out.reserve(n);
+    size_t i = 16;
+    while (out.size() < n && i < in.size()) {
+        const uint8_t code = in[i++];
+        for (int b = 0; b < 8 && out.size() < n; ++b) {
+            if (code & (0x80 >> b)) {
+                if (i >= in.size()) return false;
+                out.push_back(in[i++]);
+            } else {
+                if (i + 1 >= in.size()) return false;
+                const uint8_t b1 = in[i], b2 = in[i + 1];
+                i += 2;
+                const size_t dist = (size_t(b1 & 0xF) << 8 | b2) + 1;
+                size_t len = b1 >> 4;
+                if (len == 0) { if (i >= in.size()) return false; len = size_t(in[i++]) + 0x12; } else len += 2;
+                if (dist > out.size()) return false;
+                for (size_t k = 0; k < len; ++k) out.push_back(out[out.size() - dist]);
+            }
+        }
+    }
+    return out.size() == n;
+}
+
+// The U8 archive's files whose name ends with `suffix` (names without folders)
+std::map<std::string, std::vector<uint8_t>> U8Files(const std::vector<uint8_t>& d, const std::string& suffix) {
+    std::map<std::string, std::vector<uint8_t>> out;
+    if (Be32(d, 0) != 0x55AA382D) return out;
+    const uint32_t root = Be32(d, 4);
+    const uint32_t count = Be32(d, root + 8);
+    const size_t strings = root + size_t(count) * 12;
+    for (uint32_t i = 1; i < count; ++i) {
+        const size_t e = root + size_t(i) * 12;
+        if (e + 12 > d.size() || d[e] != 0) continue;
+        const uint32_t nameOff = (uint32_t(d[e + 1]) << 16) | (uint32_t(d[e + 2]) << 8) | d[e + 3];
+        const uint32_t off = Be32(d, e + 4), size = Be32(d, e + 8);
+        std::string name;
+        for (size_t k = strings + nameOff; k < d.size() && d[k]; ++k) name.push_back(char(d[k]));
+        if (name.size() >= suffix.size() && name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0 && off + size <= d.size())
+            out[name] = std::vector<uint8_t>(d.begin() + off, d.begin() + off + size);
+    }
+    return out;
+}
+
+void Rgb5a3(uint16_t v, uint8_t* p) {
+    if (v & 0x8000) { p[0] = uint8_t(((v >> 10) & 31) * 255 / 31); p[1] = uint8_t(((v >> 5) & 31) * 255 / 31); p[2] = uint8_t((v & 31) * 255 / 31); p[3] = 255; }
+    else { p[3] = uint8_t(((v >> 12) & 7) * 255 / 7); p[0] = uint8_t(((v >> 8) & 15) * 17); p[1] = uint8_t(((v >> 4) & 15) * 17); p[2] = uint8_t((v & 15) * 17); }
+}
+
+// A one-image TPL in RGB5A3 (format 5) or RGBA8 (6)
+bool Tpl(const std::vector<uint8_t>& d, Image& im) {
+    if (Be32(d, 0) != 0x0020AF30 || Be32(d, 4) < 1) return false;
+    const uint32_t table = Be32(d, 8), header = Be32(d, table);
+    im.h = Be16(d, header); im.w = Be16(d, header + 2);
+    const uint32_t fmt = Be32(d, header + 4), data = Be32(d, header + 8);
+    if (im.w <= 0 || im.h <= 0 || im.w > 512 || im.h > 512) return false;
+    im.px.assign(size_t(im.w) * im.h * 4, 0);
+    size_t p = data;
+    if (fmt == 5) {
+        for (int by = 0; by < im.h; by += 4) for (int bx = 0; bx < im.w; bx += 4) for (int y = 0; y < 4; ++y) for (int x = 0; x < 4; ++x, p += 2) {
+            if (p + 2 > d.size()) return false;
+            if (by + y < im.h && bx + x < im.w) Rgb5a3(Be16(d, p), im.at(bx + x, by + y));
+        }
+        return true;
+    }
+    if (fmt == 6) {
+        for (int by = 0; by < im.h; by += 4) for (int bx = 0; bx < im.w; bx += 4) {
+            if (p + 64 > d.size()) return false;
+            for (int k = 0; k < 16; ++k) {
+                const int x = bx + (k & 3), y = by + (k >> 2);
+                if (x < im.w && y < im.h) { uint8_t* q = im.at(x, y); q[3] = d[p + 2 * k]; q[0] = d[p + 2 * k + 1]; q[1] = d[p + 32 + 2 * k]; q[2] = d[p + 32 + 2 * k + 1]; }
+            }
+            p += 64;
+        }
+        return true;
+    }
+    return false;
+}
+
+// The picture's pieces, left to right: each a full-height strip of the pixels nearest one bright shape
+std::vector<Image> Pieces(const Image& im) {
+    const int w = im.w, h = im.h;
+    std::vector<int> label(size_t(w) * h, 0);
+    std::vector<int> sizes{0};
+    std::vector<int> minX{0};
+    auto bright = [&](int x, int y) { const uint8_t* p = im.at(x, y); return std::max({p[0], p[1], p[2]}) > 110 && p[3] > 30; };
+    for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
+        if (label[size_t(y) * w + x] || !bright(x, y)) continue;
+        const int id = int(sizes.size());
+        sizes.push_back(0); minX.push_back(x);
+        std::deque<std::pair<int, int>> q{{x, y}};
+        label[size_t(y) * w + x] = id;
+        while (!q.empty()) {
+            auto [cx, cy] = q.front(); q.pop_front();
+            ++sizes[id]; minX[id] = std::min(minX[id], cx);
+            const int nx[4] = {cx + 1, cx - 1, cx, cx}, ny[4] = {cy, cy, cy + 1, cy - 1};
+            for (int k = 0; k < 4; ++k) {
+                if (nx[k] < 0 || ny[k] < 0 || nx[k] >= w || ny[k] >= h) continue;
+                int& l = label[size_t(ny[k]) * w + nx[k]];
+                if (!l && bright(nx[k], ny[k])) { l = id; q.push_back({nx[k], ny[k]}); }
+            }
+        }
+    }
+    std::vector<int> keep;
+    for (int id = 1; id < int(sizes.size()); ++id) if (sizes[id] > 80) keep.push_back(id); else for (int& l : label) if (l == id) l = 0;
+    // every visible pixel to the nearest kept shape (a breadth-first spread, 8 neighbours)
+    std::vector<int> owner(label);
+    std::deque<int> q;
+    for (size_t i = 0; i < owner.size(); ++i) if (owner[i]) q.push_back(int(i));
+    while (!q.empty()) {
+        const int i = q.front(); q.pop_front();
+        const int cx = i % w, cy = i / w;
+        for (int dy = -1; dy <= 1; ++dy) for (int dx = -1; dx <= 1; ++dx) {
+            const int x = cx + dx, y = cy + dy;
+            if (x < 0 || y < 0 || x >= w || y >= h) continue;
+            int& o = owner[size_t(y) * w + x];
+            if (!o) { o = owner[i]; q.push_back(y * w + x); }
+        }
+    }
+    std::sort(keep.begin(), keep.end(), [&](int a, int b) { return minX[a] < minX[b]; });
+    std::vector<Image> out;
+    for (int id : keep) {
+        int x0 = w, x1 = -1;
+        for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) if (owner[size_t(y) * w + x] == id && im.at(x, y)[3]) { x0 = std::min(x0, x); x1 = std::max(x1, x); }
+        if (x1 < x0) continue;
+        Image piece;
+        piece.w = x1 - x0 + 1; piece.h = h;
+        piece.px.assign(size_t(piece.w) * h * 4, 0);
+        for (int y = 0; y < h; ++y) for (int x = x0; x <= x1; ++x)
+            if (owner[size_t(y) * w + x] == id) std::copy_n(im.at(x, y), 4, piece.at(x - x0, y));
+        out.push_back(std::move(piece));
+    }
+    return out;
+}
+
+std::mutex g_mutex;
+int g_state = 0;  // 0 not tried, 1 ready, -1 not available
+std::map<char, Image> g_glyph;  // '0'..'9', 't', 'h'
+
+struct Rgb { float r, g, b; };
+Rgb TierColour(uint32_t place, uint32_t racers) {
+    const float f = racers ? float(place) / float(racers) : 1.0f;
+    if (f <= 0.1f) return {255 / 255.f, 200 / 255.f, 40 / 255.f};   // gold
+    if (f <= 0.2f) return {200 / 255.f, 210 / 255.f, 225 / 255.f};  // silver
+    if (f <= 0.3f) return {215 / 255.f, 130 / 255.f, 70 / 255.f};   // bronze
+    if (f <= 0.5f) return {70 / 255.f, 215 / 255.f, 80 / 255.f};    // green
+    if (f <= 0.8f) return {60 / 255.f, 170 / 255.f, 255 / 255.f};   // blue
+    return {255 / 255.f, 70 / 255.f, 70 / 255.f};                   // red
+}
+
+// The tint over a piece's own shading: the black outline and the white rim stay, the coloured, striped fill takes the colour
+Image Tint(const Image& src, Rgb c) {
+    Image im = src;
+    for (size_t i = 0; i + 3 < im.px.size(); i += 4) {
+        uint8_t* p = &im.px[i];
+        const float r = p[0] / 255.f, g = p[1] / 255.f, b = p[2] / 255.f;
+        const float mx = std::max({r, g, b}), mn = std::min({r, g, b});
+        const float sat = mx > 0 ? (mx - mn) / std::max(mx, 1e-6f) : 0.f;
+        const float L = 0.3f * r + 0.59f * g + 0.11f * b;
+        const float t = std::clamp(L * 1.25f, 0.f, 1.f);
+        const float k = std::clamp(0.35f + t, 0.f, 1.3f), hi = std::clamp(t - 0.8f, 0.f, 1.f) * 0.8f;
+        const float nr = std::clamp(c.r * k + hi, 0.f, 1.f), ng = std::clamp(c.g * k + hi, 0.f, 1.f), nb = std::clamp(c.b * k + hi, 0.f, 1.f);
+        const float rim = std::clamp((L - 0.8f) / 0.08f, 0.f, 1.f) * std::clamp((0.3f - sat) / 0.15f, 0.f, 1.f);
+        const float wgt = std::clamp((L - 0.12f) / 0.08f, 0.f, 1.f) * (1.f - rim);
+        p[0] = uint8_t(std::lround((r * (1 - wgt) + nr * wgt) * 255));
+        p[1] = uint8_t(std::lround((g * (1 - wgt) + ng * wgt) * 255));
+        p[2] = uint8_t(std::lround((b * (1 - wgt) + nb * wgt) * 255));
+    }
+    return im;
+}
+
+bool LoadLocked() {
+    static const char* const kLangs[] = {"U", "E", "M", "Q", "F", "G", "I", "S", "J", "K", "D", "P", "R"};
+    std::vector<uint8_t> raw, archive;
+    std::string used;
+    for (const char* l : kLangs) {
+        const std::string path = std::string("/Scene/UI/Race_") + l + ".szs";
+        if (ArmPlay_DvdReadWhole(path, raw)) { used = path; break; }
+    }
+    if (used.empty()) { RT_LOGF("rank-look", "no race HUD archive on the disc: the drawn icons stay\n"); return false; }
+    if (!Yaz0(raw, archive)) { RT_LOGF("rank-look", "%s did not unpack\n", used.c_str()); return false; }
+    const auto files = U8Files(archive, ".tpl");
+    auto picture = [&](int n, Image& im) {
+        char name[48];
+        std::snprintf(name, sizeof(name), "tt_position_no_st_64x64_%02d.tpl", n);
+        const auto it = files.find(name);
+        return it != files.end() && Tpl(it->second, im) && im.w == kW && im.h == kH;
+    };
+    std::array<std::vector<Image>, 13> pieces;
+    for (int n = 1; n <= 12; ++n) {
+        Image im;
+        if (!picture(n, im)) { RT_LOGF("rank-look", "%s: no picture for place %d: the drawn icons stay\n", used.c_str(), n); return false; }
+        pieces[n] = Pieces(im);
+    }
+    // the cuts as the game's pictures have them: a digit (two for 10th-12th, which overlap in 12th), then the suffix's two letters
+    const bool ok = pieces[2].size() == 3 && pieces[3].size() == 3 && pieces[4].size() == 3 && pieces[10].size() == 4 && pieces[11].size() == 4;
+    for (int n = 5; n <= 9 && ok; ++n) if (pieces[n].size() != 3) { RT_LOGF("rank-look", "place %d cut into %zu pieces: the drawn icons stay\n", n, pieces[n].size()); return false; }
+    if (!ok) { RT_LOGF("rank-look", "the pictures did not cut as expected: the drawn icons stay\n"); return false; }
+    g_glyph['1'] = pieces[11][0];
+    g_glyph['0'] = pieces[10][1];
+    g_glyph['2'] = pieces[2][0];
+    g_glyph['3'] = pieces[3][0];
+    for (int n = 4; n <= 9; ++n) g_glyph[char('0' + n)] = pieces[n][0];
+    g_glyph['t'] = pieces[4][1];
+    g_glyph['h'] = pieces[4][2];
+    RT_LOGF("rank-look", "position icons past 12th are put together from the game's own pictures (%s)\n", used.c_str());
+    return true;
+}
+
+} // namespace
+
+namespace RankGameLook {
+
+bool Ready() {
+    std::lock_guard lock(g_mutex);
+    if (g_state == 0) g_state = LoadLocked() ? 1 : -1;
+    return g_state == 1;
+}
+
+std::vector<uint8_t> Rgba(uint32_t place, uint32_t racers) {
+    if (!Ready() || place == 0) return {};
+    const Rgb colour = TierColour(place, racers);
+    const std::string digits = std::to_string(place);
+    std::vector<Image> parts;
+    std::vector<int> overlap;
+    for (char ch : digits) { parts.push_back(Tint(g_glyph[ch], colour)); overlap.push_back(6); }
+    parts.push_back(Tint(g_glyph['t'], colour)); overlap.push_back(2);
+    parts.push_back(Tint(g_glyph['h'], colour)); overlap.push_back(0);
+    int width = 10;
+    for (size_t i = 0; i < parts.size(); ++i) width += parts[i].w - overlap[i];
+    Image canvas;
+    canvas.w = std::max(width, 1); canvas.h = kH;
+    canvas.px.assign(size_t(canvas.w) * kH * 4, 0);
+    int x = 4;
+    for (size_t i = 0; i < parts.size(); ++i) {
+        const Image& p = parts[i];
+        for (int y = 0; y < kH; ++y) for (int px = 0; px < p.w && x + px < canvas.w; ++px) {
+            const uint8_t* s = p.at(px, y);
+            if (!s[3]) continue;
+            uint8_t* d = canvas.at(x + px, y);
+            const float a = s[3] / 255.f;
+            for (int k = 0; k < 3; ++k) d[k] = uint8_t(std::lround(s[k] * a + d[k] * (1 - a)));
+            d[3] = std::max(d[3], s[3]);
+        }
+        x += p.w - overlap[i];
+    }
+    // into the game's 180x128: narrowed when wider (as the game's own 10th-12th are), else centred
+    std::vector<uint8_t> out(size_t(kW) * kH * 4, 0);
+    if (canvas.w <= kW) {
+        const int off = (kW - canvas.w) / 2;
+        for (int y = 0; y < kH; ++y) std::copy_n(canvas.at(0, y), size_t(canvas.w) * 4, &out[(size_t(y) * kW + off) * 4]);
+    } else {
+        const float scale = float(canvas.w) / kW;
+        for (int y = 0; y < kH; ++y) for (int ox = 0; ox < kW; ++ox) {
+            const float x0 = ox * scale, x1 = (ox + 1) * scale;
+            float acc[4] = {}, wsum = 0;
+            for (int sx = int(x0); sx < int(std::ceil(x1)) && sx < canvas.w; ++sx) {
+                const float wgt = std::min(x1, float(sx + 1)) - std::max(x0, float(sx));
+                if (wgt <= 0) continue;
+                const uint8_t* s = canvas.at(sx, y);
+                const float a = s[3] / 255.f;
+                for (int k = 0; k < 3; ++k) acc[k] += s[k] * a * wgt;
+                acc[3] += s[3] * wgt; wsum += wgt;
+            }
+            uint8_t* d = &out[(size_t(y) * kW + ox) * 4];
+            if (wsum > 0 && acc[3] > 0) {
+                const float alpha = acc[3] / wsum;
+                for (int k = 0; k < 3; ++k) d[k] = uint8_t(std::clamp(acc[k] / wsum / (alpha / 255.f), 0.f, 255.f));
+                d[3] = uint8_t(std::clamp(alpha, 0.f, 255.f));
+            }
+        }
+    }
+    return out;
+}
+
+} // namespace RankGameLook

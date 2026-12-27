@@ -9,6 +9,9 @@
 //   - straight-alpha "over" composites; one premultiplied Lanczos-3 down to 1x; RGB5A3 TPL.
 
 #include "rank_compose.h"
+#ifndef RANK_COMPOSE_TEST
+#include "rank_game_look.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -462,6 +465,13 @@ bool Loaded() { return rank_compose::g_loaded; }
 
 std::vector<uint8_t> Rgba(uint32_t place, uint32_t racers, bool showRacers) {
     namespace rc = rank_compose;
+#ifndef RANK_COMPOSE_TEST
+    // (armplayBigRacesRankLook) the game's own look, built from its 1st-12th pictures, when the disc has them
+    if (!showRacers && RankGameLook::Ready()) {
+        std::vector<uint8_t> own = RankGameLook::Rgba(place, racers);
+        if (!own.empty()) return own;
+    }
+#endif
     if (!rc::g_loaded || place == 0) return {};
     const rc::Canvas c = showRacers ? rc::RenderWithTotal(place, racers) : rc::Render(place, racers);
     std::vector<uint8_t> out(size_t(rc::kW) * rc::kH * 4);

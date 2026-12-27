@@ -567,6 +567,16 @@ bool MKW100_DvdPathExists(const std::string& dvdPath) {
     return DvdEntryExists(dvdPath);
 }
 
+// (armplayBigRacesRankLook) a whole disc file (vanilla disc or overlay), for rank_game_glyphs.cpp: the race HUD's own place pictures
+bool ArmPlay_DvdReadWhole(const std::string& dvdPath, std::vector<uint8_t>& out) {
+    const auto it = g_pathToEntry.find(NormalizePath(DvdFstContract::CanonicalizePath(dvdPath)));
+    if (it == g_pathToEntry.end()) return false;
+    const DVDFileEntry& entry = g_fileEntries[it->second];
+    if (entry.isDirectory || entry.size == 0) return false;
+    DvdReadContract::HostReadFailure failure;
+    return ReadHost(entry.hostPath, 0, entry.size, out, failure) && out.size() == entry.size;
+}
+
 // Walk `root` and hand every entry to `visit`. Uses the error_code iterator forms so an
 // unreadable entry doesn't abort the rest of the overlay. `announceErrors` keeps the
 // disc-index scan noisy and the by-name mapping quiet, matching each caller's old behavior.
