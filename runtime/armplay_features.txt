@@ -200,3 +200,4 @@ armplayLinkNextRaceMeet
 armplayLinkDropOut
 armplayLinkStaticRandomFrame
 armplayLinkGuestWaitsForRace
+armplayLinkRandomsEveryFrame

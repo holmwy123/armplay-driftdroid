@@ -251,7 +251,9 @@ struct State {
     bool restartSeeds = false;       // seeds for a next race were given while in step: reseed once its new race is there
     uint32_t restarts = 0;           // next races built while in step (each one's seeds come from its number, not from the frame:
     uint32_t restartAskFrame = 0;    // the phones may ask on different frames); the frame of the last ask (+1, 0 none)
-    uint32_t waitDyn = 0;            // guest: the finished race's dynamic Random, while it goes on to the host's next race (linkNextRaceMeet)
+    uint32_t waitDyn = 0;
+    uint32_t otherRandoms[16]{};     // (linkRandomsEveryFrame) the race's other Randoms found at the meeting point
+    uint32_t otherRandomCount = 0;            // guest: the finished race's dynamic Random, while it goes on to the host's next race (linkNextRaceMeet)
     uint32_t syncEpoch = 0;          // the race the phones met for (linkNextRaceMeet: a guest whose host has sent another one stops)
     uint32_t frame = 0;              // the synced race's frame
     Pad12 local[kRing]{};
@@ -621,6 +623,7 @@ uint32_t RaceHash() {
 // At the meeting point both phones find every Random (its vtable is the RaceManager's dynamic Random's first word) in MEM1/MEM2,
 // in address order, and give the i-th one the same seed on both (from the host's time base): x and seed (u64 at +8 and +0x10).
 uint32_t ReseedRandoms(uint64_t base) {
+    g.otherRandomCount = 0;
     uint32_t race = 0, dyn = 0, sta = 0, vt = 0;
     if (!Memory::TryRead32(kRaceManagerPtr, race) || race == 0) return 0;
     Memory::TryRead32(race + kRaceDynamicRandom, dyn);
@@ -636,6 +639,7 @@ uint32_t ReseedRandoms(uint64_t base) {
             if (mem[off] != want[0] || mem[off + 1] != want[1] || mem[off + 2] != want[2] || mem[off + 3] != want[3]) continue;
             const uint32_t addr = a.start + off;
             if (addr == dyn || addr == sta) continue;
+            if (g.otherRandomCount < 16) g.otherRandoms[g.otherRandomCount++] = addr;          // (linkRandomsEveryFrame: reseeded every frame)
             uint64_t z = base + 0x9E3779B97F4A7C15ull * (n + 1);          // (splitmix64)
             z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull; z = (z ^ (z >> 27)) * 0x94D049BB133111EBull; z ^= z >> 31;
             Memory::Write32(addr + 8, uint32_t(z >> 32)); Memory::Write32(addr + 12, uint32_t(z));
@@ -1343,10 +1347,18 @@ void RunSyncedFrame() {
             std::lock_guard<std::mutex> lock(g.mutex);
             for (int x = 1; x < kMaxPhones; ++x) if ((g.mask & (1u << x)) && g.seatBye[x] && g.dropAt[x] == 0 && !have(x)) { g.dropAt[x] = f + 1; Log("seat %d said bye: out of the race from frame %u", x + 1, f); }
         }
-        const auto all = [have] { for (int x = 0; x < kMaxPhones; ++x) if (x != g.seat && (g.mask & (1u << x)) && !have(x)) return false; return true; };
+        // (the host: a seat that says BYE while this frame waits for it stops the wait at once: 17:04 log, the host sat 2.5 s at each race's
+        // end while a guest that had gone on to the next race's intro first was waited for)
+        const auto all = [have] { for (int x = 0; x < kMaxPhones; ++x) if (x != g.seat && (g.mask & (1u << x)) && !have(x) && !(g.host && g.seatBye[x])) return false; return true; };
         bool got = WaitFor([moved, all] { return moved() || all(); }, g.host ? 8000 : 12000,          // (linkDropOutSlower: 2.5 s dropped a guest that only hitched at the start)
                             [] { SendInputs(); if (g.host) SendDrops(); }, 16);
         if (moved()) { LogShared("the host went on (to the next race, or left) at this phone's frame %u: this race ends here", g.frame); EndRace("the host went on"); return; }
+        if (g.host) {
+            bool any = false;
+            {   std::lock_guard<std::mutex> lock(g.mutex);
+                for (int x = 1; x < kMaxPhones; ++x) if ((g.mask & (1u << x)) && g.seatBye[x] && g.dropAt[x] == 0 && !have(x)) { g.dropAt[x] = f + 1; any = true; Log("seat %d said bye: out of the race from frame %u", x + 1, f); } }
+            if (any) SendDrops();
+        }
         if (!got && g.host) {
             std::string who;
             {   std::lock_guard<std::mutex> lock(g.mutex);
@@ -1381,15 +1393,30 @@ void RunSyncedFrame() {
     if (g.me >= 0 && g.me < kMaxRacePhones) inputs[g.me] = mine;
     {   // (linkStaticRandomFrame, 2026-12-26: three phones in step, every kart in the same place, but the race's second Random (the
         // "static" one) differed on every phone from the first check on: it is also used by what each phone draws (each shows its own
-        // player), so it is drawn from a different number of times. At the finish the racers not yet home got their times from it:
-        // the host had a racer 8th that both guests had 9th. It now starts every frame with the same seed on every phone, so the
-        // race's own logic, which runs first in a frame, draws the same numbers everywhere)
-        uint32_t race = 0, sta = 0;
-        if (Memory::TryRead32(kRaceManagerPtr, race) && race != 0 && Memory::TryRead32(race + kRaceStaticRandom, sta) && sta != 0 && Memory::Contains(sta, kRandomSize)) {
-            uint64_t z = g.baseTime + 0x9E3779B97F4A7C15ull * (static_cast<uint64_t>(g.frame) + 7);
-            z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull; z = (z ^ (z >> 27)) * 0x94D049BB133111EBull; z ^= z >> 31;
-            Memory::Write32(sta + 8, uint32_t(z >> 32)); Memory::Write32(sta + 12, uint32_t(z));
-            Memory::Write32(sta + 16, uint32_t(z >> 32)); Memory::Write32(sta + 20, uint32_t(z));
+        // player), so it is drawn from a different number of times. At the finish the racers not yet home got their times from it.)
+        // (linkRandomsEveryFrame, 17:04 Grand Prix log: then the race's main ("dynamic") Random split the same way near each race's end,
+        // only on the phone whose player had just finished (its finish screen draws from it too); an item roll later the whole race
+        // differed.) Every Random of the race now starts every in-step frame with the same seed on every phone, so the race's own logic,
+        // which runs first in a frame, draws the same numbers everywhere whatever each phone's screen drew the frame before
+        uint32_t race = 0, dyn = 0, sta = 0;
+        if (Memory::TryRead32(kRaceManagerPtr, race) && race != 0) {
+            Memory::TryRead32(race + kRaceDynamicRandom, dyn);
+            Memory::TryRead32(race + kRaceStaticRandom, sta);
+            uint32_t list[18]; uint32_t n = 0;
+            if (dyn != 0) list[n++] = dyn;
+            if (sta != 0) list[n++] = sta;
+            for (uint32_t i = 0; i < g.otherRandomCount && n < 18; ++i) list[n++] = g.otherRandoms[i];
+            uint32_t vt = 0;
+            if (dyn != 0) Memory::TryRead32(dyn, vt);
+            for (uint32_t i = 0; i < n; ++i) {
+                const uint32_t r = list[i];
+                uint32_t rv = 0;          // (still a Random: same vtable as the race's own; one freed since isn't written to)
+                if (!Memory::Contains(r, kRandomSize) || !Memory::TryRead32(r, rv) || vt == 0 || rv != vt) continue;
+                uint64_t z = g.baseTime + 0x9E3779B97F4A7C15ull * (static_cast<uint64_t>(g.frame) * 32 + 7 + i);
+                z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull; z = (z ^ (z >> 27)) * 0x94D049BB133111EBull; z ^= z >> 31;
+                Memory::Write32(r + 8, uint32_t(z >> 32)); Memory::Write32(r + 12, uint32_t(z));
+                Memory::Write32(r + 16, uint32_t(z >> 32)); Memory::Write32(r + 20, uint32_t(z));
+            }
         }
     }
     // the frame's pads: chan n player n (the host's player 0), the chans past the race's phones nobody
