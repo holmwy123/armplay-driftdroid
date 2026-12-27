@@ -30,6 +30,11 @@ public sealed partial class PpcLifter
                 allowUnsupported,
                 functionEntryPoint,
                 knownFunctionEntryPoints);
+            // (armplayBigRacesSites, from MKW100: per-player array and player-slot sites past 12 racers; no sites, no change)
+            ir = ArrayOverflowSites.Current.Rewrite(ins, ir);
+            ir = PlayerSlotStrideSites.Current.RewriteDeref(ins, ir);
+            ir = ArrayOverflowSites.Current.RewriteWide(ins, ir);
+            ir = ArrayOverflowSites.Current.TraceByteAccess(ins, ir);
             result.Add(new LiftedInstruction(ins, ir));
         }
         return result;
@@ -1718,7 +1723,18 @@ public sealed partial class PpcLifter
                 }
 
             case "mulli" when operands.Count == 3:
-                return new[] { new IrBinary(operands[0], IrValue.Register(operands[1]), IrValue.Imm(SignExtend16(ParseImmediate(operands[2]))), "mul") };
+                {
+                    var multiplier = SignExtend16(ParseImmediate(operands[2]));
+                    // (armplayBigRacesSites, from MKW100) a listed player-slot product goes through the runtime, which leaves
+                    // players 0-11 as they are and moves the ones past 12 into their own windows
+                    if (PlayerSlotStrideSites.Current.Contains(ins.Address))
+                    {
+                        if (multiplier != PlayerSlotStrideSites.Stride)
+                            throw new InvalidOperationException($"player slot site 0x{ins.Address:X8} multiplies by {multiplier}, not 0xF0");
+                        return new[] { new IrCall(operands[0], PlayerSlotStrideSites.Helper, new[] { IrValue.Register(operands[1]) }) };
+                    }
+                    return new[] { new IrBinary(operands[0], IrValue.Register(operands[1]), IrValue.Imm(multiplier), "mul") };
+                }
 
             case "mulhwu" when operands.Count == 3:
                 return new[] { new IrBinary(operands[0], IrValue.Register(operands[1]), IrValue.Register(operands[2]), "mulhwu") };

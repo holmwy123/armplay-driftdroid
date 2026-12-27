@@ -58,6 +58,21 @@ if (functionMap is not null)
 {
     GuestSaveRestoreThunks.Current = GuestSaveRestoreThunks.FromFunctionMap(functionMap);
 }
+// (armplayBigRacesSites, from MKW100) big races: the project's player-slot and per-player array sites. Lines for a mod's code
+// (profile=NAME) apply only when translate-mod runs that profile; packs aren't ported yet, so the base game only
+if (project?.Translation.PlayerSlotSitesPath is { } playerSlotSitesPath)
+    Translator.Core.Lifting.PlayerSlotStrideSites.Current = Translator.Core.Lifting.PlayerSlotStrideSites.Load(playerSlotSitesPath, profile?.Name);
+if (project?.Translation.ArraySitesPath is { } arraySitesPath)
+{
+    var arraySites = Translator.Core.Lifting.ArrayOverflowSites.Load(arraySitesPath);
+    arraySites = arraySites.Where(site => site.Profile is null ||
+        string.Equals(site.Profile, profile?.Name, StringComparison.OrdinalIgnoreCase));
+    if (profile?.Name is not null)
+        arraySites = arraySites.Where(site => !Translator.Core.Lifting.ArrayOverflowSites.IsBaseGameOnly(site.Kind));
+    Translator.Core.Lifting.ArrayOverflowSites.Current = arraySites;
+    Console.WriteLine($"[big-races] {Translator.Core.Lifting.PlayerSlotStrideSites.Current.Count} player-slot site(s), " +
+        $"{Translator.Core.Lifting.PlayerSlotStrideSites.Current.DerefCount} slot deref(s), {arraySites.All.Count} array site(s)");
+}
 var root = project?.WorkspaceRoot ?? Directory.GetCurrentDirectory();
 var preferCachedInputs = HasFlag(tail, "--prefer-cached-inputs");
 var dolFile = new Lazy<DolFile>(LoadDol);

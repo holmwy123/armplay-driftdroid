@@ -93,10 +93,15 @@ internal sealed class TranslationProjectConfig
                 workspaceRoot,
                 Require(functionMapDto.Path, "translation.function_map.path"));
         }
+        // (armplayBigRacesSites, from MKW100) the player-slot and per-player array site lists, when the project names them
+        var playerSlotSitesPath = dto.Translation?.PlayerSlotSites is { } sitesValue ? ResolvePath(workspaceRoot, sitesValue) : null;
+        var arraySitesPath = dto.Translation?.ArraySites is { } arraySitesValue ? ResolvePath(workspaceRoot, arraySitesValue) : null;
         var translation = new ProjectTranslation(
             entryPoints,
             functionMapPath,
-            dto.Translation?.AllowUnsupportedInstructions ?? false);
+            dto.Translation?.AllowUnsupportedInstructions ?? false,
+            playerSlotSitesPath,
+            arraySitesPath);
 
         var abiDirectories = (dto.Runtime?.NativeAbiDirectories ?? [])
             .Select(pathValue => ResolvePath(workspaceRoot, pathValue))
@@ -620,6 +625,8 @@ internal sealed class TranslationProjectConfig
         public List<string>? EntryPoints { get; init; }
         public FunctionMapDto? FunctionMap { get; init; }
         public bool? AllowUnsupportedInstructions { get; init; }
+        public string? PlayerSlotSites { get; init; }          // (armplayBigRacesSites) translation.player_slot_sites
+        public string? ArraySites { get; init; }          // (armplayBigRacesSites) translation.array_sites
     }
 
     private sealed class FunctionMapDto
@@ -687,7 +694,9 @@ internal sealed record ProjectInputs(ProjectBinaryInput Dol, ProjectRelInput? Re
 internal sealed record ProjectTranslation(
     IReadOnlyList<uint> EntryPoints,
     string? FunctionMapPath,
-    bool AllowUnsupportedInstructions);
+    bool AllowUnsupportedInstructions,
+    string? PlayerSlotSitesPath = null,
+    string? ArraySitesPath = null);
 internal sealed record ProjectRuntime(
     IReadOnlyList<string> NativeAbiDirectories,
     string NativeRegistrationRoot);
