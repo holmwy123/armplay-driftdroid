@@ -270,7 +270,13 @@ static void ArmPlayTestAutopilot(PADStatus* statuses)
                     for (int i = 1; i < routeCount; ++i) if (dist2(i) < dist2(best)) best = i;
                     target = (best + 1) % routeCount;
                 }
-                for (int guard = 0; guard < 4 && dist2(target) < 1500.0f * 1500.0f; ++guard) target = (target + 1) % routeCount;
+                // a point is passed once the kart is within 1500 of it or beyond it (past the line through it, square to the route)
+                for (int guard = 0; guard < 4; ++guard) {
+                    const int nx = (target + 1) % routeCount;
+                    const float sx = route[3 * nx] - route[3 * target], sz = route[3 * nx + 2] - route[3 * target + 2];
+                    const float px = pos[0] - route[3 * target], pz = pos[2] - route[3 * target + 2];
+                    if (dist2(target) < 1500.0f * 1500.0f || sx * px + sz * pz > 0.0f) target = nx; else break;
+                }
                 if (histCount > 10) {
                     const float* was = hist[(histCount - 11) % 16];
                     const double hx = pos[0] - was[0], hz = pos[2] - was[2];
@@ -278,6 +284,9 @@ static void ArmPlayTestAutopilot(PADStatus* statuses)
                     if (hx * hx + hz * hz > 25.0) {
                         const double angle = std::atan2(hz * dx - hx * dz, hx * dx + hz * dz);
                         steer = -sign * angle * 1.6;
+                        if (tick % 300u == 0u)
+                            std::fprintf(stderr, "[armplay] autopilot: point %d of %d, %.0f away, angle %.2f, steer %.2f, kart %.0f %.0f %.0f\n", target,
+                                         routeCount, std::sqrt(dist2(target)), angle, steer, pos[0], pos[1], pos[2]);
                         steered = true;
                         badFrames = std::fabs(angle) > 2.0 ? badFrames + 1 : std::max(0, badFrames - 2);
                         if (badFrames > 300) {

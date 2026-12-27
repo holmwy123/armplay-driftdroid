@@ -1516,20 +1516,30 @@ bool OwnKartPos(float out[3]) {
 }
 
 int CourseRoute(float* xyz, int maxPoints) {
-    uint32_t map = 0, acc = 0, entries = 0;
+    // (the accessor's count read 1 on the 2nd try, so only its first entry is trusted: that is a pointer into the KMP file itself,
+    // where the ENPT section is "ENPT", u16 count, u16 0, then the points one after another, 0x14 bytes each: x y z, width, 4 bytes)
+    uint32_t map = 0, acc = 0, entries = 0, e = 0, raw = 0;
     if (!Memory::TryRead32(MKW_GADDR(809BD6E8), map) || map == 0 || !Memory::TryRead32(map + 0x08, acc) || acc == 0) return 0;
-    if (!Memory::TryRead32(acc, entries) || entries == 0 || !Memory::Contains(acc + 4, 2)) return 0;
-    const int count = std::min<int>(Memory::Read16(acc + 4), maxPoints);
+    if (!Memory::TryRead32(acc, entries) || entries == 0 || !Memory::TryRead32(entries, e) || e == 0 || !Memory::TryRead32(e, raw) || raw < 8) return 0;
+    uint32_t magic = 0;
+    if (!Memory::TryRead32(raw - 8, magic) || magic != 0x454E5054u) {          // 'ENPT'
+        static bool said = false;
+        if (!said) { said = true; LogShared("autopilot: no ENPT header before the first route point (found %08x)", magic); }
+        return 0;
+    }
+    const int count = std::min<int>(Memory::Read16(raw - 4), maxPoints);
     int got = 0;
     for (int i = 0; i < count; ++i) {
-        uint32_t e = 0, raw = 0;
-        if (!Memory::TryRead32(entries + 4u * i, e) || e == 0 || !Memory::TryRead32(e, raw) || raw == 0 || !Memory::Contains(raw, 12)) return 0;
+        const uint32_t at = raw + 0x14u * static_cast<uint32_t>(i);
+        if (!Memory::Contains(at, 12)) break;
+        bool ok = true;
         for (int k = 0; k < 3; ++k) {
-            const uint32_t v = Memory::Read32(raw + 4u * k);
+            const uint32_t v = Memory::Read32(at + 4u * k);
             float f; std::memcpy(&f, &v, 4);
-            if ((v & 0x7F800000u) == 0x7F800000u || std::fabs(f) > 1.0e6f) return 0;          // (bits: fast-math builds drop isfinite)
+            if ((v & 0x7F800000u) == 0x7F800000u || std::fabs(f) > 1.0e6f) ok = false;          // (bits: fast-math builds drop isfinite)
             xyz[3 * got + k] = f;
         }
+        if (!ok) break;
         ++got;
     }
     return got;
