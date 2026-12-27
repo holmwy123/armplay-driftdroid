@@ -30,8 +30,10 @@ const ArrayClass* RegionClasses() {
         std::array<ArrayClass, std::size(kClasses)> t{};
         for (size_t i = 0; i < std::size(kClasses); ++i) {
             t[i] = kClasses[i];
-            t[i].instanceGlobal = ::GuestRegion::Translate(kClasses[i].instanceGlobal);
-            if (t[i].elementCtor != 0) t[i].elementCtor = ::GuestRegion::Translate(kClasses[i].elementCtor);
+            // (the mod overlay above 0x81800000, Retro Rewind's own module, is the same in every region: RrVersions maps it)
+            const auto region = [](uint32_t a) { return a >= 0x81800000u ? a : ::GuestRegion::Translate(a); };
+            t[i].instanceGlobal = region(kClasses[i].instanceGlobal);
+            if (t[i].elementCtor != 0) t[i].elementCtor = region(kClasses[i].elementCtor);
         }
         return t;
     }();
