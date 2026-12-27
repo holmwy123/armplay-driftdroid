@@ -10,6 +10,7 @@
 // RAM: the game brackets them with DCInvalidateRange (not a flush), so the GX
 // layer's caches must be notified explicitly that these bytes changed.
 extern "C" void GxNotifyGuestRamDmaWrite(uint32_t addr, uint32_t size);
+#include "hle/base_skins.h"
 #include "hle/storage/riivolution.h"
 #include "ppc_runtime.h"
 #include "recomp_mod_loader.h"
@@ -1018,6 +1019,11 @@ extern "C" void DVDInit_8015EA1C()
     const size_t vanillaEntryCount = g_fileEntries.size();
     for (auto overlay = overlays.rbegin(); overlay != overlays.rend(); ++overlay) {
         ScanOverlayRoot(*overlay);
+    }
+    // mkw100: the CPU racers' skins in the base game (hle/base_skins.cpp; armplayBigRacesSkinTurns:
+    // the port had left this out, so no skin was ever registered).
+    if (const auto skins = BaseSkins::ChosenDiscFolder()) {
+        ScanDirectory(skins->host, skins->prefix, /*recursive=*/false, /*addNewFiles=*/true);
     }
     RT_LOG(RT_TAG_DVD) << "disc index: " << vanillaEntryCount << " disc file(s), "
               << (g_fileEntries.size() - vanillaEntryCount) << " overlay registration(s) from "
