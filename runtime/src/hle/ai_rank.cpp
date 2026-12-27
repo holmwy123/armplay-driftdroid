@@ -17,6 +17,7 @@
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
 #include "memory.h"
+#include "armplay_hw_watch.h"
 
 #include <array>
 #include <cstdint>
@@ -74,6 +75,8 @@ void Check(const ArrayOverflow::ArrayClass& c, uint32_t self, uint32_t count) {
         std::fprintf(stderr, "[airank-watch] rank manager 0x%08X CPU count %u -> %u, real count %u\n", self, g_lastCount, count,
                      Memory::Read32(self + kRankRealCount));
         g_lastCount = count;
+        // (armplayBigRacesHwWatch) the third sub-object's first word (its vtable), the one found overwritten at the finish
+        ArmPlayHwWatch::Arm(Memory::Read32(self + 0x170));
     }
     for (uint32_t i = 0; i < count && i < ArrayOverflow::kMaxPlayers && g_checkLines < 30; ++i) {
         const uint32_t e = RankElement(c, self, i);
