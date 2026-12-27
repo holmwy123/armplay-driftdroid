@@ -203,3 +203,4 @@ armplayLinkGuestWaitsForRace
 armplayLinkRandomsEveryFrame
 armplayLinkWindows
 armplayTestAutopilot
+armplayPcNoWinrt

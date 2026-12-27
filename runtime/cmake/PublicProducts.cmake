@@ -144,6 +144,15 @@ if(WIN32)
 else()
     target_link_libraries(mkw_runtime_common PRIVATE mkw::libco)
 endif()
+# ArmPlay (2026-12-26, armplayPcNoWinrt): a Windows build with no C++/WinRT headers (the PC test version) leaves out the media-session
+# monitor (music_attenuation.cpp) instead of failing
+if(WIN32 AND NOT MKW_CPPWINRT_INCLUDE_DIR)
+    include(CheckIncludeFileCXX)
+    check_include_file_cxx("winrt/base.h" MKW_HAVE_WINRT_BASE)
+    if(NOT MKW_HAVE_WINRT_BASE)
+        target_compile_definitions(mkw_runtime_common PRIVATE MKW_NO_WINRT)
+    endif()
+endif()
 if(MKW_CPPWINRT_INCLUDE_DIR)
     if(NOT EXISTS "${MKW_CPPWINRT_INCLUDE_DIR}/winrt/base.h")
         message(FATAL_ERROR
