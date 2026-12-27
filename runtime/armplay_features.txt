@@ -222,3 +222,4 @@ armplayBigRacesCheckpoints
 armplayBigRacesEffectPools
 armplayBigRacesHeapCheck
 armplayBigRacesAiRankWatch
+armplayBigRacesRankGlyphs
