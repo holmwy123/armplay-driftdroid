@@ -179,7 +179,7 @@ std::vector<Image> Pieces(const Image& im) {
 
 std::mutex g_mutex;
 int g_state = 0;  // 0 not tried, 1 ready, -1 not available
-std::map<char, Image> g_glyph;  // '0'..'9', 't', 'h'
+std::map<char, Image> g_glyph;  // '0'..'9'; suffix letters: 't' 'h' (4th), 's' 'T' (1st's s and t), 'n' 'd' (2nd), 'r' 'D' (3rd)
 
 struct Rgb { float r, g, b; };
 Rgb TierColour(uint32_t place, uint32_t racers) {
@@ -237,7 +237,7 @@ bool LoadLocked() {
         pieces[n] = Pieces(im);
     }
     // the cuts as the game's pictures have them: a digit (two for 10th-12th, which overlap in 12th), then the suffix's two letters
-    const bool ok = pieces[2].size() == 3 && pieces[3].size() == 3 && pieces[4].size() == 3 && pieces[10].size() == 4 && pieces[11].size() == 4;
+    const bool ok = pieces[1].size() == 3 && pieces[2].size() == 3 && pieces[3].size() == 3 && pieces[4].size() == 3 && pieces[10].size() == 4 && pieces[11].size() == 4;
     for (int n = 5; n <= 9 && ok; ++n) if (pieces[n].size() != 3) { RT_LOGF("rank-look", "place %d cut into %zu pieces: the drawn icons stay\n", n, pieces[n].size()); return false; }
     if (!ok) { RT_LOGF("rank-look", "the pictures did not cut as expected: the drawn icons stay\n"); return false; }
     g_glyph['1'] = pieces[11][0];
@@ -247,6 +247,12 @@ bool LoadLocked() {
     for (int n = 4; n <= 9; ++n) g_glyph[char('0' + n)] = pieces[n][0];
     g_glyph['t'] = pieces[4][1];
     g_glyph['h'] = pieces[4][2];
+    g_glyph['s'] = pieces[1][1];
+    g_glyph['T'] = pieces[1][2];
+    g_glyph['n'] = pieces[2][1];
+    g_glyph['d'] = pieces[2][2];
+    g_glyph['r'] = pieces[3][1];
+    g_glyph['D'] = pieces[3][2];
     RT_LOGF("rank-look", "position icons past 12th are put together from the game's own pictures (%s)\n", used.c_str());
     return true;
 }
@@ -268,8 +274,11 @@ std::vector<uint8_t> Rgba(uint32_t place, uint32_t racers) {
     std::vector<Image> parts;
     std::vector<int> overlap;
     for (char ch : digits) { parts.push_back(Tint(g_glyph[ch], colour)); overlap.push_back(6); }
-    parts.push_back(Tint(g_glyph['t'], colour)); overlap.push_back(2);
-    parts.push_back(Tint(g_glyph['h'], colour)); overlap.push_back(0);
+    // the suffix as English has it: 21st, 22nd, 23rd, but 11th-13th, 111th-113th (the game's own letters from 1st, 2nd, 3rd, 4th)
+    const uint32_t last2 = place % 100, last = place % 10;
+    const char* suffix = (last2 >= 11 && last2 <= 13) ? "th" : last == 1 ? "sT" : last == 2 ? "nd" : last == 3 ? "rD" : "th";
+    parts.push_back(Tint(g_glyph[suffix[0]], colour)); overlap.push_back(2);
+    parts.push_back(Tint(g_glyph[suffix[1]], colour)); overlap.push_back(0);
     int width = 10;
     for (size_t i = 0; i < parts.size(); ++i) width += parts[i].w - overlap[i];
     Image canvas;
