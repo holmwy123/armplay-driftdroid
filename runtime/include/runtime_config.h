@@ -137,6 +137,15 @@ struct RuntimeUserConfig {
 
 namespace RuntimeConfigFile {
 
+// (armplayBigRacesConfig, from MKW100) paths as UTF-8 text and back
+inline std::string PathToUtf8(const std::filesystem::path& path) {
+    const std::u8string text = path.u8string();
+    return std::string(text.begin(), text.end());
+}
+inline std::filesystem::path PathFromUtf8(std::string_view text) {
+    return std::filesystem::path(std::u8string(text.begin(), text.end()));
+}
+
 inline constexpr const char* kConfigFileName = "Config.toml";
 inline constexpr const char* kApplicationDirectoryName = "WiiCompiled";
 

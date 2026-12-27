@@ -87,7 +87,7 @@ bool BrakeDriftingNow(uint32_t status) {
 }
 
 struct Cc200SpeedGlobal { uint32_t addr; float vanilla; };
-constexpr Cc200SpeedGlobal kCcSpeedGlobals[] = {
+const Cc200SpeedGlobal kCcSpeedGlobals[] = {          // (armplayBigRacesRegions: translated at start-up)
     {::GuestRegion::Translate(0x808A5DC0u), 105.0f},    // green shell
     {::GuestRegion::Translate(0x808A5AB0u), 75.0f},     // red shell initial
     {::GuestRegion::Translate(0x808A5ABCu), 130.0f},    // red shell
