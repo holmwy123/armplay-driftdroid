@@ -71,6 +71,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <atomic>
 #include <cstdlib>
 #include <map>
@@ -1007,9 +1008,53 @@ extern "C" void MEM_FindContainHeap_80198658(CpuContext* ctx) {
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80198658, MEM_FindContainHeap_80198658, "MEM_FindContainHeap_80198658");
 
+// (armplayBigRacesAiRankWatch) diagnostic: the 100-racer PC run crashed at the finish because the AI rank manager's
+// sub-objects (+0x168/+0x16C/+0x170) had been handed out again. Logs (up to 40 lines) every free of one of those blocks,
+// and every heap emptied or destroyed while it holds the rank manager, with the guest caller.
+namespace airank_watch {
+const uint32_t kAiManagerGlobal = ::GuestRegion::Translate(0x809C2BE8u);  // AI::Manager::spInstance
+int g_lines = 0;
+uint32_t Rank() {
+    const uint32_t m = Memory::Read32(kAiManagerGlobal);
+    if (m < 0x80000000u || m >= 0x94000000u) return 0;
+    const uint32_t r = Memory::Read32(m + 0x84);
+    return (r >= 0x80000000u && r < 0x94000000u) ? r : 0;
+}
+void Block(CpuContext* ctx, uint32_t block, const char* what) {
+    if (g_lines >= 40) return;
+    const uint32_t r = Rank();
+    if (r == 0) return;
+    const uint32_t m = Memory::Read32(kAiManagerGlobal);
+    for (uint32_t off : {0x168u, 0x16Cu, 0x170u, 0x190u}) {
+        if (Memory::Read32(r + off) == block) {
+            ++g_lines;
+            std::fprintf(stderr, "[airank-watch] %s frees rank+0x%X block 0x%08X (rank 0x%08X) lr=0x%08X\n", what, off, block, r, ctx->lr);
+        }
+    }
+    for (uint32_t off : {0x84u, 0x88u, 0x8Cu, 0x90u}) {
+        if (Memory::Read32(m + off) == block) {
+            ++g_lines;
+            std::fprintf(stderr, "[airank-watch] %s frees AI::Manager+0x%X object 0x%08X lr=0x%08X\n", what, off, block, ctx->lr);
+        }
+    }
+    if (block == m) { ++g_lines; std::fprintf(stderr, "[airank-watch] %s frees AI::Manager 0x%08X lr=0x%08X\n", what, block, ctx->lr); }
+}
+void Heap(CpuContext* ctx, uint32_t rvl, const char* what) {
+    if (g_lines >= 40 || rvl < 0x80000000u) return;
+    const uint32_t r = Rank();
+    if (r == 0) return;
+    const uint32_t start = Memory::Read32(rvl + 0x18), end = Memory::Read32(rvl + 0x1C);
+    if (r >= start && r < end) {
+        ++g_lines;
+        std::fprintf(stderr, "[airank-watch] %s heap 0x%08X (0x%08X-0x%08X) holding the rank manager 0x%08X lr=0x%08X\n", what, rvl, start, end, r, ctx->lr);
+    }
+}
+} // namespace airank_watch
+
 // MEMFreeToExpHeap(heap, block)
 extern "C" void MEM_FreeToExpHeap_80199038(CpuContext* ctx) {
     const uint32_t block = ctx->gpr[4];
+    airank_watch::Block(ctx, block, "free");
     ctx->gpr[3] = OwnerHeap(ctx->gpr[3], block);
     Forget(block);
     race_heap_guard::Freed(block);
@@ -1094,6 +1139,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x80198CA8, MEM_CreateExpHeapEx_80198ca8, "MEM_Create
 
 // MEMDestroyExpHeap(heap)
 extern "C" void MEM_DestroyExpHeap_80198d58(CpuContext* ctx) {
+    airank_watch::Heap(ctx, ctx->gpr[3], "MEMDestroyExpHeap");
     ReleaseOverflow(ctx, ctx->gpr[3], true);
     race_heap_guard::FreedRange(ctx->gpr[3]);
     HeapFreeIndex::Forget(ctx->gpr[3]);
@@ -1103,6 +1149,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x80198D58, MEM_DestroyExpHeap_80198d58, "MEM_Destroy
 
 // EGG::ExpHeap::FreeAll(this)
 extern "C" void EGG_ExpHeap_FreeAll_80226ebc(CpuContext* ctx) {
+    airank_watch::Heap(ctx, Memory::Read32(ctx->gpr[3] + kRvlHeap), "ExpHeap::FreeAll");
     if (race_heap_check::On()) race_heap_check::Check(Memory::Read32(ctx->gpr[3] + kRvlHeap), "emptied", "before FreeAll");
     ReleaseOverflow(ctx, Memory::Read32(ctx->gpr[3] + kRvlHeap), false);
     race_heap_guard::FreedRange(Memory::Read32(ctx->gpr[3] + kRvlHeap));
@@ -1112,6 +1159,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x80226EBC, EGG_ExpHeap_FreeAll_80226ebc, "EGG_ExpHea
 
 // EGG::ExpHeap::destroy(this)
 extern "C" void EGG_ExpHeap_Destroy_80226b94(CpuContext* ctx) {
+    airank_watch::Heap(ctx, Memory::Read32(ctx->gpr[3] + kRvlHeap), "ExpHeap::destroy");
     ReleaseOverflow(ctx, Memory::Read32(ctx->gpr[3] + kRvlHeap), true);
     race_heap_guard::FreedRange(Memory::Read32(ctx->gpr[3] + kRvlHeap));
     MKW_GUEST_NEXT(80226B94)(ctx);
