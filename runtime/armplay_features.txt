@@ -208,3 +208,5 @@ armplayPcDiscRead
 armplayPcSwitchNet
 armplayTestAutopilotRoute
 armplayTestSkipToFinish
+armplayLinkNextRaceIntro
+armplayLinkFinishWatch

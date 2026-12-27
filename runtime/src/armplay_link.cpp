@@ -283,6 +283,7 @@ struct State {
     // the guest plays the same intro; a press on the guest goes to the host, which presses A in its own intro; the host's race then
     // brings the guest along as before
     bool introPending = false;          // host: an intro's settings sent, not yet acked
+    bool nextIntroToSend = false;       // host: the next race's course intro is on: its settings go to the guests (linkNextRaceIntro)
     bool inHostIntro = false;           // guest: playing the host's intro
     uint32_t introEpoch = 0;            // guest: the epoch that brought it
     Clock::time_point skipUntil{};      // host: press A in the intro until then
@@ -1462,6 +1463,33 @@ void RunSyncedFrame() {
     for (auto& s : g.framePads) { s = PADStatus{}; s.err = PAD_ERR_NO_CONTROLLER; }
     for (int pl = 0; pl < g.players && pl < kMaxRacePhones && pl < static_cast<int>(PAD_CHANMAX); ++pl) Unpack(inputs[pl], g.framePads[pl]);
 
+    {   // (armplayLinkFinishWatch, linkFinishWatch, 2026-12-26 20:13: the host crossed the line, its race went on, and at that moment its copy of the guests'
+        // karts left the others' (OUT OF STEP at the next check, the guests' players in other places). Every phone logs each human
+        // player's finish and the race's stage as they change, and what the controllers give shortly after, to see what the finish
+        // changes on the finisher's phone)
+        static uint32_t lastFlags[kMaxRacePhones] = {};
+        static uint32_t lastStage = 0xFFFFFFFF, dumpAt = 0, raceEpoch = 0;
+        if (raceEpoch != g.epoch) { raceEpoch = g.epoch; for (auto& f : lastFlags) f = 0; lastStage = 0xFFFFFFFF; dumpAt = 0; }
+        uint32_t race = 0, list = 0;
+        if (Memory::TryRead32(kRaceManagerPtr, race) && race != 0 && Memory::TryRead32(race + kRacePlayers, list) && list != 0) {
+            for (int pl = 0; pl < g.players && pl < kMaxRacePhones; ++pl) {
+                uint32_t p = 0, flags = 0;
+                if (!Memory::TryRead32(list + 4u * pl, p) || p == 0 || !Memory::TryRead32(p + 0x38, flags)) continue;
+                if (flags != lastFlags[pl]) {
+                    LogShared("finish watch: player %d's race flags %08x -> %08x at frame %u", pl + 1, lastFlags[pl], flags, g.frame);
+                    lastFlags[pl] = flags;
+                    if (dumpAt == 0) dumpAt = g.frame + 30;
+                }
+            }
+            uint32_t stage = 0;
+            if (Memory::TryRead32(race + 0x28, stage) && stage != lastStage) {
+                LogShared("finish watch: race stage %u -> %u at frame %u", lastStage, stage, g.frame);
+                lastStage = stage;
+            }
+        }
+        if (dumpAt != 0 && g.frame == dumpAt) { DumpInput("30 frames after a finish"); LogKartPositions("30 frames after a finish"); }
+        if (dumpAt != 0 && g.frame == dumpAt + 90) { DumpInput("2 s after a finish"); LogKartPositions("2 s after a finish"); }
+    }
     if (g.frame == 120) DumpInput("frame 120");
     if (g.frame == 300 || g.frame == 900) LogKartFlags(g.frame == 300 ? "frame 300" : "frame 900");
     // the in-step check, every second: both phones hash the race at the same frame
@@ -1813,6 +1841,10 @@ void OnInputFrame(CpuContext* ctx) {
                 for (int i = 0; i < 3; ++i) Send(BYE, g.epoch);
                 EndRace("the next race's intro");
                 if (!g.host) g.syncDyn = 0;
+                // (armplayLinkNextRaceIntro, linkNextRaceIntro, 2026-12-26 20:13, user: "when I continue the next race, none of them play the next race's video":
+                // only the host went through the intro; the guests went straight from the results to the race. The host now sends the
+                // intro as at a cup's first race, so every phone plays it)
+                if (g.host) g.nextIntroToSend = true;
                 return;
             }
             if (Memory::TryRead32(kRaceManagerPtr, race) && race != 0 && Memory::TryRead32(race + kRaceDynamicRandom, dyn) && dyn != 0 && dyn != g.syncDyn) {
@@ -1850,6 +1882,16 @@ void OnInputFrame(CpuContext* ctx) {
                 if (Memory::Read8(menu + 5) == 1 && Memory::Read8(menu + 6) == 1 && mode >= 0 && mode <= 1) HostGuestsIntoPlayers(ctx, cfg, menu, "course intro chosen");
                 static auto introSentAt = Clock::time_point{};
                 if (!g.introPending && now - introSentAt > std::chrono::seconds(5)) { introSentAt = now; SendIntro(cfg, next); }
+            }
+            if (g.nextIntroToSend) {          // (linkNextRaceIntro) the next race's intro, once it is on
+                const uint32_t current = CurrentSection();
+                if (current >= 0x19 && current <= 0x1D && Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0) {
+                    g.nextIntroToSend = false;
+                    LogShared("the next race's course intro goes to the other phones too (section %02x)", current);
+                    SendIntro(cfg, current);
+                } else if (InRaceSectionId(current)) {
+                    g.nextIntroToSend = false;          // (skipped already: the race itself meets as usual)
+                }
             }
             if (g.introPending) {          // (resent until the guest has it)
                 static auto lastIntro = Clock::time_point{};
