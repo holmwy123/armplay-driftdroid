@@ -20,6 +20,7 @@
 
 #include <array>
 #include <cstdint>
+#include <cstdio>
 
 namespace {
 
@@ -57,12 +58,40 @@ bool Bucket(uint32_t count, Element element, Ranked& byRank) {
     return !fits;
 }
 
+// (armplayBigRacesAiRankWatch) diagnostic: logs (up to 30 lines) when the CPU count changes and when an element's AI or
+// by-rank word stops looking like an AI (the 100-racer PC run crashed at the finish on a stray float write through one).
+int g_checkLines = 0;
+uint32_t g_lastCount = 0;
+bool LooksLikeAi(uint32_t a) {
+    if (!Memory::IsObjectRam(a)) return false;
+    const uint32_t vt = Memory::Read32(a);
+    return vt >= 0x80000000u && vt < 0x81800000u;
+}
+void Check(const ArrayOverflow::ArrayClass& c, uint32_t self, uint32_t count) {
+    if (g_checkLines >= 30) return;
+    if (count != g_lastCount) {
+        ++g_checkLines;
+        std::fprintf(stderr, "[airank-watch] rank manager 0x%08X CPU count %u -> %u, real count %u\n", self, g_lastCount, count,
+                     Memory::Read32(self + kRankRealCount));
+        g_lastCount = count;
+    }
+    for (uint32_t i = 0; i < count && i < ArrayOverflow::kMaxPlayers && g_checkLines < 30; ++i) {
+        const uint32_t e = RankElement(c, self, i);
+        const uint32_t ai = Memory::Read32(e), by = Memory::Read32(e + 4);
+        if (!LooksLikeAi(ai) || (by != 0 && !LooksLikeAi(by))) {
+            ++g_checkLines;
+            std::fprintf(stderr, "[airank-watch] element %u at 0x%08X: ai 0x%08X by-rank 0x%08X (count %u)\n", i, e, ai, by, count);
+        }
+    }
+}
+
 } // namespace
 
 extern "C" void AIRankManager_RerankCpus_80742584(CpuContext* ctx) {
     const uint32_t self = ctx->gpr[3];
     const uint32_t count = Memory::Read32(self + kRankCpuCount);
     const ArrayOverflow::ArrayClass& c = ArrayOverflow::Class(kAiRankClass);
+    Check(c, self, count);
     Ranked byRank{};
     if (static_cast<int32_t>(count) <= 0 ||
         !Bucket(count, [&](uint32_t i) { return RankElement(c, self, i); }, byRank)) {
