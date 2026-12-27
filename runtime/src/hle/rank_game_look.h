@@ -9,4 +9,6 @@ namespace RankGameLook {
 bool Ready();
 // 180x128 RGBA (straight alpha) for `place` of `racers`; empty when not Ready.
 std::vector<uint8_t> Rgba(uint32_t place, uint32_t racers);
+// The same at the game's full size, as wide as the place needs (`width` px, 128 high): for a wider picture box
+std::vector<uint8_t> RgbaWide(uint32_t place, uint32_t racers, int& width);
 }

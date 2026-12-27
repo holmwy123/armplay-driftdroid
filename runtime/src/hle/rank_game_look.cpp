@@ -420,6 +420,38 @@ bool Ready() {
     return g_state == 1;
 }
 
+// The composed place at the game's own size, as wide as it needs (`width`), 128 high (for a wider picture box: armplayBigRacesRankWide)
+std::vector<uint8_t> RgbaWide(uint32_t place, uint32_t racers, int& width) {
+    width = 0;
+    if (!Ready() || place == 0) return {};
+    std::vector<uint8_t> canvasPx;
+    int canvasW = 0;
+    {
+        const Rgb colour = TierColour(place, racers);
+        int w = 0;
+        const std::vector<Placed> placed = Layout(place, w);
+        canvasW = w + 8;
+        canvasPx.assign(size_t(canvasW) * kH * 4, 0);
+        for (const Placed& pl : placed) {
+            const Image p = Tint(g_glyph[pl.ch], colour);
+            for (int y = 0; y < kH; ++y) {
+                const int sy = y - pl.dy;
+                if (sy < 0 || sy >= kH) continue;
+                for (int px = 0; px < p.w; ++px) {
+                    const uint8_t* s = p.at(px, sy);
+                    if (!s[3]) continue;
+                    uint8_t* d = &canvasPx[(size_t(y) * canvasW + 4 + pl.x + px) * 4];
+                    const float a = s[3] / 255.f;
+                    for (int k = 0; k < 3; ++k) d[k] = uint8_t(std::lround(s[k] * a + d[k] * (1 - a)));
+                    d[3] = std::max(d[3], s[3]);
+                }
+            }
+        }
+    }
+    width = canvasW;
+    return canvasPx;
+}
+
 std::vector<uint8_t> Rgba(uint32_t place, uint32_t racers) {
     if (!Ready() || place == 0) return {};
     const Rgb colour = TierColour(place, racers);
