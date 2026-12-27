@@ -179,6 +179,24 @@ std::vector<Image> Pieces(const Image& im) {
 
 std::mutex g_mutex;
 int g_state = 0;  // 0 not tried, 1 ready, -1 not available
+
+// A piece's coloured fill, row by row (for spacing by shape, as the game spaces its own: about 5 px between the fills)
+struct Fill {
+    std::vector<int> left, right;  // per row, -1 when the row has none
+    int bottom = 0;
+};
+Fill FillOf(const Image& im) {
+    Fill f;
+    f.left.assign(im.h, -1); f.right.assign(im.h, -1);
+    for (int y = 0; y < im.h; ++y) for (int x = 0; x < im.w; ++x) {
+        const uint8_t* p = im.at(x, y);
+        if (std::max({p[0], p[1], p[2]}) > 110 && p[3] > 30) { if (f.left[y] < 0) f.left[y] = x; f.right[y] = x; f.bottom = std::max(f.bottom, y); }
+    }
+    return f;
+}
+std::map<char, Fill> g_fill;
+int g_baseline = 0;          // the digits' fills all end on this row (the median of the game's own)
+float g_scale2 = 1, g_scale3 = 1;  // one size for every two-digit place and one for every three-digit place (user 2026-12-27: consistent sizes)
 std::map<char, Image> g_glyph;  // '0'..'9'; suffix letters: 't' 'h' (4th), 's' 'T' (1st's s and t), 'n' 'd' (2nd), 'r' 'D' (3rd)
 
 struct Rgb { float r, g, b; };
@@ -236,6 +254,46 @@ Image Tint(const Image& src, Rgb c) {
     return im;
 }
 
+const char* SuffixFor(uint32_t place) {
+    // as English has it: 21st, 22nd, 23rd, but 11th-13th, 111th-113th (the game's own letters from 1st, 2nd, 3rd, 4th)
+    const uint32_t last2 = place % 100, last = place % 10;
+    return (last2 >= 11 && last2 <= 13) ? "th" : last == 1 ? "sT" : last == 2 ? "nd" : last == 3 ? "rD" : "th";
+}
+
+struct Placed { char ch; int x, dy; };
+// Where each character of `place` goes: the digits' fills on one bottom line, each character as close to the one before as the game
+// puts its own (5 px between fills, 4 before the suffix); `width` the whole width, from x = 0
+std::vector<Placed> Layout(uint32_t place, int& width) {
+    std::string text = std::to_string(place);
+    const size_t digits = text.size();
+    text += SuffixFor(place);
+    std::vector<Placed> out;
+    for (size_t k = 0; k < text.size(); ++k) {
+        const char ch = text[k];
+        const int dy = k < digits ? g_baseline - g_fill[ch].bottom : 0;
+        int x = 0;
+        if (k > 0) {
+            const Placed& prev = out.back();
+            const Fill& a = g_fill[prev.ch];
+            const Fill& b = g_fill[ch];
+            const int want = k == digits ? 4 : 5;
+            int need = INT32_MIN;
+            for (int y = 0; y < kH; ++y) {
+                const int ya = y - prev.dy, yb = y - dy;
+                if (ya < 0 || ya >= kH || yb < 0 || yb >= kH || a.right[ya] < 0 || b.left[yb] < 0) continue;
+                need = std::max(need, prev.x + a.right[ya] + want - b.left[yb]);
+            }
+            x = need == INT32_MIN ? prev.x + g_glyph[prev.ch].w : need;
+        }
+        out.push_back({ch, x, dy});
+    }
+    int lo = 0, hi = 0;
+    for (const Placed& p : out) { lo = std::min(lo, p.x); hi = std::max(hi, p.x + g_glyph[p.ch].w); }
+    for (Placed& p : out) p.x -= lo;
+    width = hi - lo;
+    return out;
+}
+
 bool LoadLocked() {
     static const char* const kLangs[] = {"U", "E", "M", "Q", "F", "G", "I", "S", "J", "K", "D", "P", "R"};
     std::vector<uint8_t> raw, archive;
@@ -276,7 +334,18 @@ bool LoadLocked() {
     g_glyph['d'] = pieces[2][2];
     g_glyph['r'] = pieces[3][1];
     g_glyph['D'] = pieces[3][2];
-    RT_LOGF("rank-look", "position icons past 12th are put together from the game's own pictures (%s)\n", used.c_str());
+    for (const auto& [ch, im] : g_glyph) g_fill[ch] = FillOf(im);
+    std::vector<int> bottoms;
+    for (char ch = '0'; ch <= '9'; ++ch) bottoms.push_back(g_fill[ch].bottom);
+    std::sort(bottoms.begin(), bottoms.end());
+    g_baseline = bottoms[bottoms.size() / 2];
+    int widest2 = 1, widest3 = 1, w = 0;
+    for (uint32_t n = 13; n <= 99; ++n) { Layout(n, w); widest2 = std::max(widest2, w); }
+    for (uint32_t n = 100; n <= 255; ++n) { Layout(n, w); widest3 = std::max(widest3, w); }
+    g_scale2 = std::min(1.0f, float(kW - 6) / float(widest2));
+    g_scale3 = std::min(1.0f, float(kW - 6) / float(widest3));
+    RT_LOGF("rank-look", "position icons past 12th are put together from the game's own pictures (%s); two-digit places at %.0f%%, three-digit at %.0f%% of the game's size\n",
+            used.c_str(), g_scale2 * 100, g_scale3 * 100);
     return true;
 }
 
@@ -293,38 +362,32 @@ bool Ready() {
 std::vector<uint8_t> Rgba(uint32_t place, uint32_t racers) {
     if (!Ready() || place == 0) return {};
     const Rgb colour = TierColour(place, racers);
-    const std::string digits = std::to_string(place);
-    std::vector<Image> parts;
-    std::vector<int> overlap;
-    for (char ch : digits) { parts.push_back(Tint(g_glyph[ch], colour)); overlap.push_back(12); }          // (the game's 10th: the 0 sits 12 px into the 1)
-    overlap.back() = 22;          // (and the suffix tucks 22 px under the last digit)
-    // the suffix as English has it: 21st, 22nd, 23rd, but 11th-13th, 111th-113th (the game's own letters from 1st, 2nd, 3rd, 4th)
-    const uint32_t last2 = place % 100, last = place % 10;
-    const char* suffix = (last2 >= 11 && last2 <= 13) ? "th" : last == 1 ? "sT" : last == 2 ? "nd" : last == 3 ? "rD" : "th";
-    parts.push_back(Tint(g_glyph[suffix[0]], colour)); overlap.push_back(3);
-    parts.push_back(Tint(g_glyph[suffix[1]], colour)); overlap.push_back(0);
-    int width = 8;
-    for (size_t i = 0; i < parts.size(); ++i) width += parts[i].w - overlap[i];
+    int width = 0;
+    const std::vector<Placed> placed = Layout(place, width);
     Image canvas;
-    canvas.w = std::max(width, 1); canvas.h = kH;
+    canvas.w = width + 8; canvas.h = kH;
     canvas.px.assign(size_t(canvas.w) * kH * 4, 0);
-    int x = 4;
-    for (size_t i = 0; i < parts.size(); ++i) {
-        const Image& p = parts[i];
-        for (int y = 0; y < kH; ++y) for (int px = 0; px < p.w && x + px < canvas.w; ++px) {
-            const uint8_t* s = p.at(px, y);
-            if (!s[3]) continue;
-            uint8_t* d = canvas.at(x + px, y);
-            const float a = s[3] / 255.f;
-            for (int k = 0; k < 3; ++k) d[k] = uint8_t(std::lround(s[k] * a + d[k] * (1 - a)));
-            d[3] = std::max(d[3], s[3]);
+    for (const Placed& pl : placed) {          // later characters over earlier ones, as in the game's own 10th-12th
+        const Image p = Tint(g_glyph[pl.ch], colour);
+        for (int y = 0; y < kH; ++y) {
+            const int sy = y - pl.dy;
+            if (sy < 0 || sy >= kH) continue;
+            for (int px = 0; px < p.w; ++px) {
+                const uint8_t* s = p.at(px, sy);
+                if (!s[3]) continue;
+                uint8_t* d = canvas.at(4 + pl.x + px, y);
+                const float a = s[3] / 255.f;
+                for (int k = 0; k < 3; ++k) d[k] = uint8_t(std::lround(s[k] * a + d[k] * (1 - a)));
+                d[3] = std::max(d[3], s[3]);
+            }
         }
-        x += p.w - overlap[i];
     }
-    // into the game's 180x128: centred; when wider, shrunk evenly in both directions and kept on the bottom line (user 2026-12-27:
-    // narrowing only the width made the digits thinner than the game's own)
+    const size_t digitCount = std::to_string(place).size();
+    const float size = std::min(digitCount <= 2 ? g_scale2 : g_scale3, float(kW) / float(canvas.w));
+    // into the game's 180x128: centred, on the bottom line, at the size for its number of digits (evenly in both directions: narrowing
+    // only the width made the digits thinner than the game's own)
     std::vector<uint8_t> out(size_t(kW) * kH * 4, 0);
-    const float scale = canvas.w <= kW ? 1.0f : float(canvas.w) / kW;          // source pixels per output pixel
+    const float scale = 1.0f / size;          // source pixels per output pixel: one size for all two-digit places, one for three
     const int outW = int(std::lround(canvas.w / scale)), outH = int(std::lround(kH / scale));
     const int offX = (kW - outW) / 2, offY = kH - outH;
     for (int oy = 0; oy < outH; ++oy) for (int ox = 0; ox < outW; ++ox) {
