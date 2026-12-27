@@ -1,4 +1,7 @@
 #if defined(__SWITCH__)
+#include "boot_race.h"          // (armplayBigRacesBoot)
+#include "local_vs.h"
+#include <sstream>
 #include "switch_bundled_files.h"
 #include "switch_launcher.h"
 namespace GuestFlat {
@@ -2718,6 +2721,17 @@ int RuntimeMain(int argc, char** argv) {
         // dies on the first call into the module. A no-op when the profile is already active.
         RecompMod::ActivateProfile(RuntimeProduct::IsRetroRewind() ? "retro_rewind" : "base");
         RuntimeConfigFile::LogLoadedConfig();
+        // (armplayBigRacesBoot, from MKW100) big races: MKW100's boot-race options from ARMPLAY_BIG_ARGS (e.g. "--race-cpu
+        // --race-players=100", the PC test), then the racer count the game is started for
+        {
+            if (const char* big = std::getenv("ARMPLAY_BIG_ARGS")) {
+                std::istringstream words(big);
+                std::string word;
+                while (words >> word)
+                    if (!BootRace::ParseArgument(word)) RT_LOG(RT_TAG_RUNTIME) << "ARMPLAY_BIG_ARGS: unknown option " << word << std::endl;
+            }
+            LocalVs::PlanStart(BootRace::Players());
+        }
         SystemBridge::Initialize();
         TranslatedFunctionRegistry::Finalize();
 

@@ -1,3 +1,5 @@
+#include "guest_abi/array_overflow.h"          // (armplayBigRacesMemory)
+#include "guest_abi/player_slots.h"
 #include "memory.h"
 
 #include <algorithm>
@@ -542,6 +544,17 @@ Memory::Config Memory::Config::WiiDefaults() {
         .baseAddress = 0x81800000,
         .sizeBytes = 0x200000,
     });
+
+    // (armplayBigRacesMemory, from MKW100) racers past 12: the objadd tables, the overflow player slots, the native tables and the
+    // per-class shadow windows (guest_abi/player_slots.h, guest_abi/array_overflow.h)
+    config.regions.push_back(RegionConfig{.name = "MKW100_OBJECT_SHADOW", .baseAddress = ArrayOverflow::kObjectShadowBase,
+                                          .sizeBytes = ArrayOverflow::kObjectShadowSize});
+    config.regions.push_back(RegionConfig{.name = "MKW100_PLAYER_OVERFLOW", .baseAddress = PlayerSlots::kOverflowBase,
+                                          .sizeBytes = PlayerSlots::kOverflowSize});
+    config.regions.push_back(RegionConfig{.name = "MKW100_NATIVE_TABLES", .baseAddress = ArrayOverflow::kNativeTables,
+                                          .sizeBytes = ArrayOverflow::kNativeTablesSize});
+    config.regions.push_back(RegionConfig{.name = "MKW100_ARRAY_SHADOW", .baseAddress = ArrayOverflow::kShadowBase,
+                                          .sizeBytes = ArrayOverflow::kShadowSize});
 
     // Locked cache (THP decoder fast RAM) is really 16KB at 0xE0000000, but a sub-page mapping can
     // never enter the coarse 1MiB bias tables, forcing every THP load/store through the checked

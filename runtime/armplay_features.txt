@@ -210,3 +210,6 @@ armplayTestAutopilotRoute
 armplayTestSkipToFinish
 armplayBigRacesSites
 armplayBigRacesWrappers
+armplayBigRacesMemory
+armplayBigRacesBoot
+armplayBigRacesCore
