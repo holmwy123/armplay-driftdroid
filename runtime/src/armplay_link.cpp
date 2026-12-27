@@ -1507,7 +1507,7 @@ bool IsHost() { return Active() && g.host; }
 int Me() { return g.me; }
 
 // (armplayTestAutopilotRoute) the kart of player Me() (player 1 when there is no link); the route from CourseMap (PAL *0x809BD6E8):
-// +0x0C the ENPT accessor: +0 the entries (pointers), +4 their count (u16); each entry +0 -> the raw point: x y z, then its width
+// +0x08 the ENPT accessor (KMP section order: the file 0, KTPT 4, ENPT 8, ENPH 0x0C; the first try read +0x0C and got the 6 paths): +0 the entries (pointers), +4 their count (u16); each entry +0 -> the raw point: x y z, then its width
 bool OwnKartPos(float out[3]) {
     uint32_t at = 0;
     if (!KartPos(static_cast<uint32_t>(g.me > 0 ? g.me : 0), at)) return false;
@@ -1517,7 +1517,7 @@ bool OwnKartPos(float out[3]) {
 
 int CourseRoute(float* xyz, int maxPoints) {
     uint32_t map = 0, acc = 0, entries = 0;
-    if (!Memory::TryRead32(MKW_GADDR(809BD6E8), map) || map == 0 || !Memory::TryRead32(map + 0x0C, acc) || acc == 0) return 0;
+    if (!Memory::TryRead32(MKW_GADDR(809BD6E8), map) || map == 0 || !Memory::TryRead32(map + 0x08, acc) || acc == 0) return 0;
     if (!Memory::TryRead32(acc, entries) || entries == 0 || !Memory::Contains(acc + 4, 2)) return 0;
     const int count = std::min<int>(Memory::Read16(acc + 4), maxPoints);
     int got = 0;
@@ -1527,7 +1527,7 @@ int CourseRoute(float* xyz, int maxPoints) {
         for (int k = 0; k < 3; ++k) {
             const uint32_t v = Memory::Read32(raw + 4u * k);
             float f; std::memcpy(&f, &v, 4);
-            if (!std::isfinite(f) || std::fabs(f) > 1.0e6f) return 0;
+            if ((v & 0x7F800000u) == 0x7F800000u || std::fabs(f) > 1.0e6f) return 0;          // (bits: fast-math builds drop isfinite)
             xyz[3 * got + k] = f;
         }
         ++got;

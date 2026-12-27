@@ -291,6 +291,7 @@ static void ArmPlayTestAutopilot(PADStatus* statuses)
         }
         const double t = tick / 60.0 + seed * 1.7;
         const double wobble = 0.15 * std::sin(t * (0.6 + 0.13 * seed));
+        if (!(steer > -10.0 && steer < 10.0)) steered = false;          // (a NaN fails both)
         const double x = steered ? steer + wobble : 0.55 * std::sin(t * (0.6 + 0.13 * seed)) + 0.35 * std::sin(t * 2.3 + seed);
         p.stickX = static_cast<s8>(std::clamp(x * 110.0, -110.0, 110.0));
         if ((tick + static_cast<uint32_t>(seed) * 97u) % 400u < 8u) p.button |= PAD_TRIGGER_L;          // (an item)
