@@ -209,3 +209,4 @@ armplayPcSwitchNet
 armplayTestAutopilotRoute
 armplayTestSkipToFinish
 armplayBigRacesSites
+armplayBigRacesWrappers

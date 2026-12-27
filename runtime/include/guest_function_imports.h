@@ -19,3 +19,7 @@ Entry BaseTranslation(uint32_t address);
         static const ::GuestFunctions::Entry entry = ::GuestFunctions::BaseTranslation(MKW_GADDR(pal)); \
         return entry;                                                                              \
     }())
+
+// (armplayBigRacesWrappers, from MKW100) what a REGISTER_NATIVE_WRAPPER_AS native calls through to: the game's own translation
+// (no mod overlays in big races)
+#define MKW_GUEST_NEXT(pal) MKW_GUEST_FUNC(pal)
