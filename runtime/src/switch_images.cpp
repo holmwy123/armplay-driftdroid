@@ -1,3 +1,5 @@
+// ArmPlay (armplayPcSwitchNet): only the Switch launcher uses this, so a Windows build (the PC test version) leaves it out.
+#if !defined(_WIN32)
 #include "switch_images.h"
 
 #include <aurora/imgui.h>
@@ -272,3 +274,4 @@ void Stop() {
 }
 
 }  // namespace SwitchImages
+#endif  // !_WIN32 (armplayPcSwitchNet)
