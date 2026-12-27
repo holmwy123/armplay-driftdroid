@@ -486,28 +486,47 @@ std::vector<uint8_t> Rgba(uint32_t place, uint32_t racers, bool showRacers) {
 
 std::vector<uint8_t> Tpl(uint32_t place, uint32_t racers, bool showRacers) {
     namespace rc = rank_compose;
-    const std::vector<uint8_t> px = Rgba(place, racers, showRacers);
+    std::vector<uint8_t> px;
+    int width = rc::kW;
+#ifndef RANK_COMPOSE_TEST
+    // (armplayBigRacesRankWide) the game's own look at its full size, as wide as the place needs: the HUD draws its box that much wider
+    // (dynamic_aspect.cpp, rank_icons.cpp); padded to whole 4x4 blocks, at most kMaxWide
+    if (!showRacers && RankGameLook::Ready()) {
+        int w = 0;
+        std::vector<uint8_t> wide = RankGameLook::RgbaWide(place, racers, w);
+        if (!wide.empty() && w > rc::kW && (w + 3) / 4 * 4 <= kMaxWide) {
+            width = (w + 3) / 4 * 4;
+            px.assign(size_t(width) * rc::kH * 4, 0);
+            for (int y = 0; y < rc::kH; ++y) std::copy_n(&wide[size_t(y) * w * 4], size_t(w) * 4, &px[size_t(y) * width * 4]);
+        } else if (!wide.empty() && w <= rc::kW) {          // (narrower than the box: centred in it, at full size)
+            px.assign(size_t(rc::kW) * rc::kH * 4, 0);
+            const int off = (rc::kW - w) / 2;
+            for (int y = 0; y < rc::kH; ++y) std::copy_n(&wide[size_t(y) * w * 4], size_t(w) * 4, &px[(size_t(y) * rc::kW + off) * 4]);
+        }
+    }
+#endif
+    if (px.empty()) px = Rgba(place, racers, showRacers);
     if (px.empty()) return {};
     // The game's header layout, image data at 0x40 in 4x4 blocks.
-    std::vector<uint8_t> tpl(0x40 + size_t(rc::kW) * rc::kH * 2, 0);
+    std::vector<uint8_t> tpl(0x40 + size_t(width) * rc::kH * 2, 0);
     rc::Put32(tpl, 0x00, 0x0020AF30);
     rc::Put32(tpl, 0x04, 1);
     rc::Put32(tpl, 0x08, 0x0C);
     rc::Put32(tpl, 0x0C, 0x14);
     tpl[0x14] = uint8_t(rc::kH >> 8); tpl[0x15] = uint8_t(rc::kH);
-    tpl[0x16] = uint8_t(rc::kW >> 8); tpl[0x17] = uint8_t(rc::kW);
+    tpl[0x16] = uint8_t(width >> 8); tpl[0x17] = uint8_t(width);
     rc::Put32(tpl, 0x18, 5);
     rc::Put32(tpl, 0x1C, 0x40);
     rc::Put32(tpl, 0x28, 1);
     rc::Put32(tpl, 0x2C, 1);
     size_t at = 0x40;
     for (int by = 0; by < rc::kH; by += 4)
-        for (int bx = 0; bx < rc::kW; bx += 4)
+        for (int bx = 0; bx < width; bx += 4)
             for (int y = by; y < by + 4; ++y)
                 for (int x = bx; x < bx + 4; ++x) {
                     uint16_t v = 0;
-                    if (x < rc::kW && y < rc::kH) {
-                        const uint8_t* p = &px[(size_t(y) * rc::kW + x) * 4];
+                    if (x < width && y < rc::kH) {
+                        const uint8_t* p = &px[(size_t(y) * width + x) * 4];
                         v = rc::Rgb5a3(p[0], p[1], p[2], p[3]);
                     }
                     tpl[at++] = uint8_t(v >> 8);

@@ -225,3 +225,4 @@ armplayBigRacesAiRankWatch
 armplayBigRacesRankGlyphs
 armplayBigRacesHwWatch
 armplayBigRacesRankLook
+armplayBigRacesRankWide

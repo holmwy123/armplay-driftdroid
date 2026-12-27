@@ -1284,6 +1284,12 @@ static void ArmPlayRrTitleSides(uint32_t pic, uint32_t drawInfo, uint32_t basePt
 }
 
 
+// (armplayBigRacesRankWide, 2026-12-27) a picture whose texture is wider than its box: hle/rank_icons.cpp's position icons for 13th
+// and up, at the game's full size (user: "make custom size boxes for them so they stay the same size as the original ones"). Given
+// the bound texture's data address, how many times its box's width it is to be drawn (1 for every other picture). Set by rank_icons.
+float (*g_armplayPictureWide)(uint32_t textureData) = nullptr;
+extern "C" uint32_t ArmPlayBoundTexData(uint32_t tid);  // hle/gx/gx_texture.cpp
+
 extern "C" void Picture_DrawSelf_HLE_8007b220(CpuContext* ctx)
 {
     const uint32_t pic = ctx->gpr[3];
@@ -1366,7 +1372,21 @@ extern "C" void Picture_DrawSelf_HLE_8007b220(CpuContext* ctx)
         }
         Memory::WriteFloat32(basePt, widen.savedX);
     } else {
-        drawQuad();
+        // (armplayBigRacesRankWide) a wide position icon: the box drawn that many times wider, its left edge where the game has it; a
+        // scaled pane of the same layout (the icon's glow, 3x) keeps its centre on the icon's: x moves by w(r-1)/2 in the layout,
+        // that over its own scale here
+        const float wide = g_armplayPictureWide ? g_armplayPictureWide(ArmPlayBoundTexData(0)) : 1.0f;
+        if (wide > 1.001f && wide < 4.0f) {
+            const float w = Memory::ReadFloat32(pic + 0x4C), x = Memory::ReadFloat32(basePt);
+            const float scale = std::max(Memory::ReadFloat32(pic + 0x44), 0.01f);
+            Memory::WriteFloat32(pic + 0x4C, w * wide);
+            Memory::WriteFloat32(basePt, x + w / 2 - w * wide / 2 + w * (wide - 1) / (2 * scale));
+            drawQuad();
+            Memory::WriteFloat32(basePt, x);
+            Memory::WriteFloat32(pic + 0x4C, w);
+        } else {
+            drawQuad();
+        }
     }
 
     if (lifted) ArmPlayAwardScissorLift(false);

@@ -16,6 +16,9 @@ bool Loaded();
 // says how far up the field the place is (PaletteFor). With `showRacers` the place is drawn smaller,
 // with "/<racers>" under it.
 std::vector<uint8_t> Rgba(uint32_t place, uint32_t racers, bool showRacers = false);
+// (armplayBigRacesRankWide) Tpl may be wider than 180 (the game's own look at full size, up to kMaxWide): the HUD's box is drawn that
+// much wider (rank_icons.cpp, dynamic_aspect.cpp)
+constexpr int kMaxWide = 296;
 std::vector<uint8_t> Tpl(uint32_t place, uint32_t racers, bool showRacers = false);
 
 } // namespace RankCompose

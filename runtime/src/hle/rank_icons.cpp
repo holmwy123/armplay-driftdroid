@@ -45,7 +45,7 @@ namespace {
 
 constexpr uint32_t kFirstPlace = 13;
 constexpr uint32_t kLastPlace = PlayerSlots::kMaxPlayers;
-constexpr uint32_t kMaxTplBytes = 0xB440;  // a 180x128 RGB5A3 TPL is 0xB440 bytes (64x64 RGBA8: 0x4040)
+constexpr uint32_t kMaxTplBytes = 0x40 + RankCompose::kMaxWide * 128 * 2;  // a 180x128 RGB5A3 TPL is 0xB440 bytes; the game's look at full size is up to kMaxWide wide (armplayBigRacesRankWide)
 const uint32_t kIconRkSystem = ::GuestRegion::Translate(0x802A4080u);
 constexpr uint32_t kIconSceneManager = 0x54;    // EGG::SceneManager*: current scene at +0xC
 constexpr uint32_t kIconStructsDebug = 0xC90;   // GameScene: EGG::ExpHeap* (MEM2; see race_heap.cpp)
@@ -64,8 +64,17 @@ constexpr uint32_t IconId(uint32_t place, uint32_t racers, bool showRacers) {
 constexpr uint32_t IdPlace(uint32_t icon) { return icon & kIdMask; }
 constexpr uint32_t IdRacers(uint32_t icon) { return icon >> kIdBits & kIdMask; }
 constexpr bool IdShowRacers(uint32_t icon) { return (icon >> (2 * kIdBits) & 1) != 0; }
-struct IconSlot { uint32_t tpl = 0, icon = 0; std::chrono::steady_clock::time_point shown{}; };
+struct IconSlot { uint32_t tpl = 0, icon = 0; std::chrono::steady_clock::time_point shown{}; float wide = 1.0f; };
 std::array<IconSlot, kSlots> g_slots{};
+
+// (armplayBigRacesRankWide) how many times the game's box width a slot's picture is drawn, by its texture data's main-RAM address (any
+// view of it): dynamic_aspect.cpp's Picture_DrawSelf asks for every picture it draws
+float WideFor(uint32_t textureData) {
+    if (textureData == 0) return 1.0f;
+    for (const IconSlot& s : g_slots)
+        if (s.tpl != 0 && s.wide > 1.0f && ((s.tpl + 0x40) & 0x1FFFFFFFu) == (textureData & 0x1FFFFFFFu)) return s.wide;
+    return 1.0f;
+}
 MKW_SAVE_STATE(g_slots);
 
 // Composed places (rank_compose.cpp), filled by the worker thread.
@@ -217,11 +226,18 @@ uint32_t GuestCopy(CpuContext* ctx, uint32_t icon, const std::array<uint32_t, 4>
     Memory::Write32(header + 8, tpl + Memory::Read32(header + 8));
     Memory::Write8(header + 0x23, 1);
     GxGuestWrite::NotifyWrite(tpl, uint32_t(bytes.size()));  // a reused buffer: re-read the texture
+    pick->wide = float((uint32_t(bytes[0x16]) << 8) | bytes[0x17]) / 180.0f;          // (armplayBigRacesRankWide) its width over the game's 180
     pick->icon = icon;
     pick->shown = now;
     return tpl;
 }
 
+} // namespace
+
+// (armplayBigRacesRankWide) tells the picture drawing which textures are drawn wider
+extern float (*g_armplayPictureWide)(uint32_t textureData);  // dynamic_aspect.cpp
+namespace {
+const bool g_wideHooked = [] { g_armplayPictureWide = &WideFor; return true; }();
 } // namespace
 
 namespace RankIcons {
