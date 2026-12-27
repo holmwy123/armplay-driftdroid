@@ -27,7 +27,7 @@
 0x80732E54  2  step  8  0x0  # ai_rank pointer from object+0x0, element 0 at +0x0  # PAL 0x80742D20
 0x80732E94  2  step  8  0x0  # ai_rank pointer from object+0x0, element 0 at +0x0  # PAL 0x80742D60
 0x80732ED4  2  step  8  0x0  # ai_rank pointer from object+0x0, element 0 at +0x0  # PAL 0x80742DA0
-0x80743094  2  step  8  0x0  # ai_rank pointer from object+0x0, element 0 at +0x0  # PAL 0x80743094
+0x807331C8  2  step  8  0x0  # ai_rank pointer from object+0x0, element 0 at +0x0  # PAL 0x80743094
 0x80733428  2  step  8  0x0  # ai_rank pointer from object+0x0, element 0 at +0x0  # PAL 0x807432F4
 0x807334E0  2  step  8  0x0  # ai_rank pointer from object+0x0, element 0 at +0x0  # PAL 0x807433AC
 0x8072ED2C  3  scale  4  0x0  # ai_sub88 0x4  # PAL 0x8073C354
@@ -3527,7 +3527,7 @@
 0x806A7620  0  scratch  0  0x0  # 809C3BDC 806AB8A0 Effects::Player::TriggerPochaEffect  # PAL 0x806ABAA8
 0x806A8028  0  scratch  0  0x0  # 809C2F44 806AC400 0x806ac400  # PAL 0x806AC4B0
 0x806B8470  0  scratch  0  0x0  # 809C2F44 806BC87C Objects::CowBase::vf_0xf0  # PAL 0x806BC8F8
-0x806BCC58  0  scratch  0  0x0  # 809C2F44 806BCBA4 0x806bcba4  # PAL 0x806BCC58
+0x806B87D0  0  scratch  0  0x0  # 809C2F44 806BCBA4 0x806bcba4  # PAL 0x806BCC58
 0x806E4158  0  scratch  0  0x0  # 809C2F44 806C1E90 Objects::FireSnake::vf_0x114  # PAL 0x806C1F70
 0x806E4510  0  scratch  0  0x0  # 809C2F44 806C2254 Objects::FireSnake::vf_0x124  # PAL 0x806C2328
 0x806E54F8  0  scratch  0  0x0  # 809C2F44 806C31F0 Objects::FireSnake_v::OnCycleStart2  # PAL 0x806C3310
