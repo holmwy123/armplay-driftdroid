@@ -32,12 +32,26 @@
 
 #include <dolphin/pad.h>
 
+#if defined(_WIN32)
+// (armplayLinkWindows, 2026-12-26: the PC test version, three copies racing on one laptop) Winsock in place of the POSIX sockets
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+static inline int ArmLinkCloseSocket(int s) { return ::closesocket(static_cast<SOCKET>(s)); }
+#else
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <poll.h>
+static inline int ArmLinkCloseSocket(int s) { return ::close(s); }
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -314,7 +328,7 @@ void SendRaw(const void* data, size_t len, int to = -1, int except = -1) {
     if (!g.host) {
         if (!g.havePeer.load()) return;
         sockaddr_in a; { std::lock_guard<std::mutex> lock(g.mutex); a = g.peer; }
-        ::sendto(g.sock, data, len, 0, reinterpret_cast<const sockaddr*>(&a), sizeof(a));
+        ::sendto(g.sock, static_cast<const char*>(data), static_cast<int>(len), 0, reinterpret_cast<const sockaddr*>(&a), sizeof(a));
         return;
     }
     sockaddr_in list[kMaxPhones]; int n = 0;
@@ -325,7 +339,7 @@ void SendRaw(const void* data, size_t len, int to = -1, int except = -1) {
             list[n++] = g.addr[s];
         }
     }
-    for (int i = 0; i < n; ++i) ::sendto(g.sock, data, len, 0, reinterpret_cast<const sockaddr*>(&list[i]), sizeof(list[i]));
+    for (int i = 0; i < n; ++i) ::sendto(g.sock, static_cast<const char*>(data), static_cast<int>(len), 0, reinterpret_cast<const sockaddr*>(&list[i]), sizeof(list[i]));
 }
 
 void Send(Type type, uint32_t epoch, const void* body = nullptr, size_t len = 0, int to = -1) {
@@ -373,7 +387,7 @@ void Receive(const uint8_t* data, size_t len, const sockaddr_in& from) {
             uint8_t reply[sizeof(Header) + 5];
             Header r{kMagic, SEAT, 0, 0, g.epoch};
             std::memcpy(reply, &r, sizeof(r)); std::memcpy(reply + sizeof(r), &token, 4); reply[sizeof(r) + 4] = static_cast<uint8_t>(seat);
-            ::sendto(g.sock, reply, sizeof(reply), 0, reinterpret_cast<const sockaddr*>(&from), sizeof(from));
+            ::sendto(g.sock, reinterpret_cast<const char*>(reply), static_cast<int>(sizeof(reply)), 0, reinterpret_cast<const sockaddr*>(&from), sizeof(from));
         } else if (from_ >= 1 && from_ < kMaxPhones && g.seatToken[from_] != 0) {
             g.addr[from_] = from; g.haveAddr[from_] = true;
         } else return;          // (not a guest with a seat)
@@ -498,7 +512,7 @@ void ReceiveLoop() {
     while (true) {
         sockaddr_in from{};
         socklen_t fl = sizeof(from);
-        const ssize_t n = ::recvfrom(g.sock, buf, sizeof(buf), 0, reinterpret_cast<sockaddr*>(&from), &fl);
+        const long n = static_cast<long>(::recvfrom(g.sock, reinterpret_cast<char*>(buf), static_cast<int>(sizeof(buf)), 0, reinterpret_cast<sockaddr*>(&from), &fl));
         if (n > 0) Receive(buf, static_cast<size_t>(n), from);
         else if (n < 0) std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
@@ -527,16 +541,21 @@ void Configure() {
     if (const char* v = std::getenv("ARMPLAY_LINK_DELAY")) { const int d = std::atoi(v); if (d >= 1 && d <= 12) g.delay = static_cast<uint32_t>(d); }
     if (const char* v = std::getenv("ARMPLAY_LINK_BUILD")) { uint32_t h = 2166136261u; for (const char* c = v; *c; ++c) h = (h ^ static_cast<uint8_t>(*c)) * 16777619u; g.build = h; }
     if (const char* v = std::getenv("ARMPLAY_LINK_PICK")) { int c = -1, vh = -1; if (std::sscanf(v, "%d,%d", &c, &vh) == 2 && c >= 0 && vh >= 0) g.pick = (static_cast<uint32_t>(c) << 16) | static_cast<uint32_t>(vh); }
+#if defined(_WIN32)
+    { WSADATA wsa; ::WSAStartup(MAKEWORD(2, 2), &wsa); }
+    g.sock = static_cast<int>(::socket(AF_INET, SOCK_DGRAM, 0));
+#else
     g.sock = ::socket(AF_INET, SOCK_DGRAM, 0);
+#endif
     if (g.sock < 0) { Log("no socket"); return; }
     sockaddr_in me{};
     me.sin_family = AF_INET;
     me.sin_addr.s_addr = htonl(INADDR_ANY);
     me.sin_port = htons(static_cast<uint16_t>(g.host ? g.port : 0));
-    if (::bind(g.sock, reinterpret_cast<sockaddr*>(&me), sizeof(me)) != 0) { Log("bind failed on port %d", g.port); ::close(g.sock); g.sock = -1; return; }
+    if (::bind(g.sock, reinterpret_cast<sockaddr*>(&me), sizeof(me)) != 0) { Log("bind failed on port %d", g.port); ArmLinkCloseSocket(g.sock); g.sock = -1; return; }
     if (!g.host) {
         const char* peer = std::getenv("ARMPLAY_LINK_PEER");
-        if (!peer || ::inet_pton(AF_INET, peer, &g.peer.sin_addr) != 1) { Log("guest without the host's address"); ::close(g.sock); g.sock = -1; return; }
+        if (!peer || ::inet_pton(AF_INET, peer, &g.peer.sin_addr) != 1) { Log("guest without the host's address"); ArmLinkCloseSocket(g.sock); g.sock = -1; return; }
         g.peer.sin_family = AF_INET;
         g.peer.sin_port = htons(static_cast<uint16_t>(g.port));
         g.havePeer = true;

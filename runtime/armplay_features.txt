@@ -201,3 +201,5 @@ armplayLinkDropOut
 armplayLinkStaticRandomFrame
 armplayLinkGuestWaitsForRace
 armplayLinkRandomsEveryFrame
+armplayLinkWindows
+armplayTestAutopilot

@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdint>
 #include <cstdlib>
@@ -221,9 +222,35 @@ void ApplyArmPlayTricks(PADStatus* statuses) {
 
 // This phone's own controllers, read and prepared the ArmPlay way (tilt, triggers as clicks, the R trick). linkKart: in a
 // Link race, the kart this phone's player 1 drives (for the trick's in-the-air check).
+// ArmPlay (armplayTestAutopilot, 2026-12-26: the PC test version, three copies racing each other on one laptop with nobody playing)
+// ARMPLAY_TEST_AUTOPILOT=<number> replaces player 1's controller: in the menus A is tapped every half second (the first choice of
+// every menu: a license, Single Player, Grand Prix, a cup, the next race), in a race A is held and the stick weaves (its pattern
+// from the number, so each copy drives differently), with an item now and then
+static void ArmPlayTestAutopilot(PADStatus* statuses)
+{
+    static const int seed = [] { const char* v = std::getenv("ARMPLAY_TEST_AUTOPILOT"); return v ? std::atoi(v) : -1; }();
+    if (seed < 0) return;
+    static uint32_t tick = 0;
+    ++tick;
+    PADStatus& p = statuses[0];
+    p = PADStatus{};
+    p.err = PAD_ERR_NONE;
+    if (g_playerDriving.load(std::memory_order_relaxed)) {
+        p.button = PAD_BUTTON_A;
+        const double t = tick / 60.0 + seed * 1.7;
+        const double x = 0.55 * std::sin(t * (0.6 + 0.13 * seed)) + 0.35 * std::sin(t * 2.3 + seed);
+        p.stickX = static_cast<s8>(std::clamp(x * 110.0, -110.0, 110.0));
+        if ((tick + static_cast<uint32_t>(seed) * 97u) % 400u < 8u) p.button |= PAD_TRIGGER_L;          // (an item)
+        if ((tick + static_cast<uint32_t>(seed) * 53u) % 300u < 40u) { p.button |= PAD_TRIGGER_R; p.triggerR = 255; }          // (a drift)
+    } else if (tick % 30u < 4u) {
+        p.button = PAD_BUTTON_A;
+    }
+}
+
 static uint32_t ReadLocalPads(PADStatus* statuses, int linkKart = 0)
 {
     uint32_t rumbleMask = PADRead(statuses);
+    ArmPlayTestAutopilot(statuses);
 #if defined(__ANDROID__)
     // Tilt steering also steers a real controller that is player 1 (a Pro Controller with the phone
     // in a clip): MotionSteering.kt's value otherwise only reaches the touch gamepad. As on Switch,
