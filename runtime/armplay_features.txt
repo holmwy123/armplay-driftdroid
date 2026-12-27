@@ -215,3 +215,4 @@ armplayBigRacesBoot
 armplayBigRacesCore
 armplayBigRacesRegions
 armplayBigRacesConfig
+armplayBigRacesStubs

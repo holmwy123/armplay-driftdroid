@@ -1,0 +1,309 @@
+// mkw100: CPU racers in the base game wear character skins from a Retro Rewind or Character
+// Expansion folder, so a big field is not just the same 24 looks over and over.
+//
+// Retro Rewind keeps a race archive per vehicle, character and skin in its Character folder,
+// "<kart>-<char>-<n>.szs" next to the disc's Race/Kart/<kart>-<char>.szs, and maps that folder onto
+// /Race/Kart. Character Expansion is a bigger set in the same layout. Here the chosen folder
+// (VS settings, "CPU character skins"; [local_vs] cpu_skins = "off" / "retro_rewind" /
+// "character_expansion") is added to the disc index under /mkw100/skins/ at DVDInit (dvd.cpp), and
+// ArchiveMgr::LoadKartArchive (0x80540E3C) and its second-array twin (0x80540F90) load a CPU racer's
+// skin instead of the stock archive: both build the path with snprintf (0x80011938, returning to
+// 0x80540EF8 / 0x8054104C) as "Race/Kart/<kart><colour>-<char><detail>", which is rewritten to the
+// skin. Only the full-detail archive without a team colour has skins, so team battles and split
+// screen keep the stock look, and a skinned CPU keeps the full-detail models (kart_lod.cpp).
+//
+// The folders: [paths] skins_retro_rewind / skins_character_expansion (a Character folder, a
+// RetroRewind6 folder or the folder holding it), else the installer's stages next to this one
+// (play-rr, play-rr-cx, or a stage named after them such as play-rr-cx-094). No skin files are shipped. Off by default; the choice applies from the next
+// start, as the disc index is built once. Base game product only: the mods have their own skins.
+//
+// Every racer of a character draws from that character's skins for its vehicle plus the stock
+// look. In a menu series the draw changes every series; a direct-boot race (tests) draws the same
+// way each run. MKW100_TEST_CPU_SKINS=rr / cx / 0 overrides the setting, and so does --race-skins=rr / cx / off for one run
+// (boot_race.cpp, scripts/mkw100/start-race.ps1).
+//
+// Each skin is a file of its own in memory and has only full-detail models, so past 255 racers no more than 255 of them wear
+// one, spread evenly over the field.
+
+#include "guest_abi/guest_region.h"          // (armplayBigRacesRegions: MKW100's PAL addresses, translated)
+#include "hle/base_skins.h"
+
+#include "abi_bridge.h"
+#include "guest_function_imports.h"
+#include "local_vs.h"
+#include "guest_abi/wide_bytes.h"
+#include "memory.h"
+#include "runtime_config.h"
+#include "runtime_log.h"
+#include "runtime_product.h"
+
+#include <imgui.h>
+
+#include <array>
+#include <atomic>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <map>
+#include <mutex>
+#include <random>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <vector>
+
+extern "C" uint32_t MKW100_PlayerSlotOffset(uint32_t index);
+
+namespace BaseSkins {
+namespace {
+
+namespace fs = std::filesystem;
+
+constexpr uint32_t kNameTables = 0x808B3960;              // LoadKartArchive's r29
+constexpr uint32_t kCharacterNames = kNameTables + 304;   // const char*[character]: "mr", "bpc", ...
+constexpr uint32_t kKartNames = kNameTables + 496;        // const char*[kart < 36]: "sdf_kart", ...
+constexpr uint32_t kKarts = 36;
+constexpr uint32_t kCharacters = 24;                      // Miis have no skins
+constexpr uint32_t kNoColour = 2;
+constexpr uint32_t kFullDetail = 0;
+const uint32_t kRacedata = ::GuestRegion::Translate(0x809BD728u);// RaceConfig::spInstance
+constexpr uint32_t kRacerCount = 0x24;
+constexpr uint32_t kPlayerType = 0x38;                    // 1: CPU
+constexpr uint32_t kCpuType = 1;
+const uint32_t kPathReturn = ::GuestRegion::Translate(0x80540EF8u);// snprintf in LoadKartArchive
+const uint32_t kPathReturn2 = ::GuestRegion::Translate(0x8054104Cu);// and in its twin
+constexpr uint32_t kMaxSkin = 100;
+constexpr uint32_t kMostSkinned = 255;
+constexpr const char* kDiscPrefix = "/mkw100/skins/";
+
+enum Source : int { kOff = 0, kRetroRewind = 1, kCharacterExpansion = 2 };
+constexpr std::array<const char*, 3> kKeys{{"off", "retro_rewind", "character_expansion"}};
+constexpr std::array<const char*, 3> kNames{{"Off", "Retro Rewind", "Character Expansion"}};
+constexpr std::array<const char*, 3> kStages{{"", "play-rr", "play-rr-cx"}};
+
+int ParseSource(const std::string& value) {
+    for (int i = 0; i < int(kKeys.size()); ++i) {
+        if (value == kKeys[i]) return i;
+    }
+    return kOff;
+}
+
+int ConfiguredSource() {
+    return ParseSource(RuntimeConfigFile::Get().localVsCpuSkins.value_or("off"));
+}
+
+// The source the disc index was built with: the setting at start, or MKW100_TEST_CPU_SKINS.
+int g_thisRun = -1;  // --race-skins
+int BootSource() {
+    static const int source = [] {
+        if (g_thisRun >= 0) return g_thisRun;
+        if (const char* v = std::getenv("MKW100_TEST_CPU_SKINS")) {
+            const std::string s = v;
+            return s == "rr" ? int(kRetroRewind) : s == "cx" ? int(kCharacterExpansion) : int(kOff);
+        }
+        return ConfiguredSource();
+    }();
+    return source;
+}
+
+std::atomic<int> g_chosen{-1};  // the settings page's choice (BootSource until changed)
+
+// A Character folder: the folder itself, its RetroRewind6/Character or its Character.
+fs::path CharacterFolder(const fs::path& base) {
+    std::error_code ec;
+    for (const fs::path& candidate : {base / "RetroRewind6" / "Character", base / "Character", base}) {
+        if (fs::is_directory(candidate, ec) && candidate.filename() == "Character") return candidate;
+    }
+    return fs::is_directory(base, ec) ? base : fs::path{};
+}
+
+fs::path SourceFolder(int source) {
+    if (source <= kOff || source >= int(kKeys.size())) return {};
+    const auto& config = RuntimeConfigFile::Get();
+    const std::optional<std::string>& configured =
+        source == kRetroRewind ? config.skinsRetroRewind : config.skinsCharacterExpansion;
+    if (configured && !configured->empty()) {
+        return CharacterFolder(RuntimeConfigFile::ResolveRelativeToConfig(*configured));
+    }
+    const auto exe = RuntimeConfigFile::ExecutableDirectory();
+    if (!exe) return {};
+    // The installer's stage next to this one, or one named after it ("play-rr-cx-094").
+    const fs::path stages = exe->parent_path();
+    const auto stageFolder = [](const fs::path& stage) {
+        const fs::path folder = CharacterFolder(stage);
+        return folder.filename() == "Character" ? folder : fs::path{};
+    };
+    fs::path folder = stageFolder(stages / kStages[source]);
+    std::error_code ec;
+    for (const auto& entry : fs::directory_iterator(stages, fs::directory_options::skip_permission_denied, ec)) {
+        if (!folder.empty()) break;
+        const std::string name = entry.path().filename().string();
+        if (name.rfind(std::string(kStages[source]) + "-", 0) == 0) folder = stageFolder(entry.path());
+    }
+    return folder;
+}
+
+// Skins in a folder ("<kart>-<char>-<n>.szs"), counted once per source for the settings page.
+uint32_t CountSkins(int source) {
+    static std::mutex mutex;
+    static std::map<int, uint32_t> counts;
+    std::lock_guard<std::mutex> lock(mutex);
+    const auto found = counts.find(source);
+    if (found != counts.end()) return found->second;
+    uint32_t count = 0;
+    const fs::path folder = SourceFolder(source);
+    std::error_code ec;
+    if (!folder.empty()) {
+        for (const auto& entry : fs::directory_iterator(folder, fs::directory_options::skip_permission_denied, ec)) {
+            if (entry.path().extension() == ".szs") ++count;
+        }
+    }
+    counts[source] = count;
+    return count;
+}
+
+bool g_active = false;  // the disc index has the chosen skins
+
+std::string GuestString(uint32_t address, uint32_t max) {
+    std::string text;
+    if (address < 0x80000000u) return text;
+    for (uint32_t i = 0; i < max; ++i) {
+        const char c = char(Memory::Read8(address + i));
+        if (c == 0) break;
+        text.push_back(c);
+    }
+    return text;
+}
+
+bool IsCpu(uint32_t racer) {
+    const uint32_t racedata = Memory::Read32(kRacedata);
+    return racedata >= 0x80000000u && racer < WideBytes::Read(racedata + kRacerCount) &&
+           Memory::Read32(racedata + MKW100_PlayerSlotOffset(racer) + kPlayerType) == kCpuType;
+}
+
+// The skins of one vehicle and character, by number.
+const std::vector<uint8_t>& SkinsFor(const std::string& kart, const std::string& character) {
+    static std::map<std::string, std::vector<uint8_t>> cache;
+    const std::string key = kart + "-" + character;
+    const auto found = cache.find(key);
+    if (found != cache.end()) return found->second;
+    std::vector<uint8_t>& skins = cache[key];
+    for (uint32_t n = 1; n <= kMaxSkin; ++n) {
+        if (MKW100_DvdPathExists(std::string(kDiscPrefix) + key + "-" + std::to_string(n) + ".szs")) {
+            skins.push_back(uint8_t(n));
+        }
+    }
+    return skins;
+}
+
+uint32_t Hash(uint32_t racer, uint32_t character, uint32_t seed) {
+    uint32_t x = racer * 0x9E3779B1u ^ (character + 1) * 0x85EBCA77u ^ seed * 0xC2B2AE3Du;
+    x ^= x >> 15;
+    x *= 0x2C1B3C6Du;
+    x ^= x >> 12;
+    x *= 0x297A2D39u;
+    x ^= x >> 15;
+    return x;
+}
+
+uint32_t SeriesSeed() {
+    static const uint32_t process = std::random_device{}();
+    const uint32_t series = LocalVs::SeriesId();
+    return series == 0 ? 0 : process ^ (series * 0x27D4EB2Fu);
+}
+
+uint8_t g_pendingSkin = 0;  // the skin the next archive path of this load gets
+
+} // namespace
+} // namespace BaseSkins
+
+std::optional<BaseSkins::DiscFolder> BaseSkins::ChosenDiscFolder() {
+    if (RuntimeProduct::IsRetroRewind()) return std::nullopt;
+    const int source = BootSource();
+    if (source == kOff) return std::nullopt;
+    const fs::path folder = SourceFolder(source);
+    if (folder.empty()) {
+        RT_LOGF("base-skins", "no %s skins folder found; CPU racers keep the stock look\n", kNames[source]);
+        return std::nullopt;
+    }
+    g_active = true;
+    RT_LOGF("base-skins", "CPU racers wear %s skins from %s\n", kNames[source], folder.string().c_str());
+    return DiscFolder{folder, kDiscPrefix};
+}
+
+bool BaseSkins::ParseArgument(std::string_view arg) {
+    constexpr std::string_view kStart = "--race-skins=";
+    if (!arg.starts_with(kStart)) return false;
+    const std::string_view value = arg.substr(kStart.size());
+    if (value != "off" && value != "rr" && value != "cx") throw std::invalid_argument("--race-skins expects off, rr or cx");
+    g_thisRun = value == "rr" ? int(kRetroRewind) : value == "cx" ? int(kCharacterExpansion) : int(kOff);
+    return true;
+}
+
+bool BaseSkins::OnLoadKartArchive(CpuContext* ctx) {
+    g_pendingSkin = 0;
+    if (!g_active || ctx->gpr[7] != kNoColour || ctx->gpr[8] != kFullDetail) return false;
+    const uint32_t racer = ctx->gpr[4], kart = ctx->gpr[5], character = ctx->gpr[6];
+    if (kart >= kKarts || character >= kCharacters || !IsCpu(racer)) return false;
+    if (const uint32_t racers = WideBytes::Read(Memory::Read32(kRacedata) + kRacerCount); racers > kMostSkinned + 1) {
+        const auto before = [&](uint32_t r) { return uint64_t(r) * kMostSkinned / racers; };
+        if (racer == 0 || before(racer) == before(racer - 1)) return false;
+    }
+    const std::string kartName = GuestString(Memory::Read32(kKartNames + kart * 4), 32);
+    const std::string characterName = GuestString(Memory::Read32(kCharacterNames + character * 4), 16);
+    if (kartName.empty() || characterName.empty()) return false;
+    const std::vector<uint8_t>& skins = SkinsFor(kartName, characterName);
+    if (skins.empty()) return false;
+    const uint32_t pick = Hash(racer, character, SeriesSeed()) % uint32_t(skins.size() + 1);  // 0: stock
+    if (pick == 0) return false;
+    g_pendingSkin = skins[pick - 1];
+    return true;
+}
+
+// snprintf(buffer, size, format, ...): the archive path of a skinned racer.
+extern "C" void BaseSkins_Snprintf_80011938(CpuContext* ctx) {
+    const uint32_t from = ctx->lr, buffer = ctx->gpr[3], size = ctx->gpr[4];
+    MKW_GUEST_NEXT(80011938)(ctx);
+    if (BaseSkins::g_pendingSkin == 0 || (from != BaseSkins::kPathReturn && from != BaseSkins::kPathReturn2)) return;
+    const uint8_t skin = BaseSkins::g_pendingSkin;
+    BaseSkins::g_pendingSkin = 0;
+    std::string path = BaseSkins::GuestString(buffer, size);
+    static const std::string kStock = "Race/Kart/";
+    if (path.compare(0, kStock.size(), kStock) != 0) return;
+    std::string name = path.substr(kStock.size()), extension;
+    if (name.size() > 4 && name.compare(name.size() - 4, 4, ".szs") == 0) {
+        extension = ".szs";
+        name.resize(name.size() - 4);
+    }
+    const std::string skinned = std::string(BaseSkins::kDiscPrefix + 1) + name + "-" + std::to_string(skin) + extension;
+    if (skinned.size() + 1 > size) return;
+    for (size_t i = 0; i < skinned.size(); ++i) Memory::Write8(buffer + uint32_t(i), uint8_t(skinned[i]));
+    Memory::Write8(buffer + uint32_t(skinned.size()), 0);
+    ctx->gpr[3] = uint32_t(skinned.size());
+    static uint32_t logged = 0;
+    if (logged++ == 0) RT_LOGF("base-skins", "first skinned CPU: %s -> %s\n", path.c_str(), skinned.c_str());
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80011938, BaseSkins_Snprintf_80011938, "BaseSkins_Snprintf_80011938");
+
+void BaseSkins::DrawSetting() {
+    if (RuntimeProduct::IsRetroRewind()) return;
+    if (g_chosen.load() < 0) g_chosen = BootSource();
+    int choice = g_chosen.load();
+    ImGui::SetNextItemWidth(240);
+    if (ImGui::Combo("CPU character skins (needs restart)", &choice, kNames.data(), int(kNames.size()))) {
+        g_chosen = choice;
+        RuntimeConfigFile::WriteSetting("local_vs", "cpu_skins", RuntimeConfigFile::FormatString(kKeys[choice]));
+    }
+    if (choice == kOff) {
+        ImGui::TextUnformatted("CPUs use the game's 24 looks. Skins come from a Retro Rewind or Character Expansion folder.");
+    } else if (const uint32_t count = CountSkins(choice); count == 0) {
+        ImGui::Text("No %s folder found: set [paths] %s in Config.toml.", kNames[choice],
+                    choice == kRetroRewind ? "skins_retro_rewind" : "skins_character_expansion");
+    } else {
+        ImGui::Text("%u skin archives. CPUs past 12 with a skin keep full-detail models.", count);
+    }
+    if (choice != BootSource()) {
+        ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "Close and start the game again: skins load only at start.");
+    }
+}
