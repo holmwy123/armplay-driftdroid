@@ -13,6 +13,7 @@
 // In a big race the place changes all the time, so the jingle hardly ever stops. With [local_vs] place_sound = false (F10) PlaySound
 // starts neither sound and returns no handle, as it does itself with these two once the race is over (0x807166A0).
 
+#include "guest_abi/guest_region.h"          // (armplayBigRacesRegions: MKW100's PAL addresses, translated)
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
 #include "local_vs.h"
@@ -23,7 +24,7 @@
 namespace {
 
 // Return address of the 0x80717C48 call in Audio::RaceRSARPlayer::PlaySound (place sounds only).
-constexpr uint32_t kPlaceSoundPitchReturn = 0x8071675C;
+const uint32_t kPlaceSoundPitchReturn = ::GuestRegion::Translate(0x8071675Cu);
 constexpr uint32_t kPlaceGainedSound = 229, kPlaceLostSound = 230;
 
 } // namespace

@@ -21,6 +21,7 @@
 // the ClipInfo itself. Up to 255 racers nothing changes; Insert counts the requests it refuses
 // ([clip-info] in the log) at any racer count.
 
+#include "guest_abi/guest_region.h"          // (armplayBigRacesRegions: MKW100's PAL addresses, translated)
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
 #include "guest_abi/player_slots.h"
@@ -41,10 +42,10 @@ constexpr uint32_t kStockCapacity = 0x200;
 constexpr uint32_t kClipInfoSize = 0x24;
 constexpr uint32_t kArrayHeader = 0x10;     // __construct_new_array's header before the elements
 constexpr uint32_t kPerRacer = 12;          // kart (2), pooled items (about 5.5) and room to spare
-constexpr uint32_t kOperatorNewArray = 0x80229DF0;
-constexpr uint32_t kConstructNewArray = 0x80020E34;
-constexpr uint32_t kClipInfoCtor = 0x80787BD8;
-constexpr uint32_t kClipInfoDtor = 0x80787BE4;
+const uint32_t kOperatorNewArray = ::GuestRegion::Translate(0x80229DF0u);
+const uint32_t kConstructNewArray = ::GuestRegion::Translate(0x80020E34u);
+const uint32_t kClipInfoCtor = ::GuestRegion::Translate(0x80787BD8u);
+const uint32_t kClipInfoDtor = ::GuestRegion::Translate(0x80787BE4u);
 constexpr uint32_t kRacerCount = 0x20 + 0x4;  // Racedata: race scenario's racer count (u8, wbyte)
 
 std::atomic<uint32_t> g_refused{0};

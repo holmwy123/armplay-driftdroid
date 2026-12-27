@@ -10,6 +10,7 @@
 // block, so a run without room is passed at once. The game's lists stay as they are and the blocks given
 // out are the same ones. Past 255 racers only; up to 255 the game's own search runs.
 
+#include "guest_abi/guest_region.h"          // (armplayBigRacesRegions: MKW100's PAL addresses, translated)
 #include "heap_free_index.h"
 
 #include "abi_bridge.h"
@@ -35,7 +36,7 @@ constexpr uint32_t kMode = 0x12;  // bit 0: the smallest block with room instead
 // belong to it, too few for a block), +4 size, +8 previous, +0xC next.
 constexpr uint32_t kHead = 0x10;
 constexpr uint32_t kFreeSignature = 0x4652;  // "FR"
-constexpr uint32_t kTakeBlock = 0x80198798;  // AllocUsedBlockFromFreeBlock_(lists, free block, data, size, from the end)
+const uint32_t kTakeBlock = ::GuestRegion::Translate(0x80198798u);// AllocUsedBlockFromFreeBlock_(lists, free block, data, size, from the end)
 constexpr size_t kRun = 256;                 // blocks read into a run; it is split at twice that
 
 struct Block { uint32_t head, size; };

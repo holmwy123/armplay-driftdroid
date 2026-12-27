@@ -16,6 +16,7 @@
 // The constructor takes any count (it allocates a split time per lap), so the setting goes to 99.
 // Base game only (see RaceLaps_Wanted).
 
+#include "guest_abi/guest_region.h"          // (armplayBigRacesRegions: MKW100's PAL addresses, translated)
 #include "abi_bridge.h"
 #include "guest_abi/player_slots.h"
 #include "guest_abi/wide_bytes.h"
@@ -31,8 +32,8 @@
 #include <cstdint>
 
 namespace {
-constexpr uint32_t kRaceLapsRacedata = 0x809BD728;
-constexpr uint32_t kRaceLapsRaceinfo = 0x809BD730;     // stage at +0x28: 2 from GO on
+const uint32_t kRaceLapsRacedata = ::GuestRegion::Translate(0x809BD728u);
+const uint32_t kRaceLapsRaceinfo = ::GuestRegion::Translate(0x809BD730u);// stage at +0x28: 2 from GO on
 constexpr uint32_t kRaceLapsScenario = 0x20;           // race scenario in Racedata
 constexpr uint32_t kRaceLapsGameMode = 0xB48 + 0x08;   // 0 GP, 1 VS
 constexpr uint32_t kRaceLapsGameType = 0xB48 + 0x0C;   // 0 a race (5: course intro)
@@ -172,13 +173,13 @@ REGISTER_NATIVE_WRAPPER_AS(0x80534CCC, RaceLaps_80534ccc, "RaceLaps_80534ccc");
 // Called by the one wrapper of 0x8063CB20 (team_ui.cpp) before the game's function.
 void RaceLaps_ClampLapCounterFrame(CpuContext* ctx) {
     const uint32_t lr = ctx->lr;
-    if (lr == 0x807EF768 || lr == 0x807EF7A0 || lr == 0x807EF8B8) {
+    if (lr == ::GuestRegion::Translate(0x807EF768u) || lr == ::GuestRegion::Translate(0x807EF7A0u) || lr == ::GuestRegion::Translate(0x807EF8B8u)) {
         // 'R': Retro Rewind's RRp_number; 'f': Formula Kart Wii's fap_number (it writes the 'f'
         // over lap_number's 'l' and draws two digits itself, up to its 50 laps).
-        const uint8_t counter = Memory::Read8(0x808A9CC7);
+        const uint8_t counter = Memory::Read8(::GuestRegion::Translate(0x808A9CC7u));
         const bool twoDigit = counter == 'R' || counter == 'f';
         const double most = twoDigit ? 50.0 : 9.0;
-        if (lr == 0x807EF7A0) RT_LOGF("laps", "lap counter: %g laps, counter goes to %g\n", ctx->fpr[1].d, most);
+        if (lr == ::GuestRegion::Translate(0x807EF7A0u)) RT_LOGF("laps", "lap counter: %g laps, counter goes to %g\n", ctx->fpr[1].d, most);
         if (ctx->fpr[1].d > most) ctx->fpr[1].d = most;
     }
 }

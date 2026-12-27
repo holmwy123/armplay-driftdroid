@@ -10,6 +10,7 @@
 // own 0x8073BB50 sets it, as after a respawn (Lakitu's points name a route point too).
 // MKW100_TEST_CPU_WAY=0 only counts them, =none does not even look, to compare.
 
+#include "guest_abi/guest_region.h"          // (armplayBigRacesRegions: MKW100's PAL addresses, translated)
 #include "start_route.h"
 #include "knockout.h"
 #include "start_grid.h"
@@ -30,11 +31,11 @@
 #include <vector>
 
 namespace cpu_way {
-constexpr uint32_t kRacedata = 0x809BD728;     // scenario at +0x20: count (wbyte) at +0x24
-constexpr uint32_t kKmpManager = 0x809BD6E8;   // KMP::Manager*: ENPH at +0xC, ENPT at +0x10
-constexpr uint32_t kKartManager = 0x809C18F8;  // Kart::Manager*: KartPlayer** at +0x20
-constexpr uint32_t kAiManager = 0x809C2BE8;    // AI::Manager*: AI::EnemyRouteHolder at +0x88, its controllers from +4
-constexpr uint32_t kSetPoint = 0x8073BB50;     // (AI::EnemyRouteController, a respawn's settings: the route point, u8, at +0x28)
+const uint32_t kRacedata = ::GuestRegion::Translate(0x809BD728u);// scenario at +0x20: count (wbyte) at +0x24
+const uint32_t kKmpManager = ::GuestRegion::Translate(0x809BD6E8u);// KMP::Manager*: ENPH at +0xC, ENPT at +0x10
+const uint32_t kKartManager = ::GuestRegion::Translate(0x809C18F8u);// Kart::Manager*: KartPlayer** at +0x20
+const uint32_t kAiManager = ::GuestRegion::Translate(0x809C2BE8u);// AI::Manager*: AI::EnemyRouteHolder at +0x88, its controllers from +4
+const uint32_t kSetPoint = ::GuestRegion::Translate(0x8073BB50u);// (AI::EnemyRouteController, a respawn's settings: the route point, u8, at +0x28)
 constexpr uint32_t kEvery = 60;                // race frames between two looks at a CPU
 constexpr uint32_t kAgain = 300;               // and after its way was looked at
 constexpr float kSlow = 600.0f;                // units in that time; driving is about 5000

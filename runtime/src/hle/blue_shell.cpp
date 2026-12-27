@@ -25,6 +25,7 @@
 // With 255 racers the game's walks over the places never end when they find nobody (everybody has finished, or only the thrower is left):
 // the place is counted in a byte, `place <= 255`. ShellFullField below makes the same choice with a counter that ends.
 
+#include "guest_abi/guest_region.h"          // (armplayBigRacesRegions: MKW100's PAL addresses, translated)
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
 #include "hle/mod_build.h"
@@ -37,15 +38,15 @@
 
 namespace {
 
-constexpr uint32_t kItemPlayerCount = 0x809C38B8;  // u8
-constexpr uint32_t kItemBattle = 0x809C38BB;       // u8: battle (targets the best score)
-constexpr uint32_t kItemTeams = 0x809C38BD;        // u8: team VS (skips the thrower's team)
-constexpr uint32_t kRaceinfo = 0x809BD730;         // Raceinfo*
+const uint32_t kItemPlayerCount = ::GuestRegion::Translate(0x809C38B8u);// u8
+const uint32_t kItemBattle = ::GuestRegion::Translate(0x809C38BBu);// u8: battle (targets the best score)
+const uint32_t kItemTeams = ::GuestRegion::Translate(0x809C38BDu);// u8: team VS (skips the thrower's team)
+const uint32_t kRaceinfo = ::GuestRegion::Translate(0x809BD730u);// Raceinfo*
 constexpr uint32_t kRaceinfoPlayers = 0xC;         // RaceinfoPlayer** by player id
 constexpr uint32_t kRaceinfoRanking = 0x18;        // u8* player id by place - 1
 constexpr uint32_t kPlayerState = 0x38;            // RaceinfoPlayer: bit 0x2 finished
 constexpr uint32_t kShellPlayerPlace = 0x20;            // RaceinfoPlayer: place
-constexpr uint32_t kShellRacedata = 0x809BD728;         // Racedata*
+const uint32_t kShellRacedata = ::GuestRegion::Translate(0x809BD728u);// Racedata*
 constexpr uint32_t kShellTeam = 0xF4;           // a racer's team, from its slot (player_slots.h)
 constexpr uint32_t kShellOwner = 0x6C;             // the thrower
 constexpr uint32_t kShellFlags = 0x78;             // bit 0x8000: no owner

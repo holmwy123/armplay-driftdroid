@@ -3,6 +3,7 @@
 // Layout and rationale: runtime/include/guest_abi/array_overflow.h.
 
 #include "guest_abi/array_overflow.h"
+#include "guest_abi/guest_region.h"          // (armplayBigRacesRegions)
 #include "guest_abi/player_slots.h"
 #include "guest_abi/rr_versions.h"
 #include "guest_abi/wide_bytes.h"
@@ -11,6 +12,7 @@
 #include "guest_function_imports.h"
 #include "memory.h"
 
+#include <array>
 #include <cstdio>
 #include <algorithm>
 #include <cstdlib>
@@ -22,11 +24,25 @@
 
 namespace ArrayOverflow {
 
+// (armplayBigRacesRegions) kClasses names PAL addresses; the classes as this game's region has them, made once
+const ArrayClass* RegionClasses() {
+    static const auto table = [] {
+        std::array<ArrayClass, std::size(kClasses)> t{};
+        for (size_t i = 0; i < std::size(kClasses); ++i) {
+            t[i] = kClasses[i];
+            t[i].instanceGlobal = ::GuestRegion::Translate(kClasses[i].instanceGlobal);
+            if (t[i].elementCtor != 0) t[i].elementCtor = ::GuestRegion::Translate(kClasses[i].elementCtor);
+        }
+        return t;
+    }();
+    return table.data();
+}
+
 const ArrayClass& Class(uint32_t id) {
     if (id == 0 || id > std::size(kClasses)) {
         throw std::runtime_error("mkw100 array overflow: unknown class id " + std::to_string(id));
     }
-    return kClasses[id - 1];
+    return RegionClasses()[id - 1];
 }
 
 uint32_t Instance(const ArrayClass& c) {
@@ -92,7 +108,8 @@ void CreateInstanceHook(CpuContext* ctx, uint32_t global, void (*next)(CpuContex
         return;
     }
     CpuContext saved = *ctx;
-    for (const ArrayClass& c : kClasses) {
+    for (size_t classIndex = 0; classIndex < std::size(kClasses); ++classIndex) {
+        const ArrayClass& c = RegionClasses()[classIndex];
         if (c.instanceGlobal == global) {
             InitWindows(c, ctx);
         }

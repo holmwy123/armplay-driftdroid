@@ -15,6 +15,7 @@
 //   racing: key = the float at GM player +0xC (race progress).
 // Out of a knockout (knockout.cpp, with any number of racers): below everybody still in.
 
+#include "guest_abi/guest_region.h"          // (armplayBigRacesRegions: MKW100's PAL addresses, translated)
 #include "abi_bridge.h"
 #include "guest_abi/player_slots.h"
 #include "guest_abi/wide_bytes.h"
@@ -33,15 +34,15 @@
 
 namespace {
 
-constexpr uint32_t kPositionsRacedataGlobal = 0x809BD728;  // RaceConfig::spInstance
-constexpr uint32_t kPositionsRaceinfoGlobal = 0x809BD730;
+const uint32_t kPositionsRacedataGlobal = ::GuestRegion::Translate(0x809BD728u);// RaceConfig::spInstance
+const uint32_t kPositionsRaceinfoGlobal = ::GuestRegion::Translate(0x809BD730u);
 constexpr uint32_t kRacePlayerCount = 0x24;       // u8, race scenario settings
 constexpr uint32_t kPositionsStackSlots = 12;          // the stack arrays' size
 constexpr uint32_t kPositionsMaxRacers = PlayerSlots::kMaxPlayers;
 // The function's double constants (lfd 0x160/0x168/0x170 off 0x80890000).
-constexpr uint32_t kTieBreak = 0x80890160;   // k1
-constexpr uint32_t kTimeBase = 0x80890168;   // k2
-constexpr uint32_t kIntBias = 0x80890170;    // 2^52, the u32 -> double conversion bias
+const uint32_t kTieBreak = ::GuestRegion::Translate(0x80890160u);// k1
+const uint32_t kTimeBase = ::GuestRegion::Translate(0x80890168u);// k2
+const uint32_t kIntBias = ::GuestRegion::Translate(0x80890170u);// 2^52, the u32 -> double conversion bias
 
 double ReadDouble(uint32_t address) { return std::bit_cast<double>(Memory::Read64(address)); }
 

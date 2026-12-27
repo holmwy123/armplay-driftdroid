@@ -32,6 +32,7 @@
 //     (100 players, M5 Pro: all five timers keep vtable 0x808B2D44 after the ctor).
 // Up to 12 players nothing here changes the game's behaviour.
 
+#include "guest_abi/guest_region.h"          // (armplayBigRacesRegions: MKW100's PAL addresses, translated)
 #include "guest_abi/array_overflow.h"
 #include "guest_abi/player_slots.h"
 
@@ -46,7 +47,7 @@
 namespace {
 
 constexpr uint32_t kDriverClass = 8;
-constexpr uint32_t kDriverRacedataGlobal = 0x809BD728;  // RaceConfig::spInstance
+const uint32_t kDriverRacedataGlobal = ::GuestRegion::Translate(0x809BD728u);// RaceConfig::spInstance
 constexpr uint32_t kDriverRaceCount = 0x24;             // u8, race scenario player count
 
 // DriverMgr fields
@@ -66,8 +67,8 @@ constexpr uint32_t kSavedEnd = kDriverMgrSize;   // saved with top5: the object'
 // 0x1F0 bytes into the next heap block (200 racers: its header, a broken free list). The object
 // is then allocated with room for them behind it; nothing reads that tail.
 uint32_t PositionsTail() { return (kRacePositionsBegin + PlayerSlots::Capacity() - kDriverMgrSize + 3) & ~3u; }
-constexpr uint32_t kDriverNew = 0x80229DCC;      // operator new(size), the current heap
-constexpr uint32_t kDriverCtor = 0x8078CA5C;
+const uint32_t kDriverNew = ::GuestRegion::Translate(0x80229DCCu);// operator new(size), the current heap
+const uint32_t kDriverCtor = ::GuestRegion::Translate(0x8078CA5Cu);
 constexpr uint32_t kTimerSize = 0xC;
 constexpr uint32_t kTop5HasRecord = 0x1A8;       // bool[5], the ctor fills the timer when set
 
@@ -76,7 +77,7 @@ constexpr uint32_t kModelState = 0x2BC;     // 2: following a targeting position
 constexpr uint32_t kModelFlag = 0x2B4;      // u8, resets the frame counter
 constexpr uint32_t kModelTarget = 0x2A8;    // Vec3
 
-constexpr uint32_t kReleaseModel = 0x807D2784;  // what ~DriverMgr calls on each model
+const uint32_t kReleaseModel = ::GuestRegion::Translate(0x807D2784u);// what ~DriverMgr calls on each model
 
 // CalcFinishType (0x8078CFA4..0x8078D19C), replicated for races of more than 12 players
 constexpr uint32_t kFinishFirst = 0;
@@ -84,21 +85,21 @@ constexpr uint32_t kFinishGood = 1;
 constexpr uint32_t kFinishBad = 2;
 constexpr uint32_t kFinishThresholds = 0x808D1820;  // s32[12], indexed by player count - 1
 constexpr uint32_t kFinishCpuDefault = 0x808D1818;  // the type a non-CPU gets in those modes
-constexpr uint32_t kFinishKartManager = 0x809C18F8;  // Kart::Manager*, u8 player count at +0x24
+const uint32_t kFinishKartManager = ::GuestRegion::Translate(0x809C18F8u);// Kart::Manager*, u8 player count at +0x24
 constexpr uint32_t kFinishKartCount = 0x24;
-constexpr uint32_t kFinishRaceinfo = 0x809BD730;     // Raceinfo*, RaceinfoPlayer*[] at +0xC
+const uint32_t kFinishRaceinfo = ::GuestRegion::Translate(0x809BD730u);// Raceinfo*, RaceinfoPlayer*[] at +0xC
 constexpr uint32_t kFinishRaceinfoPlayers = 0xC;
 constexpr uint32_t kFinishRaceinfoPosition = 0x20;  // u8 race position of a RaceinfoPlayer
-constexpr uint32_t kFinishOnline = 0x809C38B9;      // bool, online race
+const uint32_t kFinishOnline = ::GuestRegion::Translate(0x809C38B9u);// bool, online race
 constexpr uint32_t kRacePositions = 0x161;          // u8 racePositions[12], online only
 constexpr uint32_t kFinishMode = 0xB70;             // RaceConfig race scenario game mode
 constexpr uint32_t kFinishFlags = 0xB90;            // bit 0x4: every mode takes the CPU path
 constexpr uint32_t kFinishPlayerType = 0x38;        // RaceConfig player slot type (1: CPU)
 constexpr uint32_t kFinishCpuType = 1;
-constexpr uint32_t kKartPlayer = 0x80590100;        // Kart::Manager::GetKartPlayer(manager, i)
-constexpr uint32_t kKartIsGhost = 0x80590678;       // Kart link IsGhost: nonzero gives FIRST
-constexpr uint32_t kFinishOtherModes = 0x8078D4CC;  // the game's own rule for the other modes
-constexpr uint32_t kOnlineCheck = 0x80536230;       // (Raceinfo, 4): 0 lets racePositions count
+const uint32_t kKartPlayer = ::GuestRegion::Translate(0x80590100u);// Kart::Manager::GetKartPlayer(manager, i)
+const uint32_t kKartIsGhost = ::GuestRegion::Translate(0x80590678u);// Kart link IsGhost: nonzero gives FIRST
+const uint32_t kFinishOtherModes = ::GuestRegion::Translate(0x8078D4CCu);// the game's own rule for the other modes
+const uint32_t kOnlineCheck = ::GuestRegion::Translate(0x80536230u);// (Raceinfo, 4): 0 lets racePositions count
 
 uint32_t DriverRaceCount() {
     const uint32_t racedata = Memory::Read32(kDriverRacedataGlobal);

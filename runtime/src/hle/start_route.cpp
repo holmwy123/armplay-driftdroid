@@ -22,6 +22,7 @@
 // the route; Init keeps it within the point's width. A slot whose straight way to the point ahead leaves the
 // road has a goal of its own (StartGrid::FirstGoalAt), which goes over the target Init worked out.
 
+#include "guest_abi/guest_region.h"          // (armplayBigRacesRegions: MKW100's PAL addresses, translated)
 #include "start_route.h"
 #include "start_grid.h"
 #include "save_state.h"
@@ -43,9 +44,9 @@
 
 namespace start_route {
 
-constexpr uint32_t kRacedata = 0x809BD728;     // scenario at +0x20: count (wbyte) at +0x24
-constexpr uint32_t kKartManager = 0x809C18F8;  // Kart::Manager*: KartPlayer** at +0x20
-constexpr uint32_t kKmpManager = 0x809BD6E8;   // KMP::Manager*: ENPH at +0xC, ENPT at +0x10
+const uint32_t kRacedata = ::GuestRegion::Translate(0x809BD728u);// scenario at +0x20: count (wbyte) at +0x24
+const uint32_t kKartManager = ::GuestRegion::Translate(0x809C18F8u);// Kart::Manager*: KartPlayer** at +0x20
+const uint32_t kKmpManager = ::GuestRegion::Translate(0x809BD6E8u);// KMP::Manager*: ENPH at +0xC, ENPT at +0x10
 constexpr uint32_t kTrackerPoint = 0x8;        // u8: the ENPT point the CPU drives to
 constexpr uint32_t kTrackerTarget = 0x14;      // Vec3: where exactly
 constexpr uint32_t kStageRace = 2;
@@ -225,7 +226,7 @@ void RaceFrame(CpuContext* ctx, uint32_t raceinfo) {
             ctx->gpr[4] = args->second.r4;
             ctx->fpr[1].d = (chosen & 0x100) != 0 ? goal.side : args->second.f1;
             ctx->lr = saved.lr;
-            InvokeIndirectCpu(0x8073C644u, ctx);
+            InvokeIndirectCpu(::GuestRegion::Translate(0x8073C644u), ctx);
             *ctx = saved;
             ++reinit;
             if ((chosen & 0x200) != 0) {

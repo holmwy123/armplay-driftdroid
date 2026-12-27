@@ -12,6 +12,7 @@
 // Local-screen animation still uses the original twelve-slot view (local P1 is
 // slot zero). Other modes retain the earlier safety clamp. <=12 is unchanged.
 
+#include "guest_abi/guest_region.h"          // (armplayBigRacesRegions: MKW100's PAL addresses, translated)
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
 #include "guest_abi/wide_bytes.h"
@@ -26,7 +27,7 @@
 
 namespace {
 
-constexpr uint32_t kItemPlayerCount = 0x809C38B8;  // u8, Item::Manager's player count source
+const uint32_t kItemPlayerCount = ::GuestRegion::Translate(0x809C38B8u);// u8, Item::Manager's player count source
 constexpr uint8_t kPowHitSlots = 12;
 std::array<uint8_t, PlayerSlots::kMaxPlayers> expandedHits{};
 MKW_SAVE_STATE(expandedHits);

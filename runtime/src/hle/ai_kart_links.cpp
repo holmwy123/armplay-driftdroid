@@ -10,6 +10,7 @@
 // After the game's init this does the same for objects 12..players-1 (the shadow windows are not
 // cleared between scenes, so only this race's players count). The N=12 race is unchanged.
 
+#include "guest_abi/guest_region.h"          // (armplayBigRacesRegions: MKW100's PAL addresses, translated)
 #include "guest_abi/array_overflow.h"
 
 #include "abi_bridge.h"
@@ -26,12 +27,12 @@ constexpr uint32_t kLinkTable = 0x4;                   // object*[12] in the tab
 constexpr uint32_t kLinkKart = 0x4;
 constexpr uint32_t kLinkPlayer = 0x8;
 constexpr uint32_t kLinkDifficulty = 0xC;
-constexpr uint32_t kKartObjectManager = 0x809C18F8;    // Kart::KartObjectManager::s_instance
-constexpr uint32_t kKartObject = 0x80590100;           // KartObjectManager::object(u32)
-constexpr uint32_t kLinksAiManager = 0x809C2BE8;       // AI::Manager*
+const uint32_t kKartObjectManager = ::GuestRegion::Translate(0x809C18F8u);// Kart::KartObjectManager::s_instance
+const uint32_t kKartObject = ::GuestRegion::Translate(0x80590100u);// KartObjectManager::object(u32)
+const uint32_t kLinksAiManager = ::GuestRegion::Translate(0x809C2BE8u);// AI::Manager*
 constexpr uint32_t kAiDifficulty = 0x1C;               // AI::Manager::GetDifficulty reads this
 constexpr uint32_t kDifficultyValues[3] = {25, 50, 75};
-constexpr uint32_t kLinksRacedataGlobal = 0x809BD728;  // RaceConfig::spInstance
+const uint32_t kLinksRacedataGlobal = ::GuestRegion::Translate(0x809BD728u);// RaceConfig::spInstance
 constexpr uint32_t kLinksRaceCount = 0x24;             // u8, race scenario player count
 
 } // namespace

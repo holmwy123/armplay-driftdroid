@@ -16,6 +16,7 @@
 // GetMsgByMsgId 0x805F8CF0, GetFontIndex 0x805F8D2C). Its value uses message 3451, the number
 // the race count shows; its help line swaps 3465 the same way. Changes go to LocalVs::SetDesiredCount, the setting F10 > Local VS edits.
 
+#include "guest_abi/guest_region.h"          // (armplayBigRacesRegions: MKW100's PAL addresses, translated)
 #include "abi_bridge.h"
 #include "guest_abi/array_overflow.h"
 #include "guest_abi/player_slots.h"
@@ -35,21 +36,21 @@ namespace {
 constexpr uint32_t kVsControlCount = 0x3D8;      // page: internal control count, 6
 constexpr uint32_t kVsControlCursor = 0x654;     // page: next control index for AddControl
 
-constexpr uint32_t kOperatorNew = 0x80229DCC;
-constexpr uint32_t kAddControl = 0x8060246C;     // MenuInteractable: page, index, control, 0
-constexpr uint32_t kSprintf = 0x80011938;        // snprintf(buffer, size, format, ...)
-constexpr uint32_t kUpDownCtor = 0x8063E960;
-constexpr uint32_t kUpDownLoad = 0x8063EBDC;
+const uint32_t kOperatorNew = ::GuestRegion::Translate(0x80229DCCu);
+const uint32_t kAddControl = ::GuestRegion::Translate(0x8060246Cu);// MenuInteractable: page, index, control, 0
+const uint32_t kSprintf = ::GuestRegion::Translate(0x80011938u);// snprintf(buffer, size, format, ...)
+const uint32_t kUpDownCtor = ::GuestRegion::Translate(0x8063E960u);
+const uint32_t kUpDownLoad = ::GuestRegion::Translate(0x8063EBDCu);
 constexpr uint32_t kUpDownSize = 1480;
 constexpr uint32_t kUpDownId = 0x20C;            // the page's handlers read the row id here
 constexpr uint32_t kUpDownHandlerFields = 0x29C; // copies of the three handler pointers
-constexpr uint32_t kTextCtor = 0x806405D0;
-constexpr uint32_t kTextLoad = 0x806406B0;
+const uint32_t kTextCtor = ::GuestRegion::Translate(0x806405D0u);
+const uint32_t kTextLoad = ::GuestRegion::Translate(0x806406B0u);
 constexpr uint32_t kTextSize = 1140;
 constexpr uint32_t kTextInner = 0x174;           // the TextControl the UpDown displays through
 constexpr uint32_t kTextHandlerField = 0x178;
-constexpr uint32_t kTextInfoInit = 0x805CD94C;
-constexpr uint32_t kSetMessage = 0x8063DDB4;     // LayoutUIControl: control, bmg id, Text::Info*
+const uint32_t kTextInfoInit = ::GuestRegion::Translate(0x805CD94Cu);
+const uint32_t kSetMessage = ::GuestRegion::Translate(0x8063DDB4u);// LayoutUIControl: control, bmg id, Text::Info*
 
 constexpr uint32_t kLabelBmg = 3450;             // "Number of Races"
 constexpr uint32_t kValueBmg = 3451;             // the number in Text::Info intToPass[0]
@@ -71,8 +72,8 @@ constexpr char kHelp[] = "Set the number of racers.";
 struct RacersPage {
     uint32_t ctor, strings, variants, variantOffset, upDownHandlers, textHandler, rowId, helpBmg;
 };
-constexpr RacersPage kVsPage{0x806284C8, 0x808AE874, 0x808AE7E8, 128, 0x1E00, 0x1E0C, 6, 3465};
-constexpr RacersPage kBattlePage{0x80629184, 0x808ACE44, 0x808ACDD8, 96, 0x1B68, 0x1B74, 5, 3466};
+const RacersPage kVsPage{::GuestRegion::Translate(0x806284C8u), ::GuestRegion::Translate(0x808AE874u), ::GuestRegion::Translate(0x808AE7E8u), 128, 0x1E00, 0x1E0C, 6, 3465};
+const RacersPage kBattlePage{::GuestRegion::Translate(0x80629184u), ::GuestRegion::Translate(0x808ACE44u), ::GuestRegion::Translate(0x808ACDD8u), 96, 0x1B68, 0x1B74, 5, 3466};
 // String offsets in each table (the same names, "VSSetting..." / "BattleSetting...").
 struct RacersStrings { uint32_t format, control, base, buttonR, right, buttonL, left, textControl, value, valueName, text, textName; };
 constexpr RacersStrings kVsStringsAt{93, 102, 110, 130, 153, 165, 188, 199, 207, 228, 234, 254};
@@ -228,7 +229,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x806284C8, VsSettings_Ctor_806284c8, "VsSettings_Cto
 // The Class row offers Mirror only when the license's completion bit 52 is set (an inlined
 // RKSYS::LicenseCompletion::IsCompleted). With the unlocks setting it is set for the row's build
 // and put back after, so nothing reaches the save.
-constexpr uint32_t kSaveManager = 0x809BD748;  // SaveDataManager instance (current license +0x36)
+const uint32_t kSaveManager = ::GuestRegion::Translate(0x809BD748u);// SaveDataManager instance (current license +0x36)
 constexpr uint32_t kLicenseBase = 0x38, kLicenseSize = 0x93F0, kMirrorWord = 0x9000, kMirrorBit = 1u << 20;
 
 // Sets the Mirror completion bit for its scope (with the unlocks setting) and puts it back after.

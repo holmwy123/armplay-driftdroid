@@ -16,6 +16,7 @@
 // rows further back, columns further out, up to 96 with the game's), and a kart gets the nearest one nobody was put on in the
 // last kPlaceFree frames, or the one free the longest: 4%. MKW100_TEST_RESPAWN12 leaves the twelve, to compare.
 
+#include "guest_abi/guest_region.h"
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
 #include "guest_abi/wide_bytes.h"
@@ -34,7 +35,7 @@
 namespace {
 
 constexpr uint32_t kRespawnPlayers = 12;  // pairs in the spread table
-constexpr uint32_t kRespawnRaceinfo = 0x809BD730, kRespawnRacedata = 0x809BD728;
+const uint32_t kRespawnRaceinfo = ::GuestRegion::Translate(0x809BD730u), kRespawnRacedata = ::GuestRegion::Translate(0x809BD728u);          // (armplayBigRacesRegions)
 constexpr uint32_t kRespawnFrame = 0x20;                   // Raceinfo: race frame
 constexpr uint32_t kRespawnMode = 0xB70;                   // Racedata: 2 time trial, 5 ghost race: the point itself, no spread
 constexpr uint32_t kRespawnBack = 0x10;                    // Holder<JGPT>: the way its rows go (Vec3); its record at +0

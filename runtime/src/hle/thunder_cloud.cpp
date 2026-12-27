@@ -29,6 +29,7 @@
 // bumps pass it. MKW100_TEST_KUMO_LOG=1
 // logs every pass attempt of the race (cloud handler entries with the cooldown at 0) and every pass.
 
+#include "guest_abi/guest_region.h"          // (armplayBigRacesRegions: MKW100's PAL addresses, translated)
 #include "abi_bridge.h"
 #include "guest_abi/player_slots.h"
 #include "guest_function_imports.h"
@@ -43,7 +44,7 @@
 
 namespace {
 
-constexpr uint32_t kKumoItemManager = 0x809C3618;   // Item::Manager::sInstance
+const uint32_t kKumoItemManager = ::GuestRegion::Translate(0x809C3618u);// Item::Manager::sInstance
 constexpr uint32_t kKumoCloudList = 0x244;          // ObjKumo*[] in the cloud holder (+0x240)
 constexpr uint32_t kKumoCloudCount = 0x254;
 constexpr uint32_t kKumoOwnerLink = 0x1A0;          // Kart::Link*: racer id byte at +0x18
@@ -52,7 +53,7 @@ constexpr uint32_t kKumoPasses = 0x1A8;             // 255: passing off
 constexpr uint32_t kKumoTarget = 0x1C4;             // online: kart the cloud is flying to
 constexpr uint32_t kKumoCooldown = 0x1D4;
 constexpr uint32_t kKumoTimer = 0x1D8;              // strikes at 600
-constexpr uint32_t kKumoRacedata = 0x809BD728;
+const uint32_t kKumoRacedata = ::GuestRegion::Translate(0x809BD728u);
 constexpr uint32_t kKumoTeamOffset = 0xCC;          // RacedataPlayer team: 0 red, 1 blue, 2 none
 
 uint32_t g_kumoFrame = 0;
@@ -168,13 +169,13 @@ void RaceFrame(CpuContext* ctx, uint32_t raceinfo) {
             // As the roulette does at 0x80798014, once its holder has room for another cloud.
             const CpuContext saved = *ctx;
             ctx->gpr[3] = 14;
-            InvokeIndirectCpu(0x80799BE8, ctx);  // Item::Manager::IsThereCapacityForItem
+            InvokeIndirectCpu(::GuestRegion::Translate(0x80799BE8u), ctx);  // Item::Manager::IsThereCapacityForItem
             const bool room = (ctx->gpr[3] & 0xFF) != 0;
             *ctx = saved;
             if (room) {
                 ctx->gpr[3] = manager;
                 ctx->gpr[4] = chain[0];
-                InvokeIndirectCpu(0x8079A298, ctx);
+                InvokeIndirectCpu(::GuestRegion::Translate(0x8079A298u), ctx);
                 *ctx = saved;
             }
             given = g_kumoFrame;
@@ -198,7 +199,7 @@ void RaceFrame(CpuContext* ctx, uint32_t raceinfo) {
     ctx->gpr[3] = manager;
     ctx->gpr[4] = from;
     ctx->gpr[5] = to;
-    InvokeIndirectCpu(0x8079A578, ctx);
+    InvokeIndirectCpu(::GuestRegion::Translate(0x8079A578u), ctx);
     *ctx = saved;
     const bool passed = KumoOwner(cloud) == to;
     RT_LOGF("kumo", "test: f%u bump racer %u -> racer %u: %s (%s)\n", g_kumoFrame, from, to, passed ? "PASS OK" : "NOT PASSED",

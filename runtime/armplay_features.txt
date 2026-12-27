@@ -213,3 +213,4 @@ armplayBigRacesWrappers
 armplayBigRacesMemory
 armplayBigRacesBoot
 armplayBigRacesCore
+armplayBigRacesRegions

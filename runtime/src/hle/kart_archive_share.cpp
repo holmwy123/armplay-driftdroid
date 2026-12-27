@@ -39,6 +39,7 @@
 // changes on its models, size, pose and visibility, is in its own objects, as are the face
 // animations of the full driver models; the low-detail ones have none.
 
+#include "guest_abi/guest_region.h"          // (armplayBigRacesRegions: MKW100's PAL addresses, translated)
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
 #include "guest_abi/array_overflow.h"
@@ -79,8 +80,8 @@ constexpr uint32_t kLogStep = 256;
 
 // ArchiveMgr's request to its loading thread: the task (its argument is the kind of archive) reads what
 // to load from the manager.
-constexpr uint32_t kShareArchiveMgr = 0x809BD738;       // ArchiveMgr*
-constexpr uint32_t kLoadArchiveTask = 0x80540038;
+const uint32_t kShareArchiveMgr = ::GuestRegion::Translate(0x809BD738u);// ArchiveMgr*
+const uint32_t kLoadArchiveTask = ::GuestRegion::Translate(0x80540038u);
 constexpr uint32_t kLoadKart = 5;
 constexpr uint32_t kLoadPath = 0x4E8;              // char[0x40], without ".szs"
 constexpr uint32_t kLoadHeap = 0x528;              // EGG::Heap* the archive goes to

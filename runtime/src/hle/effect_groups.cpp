@@ -19,6 +19,7 @@
 // CreateMemoryManager sizes its own lists to match. Up to 14 players nothing changes. A larger
 // table stays for the rest of the session.
 
+#include "guest_abi/guest_region.h"          // (armplayBigRacesRegions: MKW100's PAL addresses, translated)
 #include "guest_abi/array_overflow.h"
 
 #include "abi_bridge.h"
@@ -31,21 +32,21 @@
 
 namespace {
 
-constexpr uint32_t kEffectRacedataGlobal = 0x809BD728;  // RaceConfig::spInstance
+const uint32_t kEffectRacedataGlobal = ::GuestRegion::Translate(0x809BD728u);// RaceConfig::spInstance
 constexpr uint32_t kEffectRaceCount = 0x24;             // u8, race scenario (+0x20) player count
 constexpr uint32_t kKartGroupBase = 2;                  // group = player index + 2
 constexpr uint32_t kGameGroups = 16;
 constexpr uint32_t kMaxGroups = ArrayOverflow::kMaxPlayers + kKartGroupBase;
 
 // EGG::EffectManager
-constexpr uint32_t kEggEffectManager = 0x80386E30;
+const uint32_t kEggEffectManager = ::GuestRegion::Translate(0x80386E30u);
 constexpr uint32_t kNw4rGroups = 0x0;                   // u32
 constexpr uint32_t kGroupCount = 0x4;                   // u32
 constexpr uint32_t kGroupSlots = 0x28;                  // EffectCreator**
 constexpr uint32_t kNw4rPerGroup = 4;
 
 // nw4r::ef::EffectSystem (the instance 0x80027130 returns)
-constexpr uint32_t kEffectSystem = 0x802AB4F8;
+const uint32_t kEffectSystem = ::GuestRegion::Translate(0x802AB4F8u);
 constexpr uint32_t kActivityCount = 0xC014;             // u32 maxGroupID
 constexpr uint32_t kActivityLists = 0xC018;             // {ut::List; ut::List; u16}[maxGroupID]
 constexpr uint32_t kActivitySize = 0x1C;
@@ -58,8 +59,8 @@ static_assert(kMaxGroups * 4 <= kActivityTable - kSlotTable);
 static_assert(kActivityTable + kMaxGroups * kNw4rPerGroup * kActivitySize <= ArrayOverflow::kMenuText);
 
 constexpr uint32_t kGroupSize = 0x18;
-constexpr uint32_t kNew = 0x80229DCC;                   // operator new(size), the current heap
-constexpr uint32_t kGroupCtor = 0x80224348;             // EffectCreator(this, id), registers the slot
+const uint32_t kNew = ::GuestRegion::Translate(0x80229DCCu);// operator new(size), the current heap
+const uint32_t kGroupCtor = ::GuestRegion::Translate(0x80224348u);// EffectCreator(this, id), registers the slot
 
 void GrowSlots(uint32_t manager, uint32_t groups) {
     const uint32_t current = Memory::Read32(manager + kGroupCount);
@@ -133,7 +134,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x8067B580, EffectManager_Init_8067b580, "EffectManag
 // Kart::Link::GetExhaustParticleSet2(this), called by Effects::Player's constructor between the flags and the models
 extern "C" void EffectPlayer_FewerSplashes_8059092c(CpuContext* ctx) {
     constexpr uint32_t kSplashRacers = 4096;
-    if (ctx->lr == 0x8068E40C && WideBytes::Read(Memory::Read32(kEffectRacedataGlobal) + kEffectRaceCount) > kSplashRacers) {
+    if (ctx->lr == ::GuestRegion::Translate(0x8068E40Cu) && WideBytes::Read(Memory::Read32(kEffectRacedataGlobal) + kEffectRaceCount) > kSplashRacers) {
         const uint32_t link = ctx->gpr[3], effects = ctx->gpr[28];
         if (WideBytes::Read(Memory::Read32(Memory::Read32(link)) + 0x10) >= kSplashRacers) {
             for (const uint32_t flag : {0x14Cu, 0x14Du, 0x151u}) Memory::Write8(effects + flag, 0);

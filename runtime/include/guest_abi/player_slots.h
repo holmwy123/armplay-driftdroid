@@ -15,6 +15,7 @@
 // unchanged); for i >= 12 it is the delta that moves Racedata + i * 0xF0 + disp into player i's
 // window at the same offset.
 
+#include "guest_abi/guest_region.h"          // (armplayBigRacesRegions: MKW100's PAL addresses, translated)
 #include <cstdint>
 
 namespace PlayerSlots {
@@ -38,7 +39,7 @@ inline constexpr uint32_t kOverflowSize = 0x5A00000;
 static_assert((kMaxPlayers - kInlineSlots) * kWindow <= kOverflowSize);
 static_assert(kWindow >= 0x23F0);
 
-inline constexpr uint32_t kRacedataGlobal = 0x809BD728;  // System::RaceConfig::spInstance
+inline const uint32_t kRacedataGlobal = ::GuestRegion::Translate(0x809BD728u);// System::RaceConfig::spInstance
 inline constexpr uint32_t kScenarioOffsets[3] = {0x20, 0xC10, 0x1800};  // race, menu, award
 inline constexpr uint32_t kPlayersOffset = 0x8;  // inside a scenario
 

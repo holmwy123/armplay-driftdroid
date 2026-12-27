@@ -22,6 +22,7 @@
 // checkpoints leave no room falls back to straight block rows. Up to 12 karts the game's function
 // runs unchanged.
 
+#include "guest_abi/guest_region.h"          // (armplayBigRacesRegions: MKW100's PAL addresses, translated)
 #include "start_grid.h"
 
 #include "abi_bridge.h"
@@ -43,7 +44,7 @@
 namespace {
 
 constexpr uint32_t kGridKarts = 12;
-constexpr uint32_t kGridCalcCoordinates = 0x80514B24;
+const uint32_t kGridCalcCoordinates = ::GuestRegion::Translate(0x80514B24u);
 constexpr uint32_t kGridFrontRank = 1;     // column -10, row 0 of the 12-kart grid
 constexpr uint32_t kGridThirdRowRank = 7;  // column -10, row 2
 constexpr uint32_t kGridColumns = 6;       // columns -10 -6 -2 2 6 10
@@ -56,7 +57,7 @@ constexpr uint32_t kGridMaxRows = 96;
 constexpr float kGridMargin = 300.0f;
 
 // KMP (Pulsar KMP/KMPManager.hpp, KMP/CKPT.hpp)
-constexpr uint32_t kKmpManager = 0x809BD6E8;  // KMP::Manager::sInstance
+const uint32_t kKmpManager = ::GuestRegion::Translate(0x809BD6E8u);// KMP::Manager::sInstance
 constexpr uint32_t kKmpCkptSection = 0x20;    // Section<CKPT>*: Holder** at +0, u16 count at +4
 constexpr uint32_t kKtptRotation = 0xC;       // KTPT: Vec3 position, Vec3 rotation (degrees)
 constexpr uint32_t kCkptRight = 0x8;          // CKPT: Vec2 left (x, z), Vec2 right
@@ -196,7 +197,7 @@ constexpr float kGridRowDepth = 350.0f;
 // of the course (0x80571D04 -> Kart::Collision::ActivateOOB) and is put back on the course 90
 // frames later. At 1024 racers, slots of the road grid's outer lanes in Luigi Circuit's last bend
 // stood in one: 53 to 61 karts went back to the start line right after the start.
-constexpr uint32_t kGridFindArea = 0x80516808;
+const uint32_t kGridFindArea = ::GuestRegion::Translate(0x80516808u);
 constexpr uint32_t kGridFallBoundary = 10;
 
 bool InFallBoundary(CpuContext* ctx, float x, float y, float z) {
@@ -250,8 +251,8 @@ struct RoadSlot { float x, y, z, heading; uint32_t point; float back, side; uint
 // Flat checkpoint quads span gaps and jumps: on Rainbow Road 796 of 1024 karts stood over the void
 // behind the line and fell. Here a column above and below the route's height is probed for the
 // first floor: a drivable one gives the slot its height, a fall floor or none drops the slot.
-constexpr uint32_t kGridCourseColl = 0x809C2F44;
-constexpr uint32_t kGridIsColliding = 0x8078F500;
+const uint32_t kGridCourseColl = ::GuestRegion::Translate(0x809C2F44u);
+const uint32_t kGridIsColliding = ::GuestRegion::Translate(0x8078F500u);
 constexpr uint32_t kGridPrevPos = 0x809C3C04;
 // Road, sand, off-road, boost panel and ramp, jump pad, item road (0x00-0x09), half-pipe ramp
 // (0x13), moving and sticky road, road 2 (0x15-0x17), rotating road (0x1D).
@@ -886,7 +887,7 @@ bool ClearAround(std::vector<RoadSlot>& slots, uint32_t karts, uint32_t place, f
 
 // The place of the player's racer on the grid, as Raceinfo::GetInitialPhysicsValues asks for it. Only until GO: later its place in the race.
 uint32_t OwnPlace(uint32_t racers) {
-    const uint32_t raceinfo = Memory::Read32(0x809BD730);
+    const uint32_t raceinfo = Memory::Read32(::GuestRegion::Translate(0x809BD730u));
     const uint32_t players = raceinfo ? Memory::Read32(raceinfo + 0xC) : 0, own = players ? Memory::Read32(players) : 0;
     if (own == 0 || Memory::Read32(raceinfo + 0x28) >= 2) return 0;
     return StartGrid::SlotOf(WideBytes::Read(own + 0x20), racers);

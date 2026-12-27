@@ -30,6 +30,7 @@
 // completion as it was when the loop started) at the winner's pace per lap; then, in place order,
 // each forced time is at least 1 ms more than the one before.
 
+#include "guest_abi/guest_region.h"          // (armplayBigRacesRegions: MKW100's PAL addresses, translated)
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
 #include "guest_abi/wide_bytes.h"
@@ -49,14 +50,14 @@ uint32_t g_depth = 0;      // vf_0x24 calls running (the outer one runs the loop
 uint32_t g_flattened = 0;  // nested loop starts skipped since the outer call began
 MKW_SAVE_STATE(g_depth, g_flattened);
 
-constexpr uint32_t kRaceinfo = 0x809BD730;  // Raceinfo*: RaceinfoPlayer** at +0xC
+const uint32_t kRaceinfo = ::GuestRegion::Translate(0x809BD730u);// Raceinfo*: RaceinfoPlayer** at +0xC
 constexpr uint32_t kPlayers = 0xC;
 constexpr uint32_t kCompletion = 0x0C;      // RaceinfoPlayer: f32 race completion (laps, from 1)
 constexpr uint32_t kPlace = 0x20;           // wbyte
 constexpr uint32_t kFlags = 0x38;           // bit 1: finished
 constexpr uint32_t kFinishTimer = 0x40;     // Timer*: minutes u16 +4, seconds u8 +6, ms u16 +8, valid +0xA
 constexpr uint32_t kMaxMs = 99u * 60000u + 59u * 1000u + 998u;
-constexpr uint32_t kRacedata = 0x809BD728;  // race scenario at +0x20, its settings at +0xB48
+const uint32_t kRacedata = ::GuestRegion::Translate(0x809BD728u);// race scenario at +0x20, its settings at +0xB48
 constexpr uint32_t kLapCount = 0x20 + 0xB48 + 0x25;  // u8, what race_laps.cpp sets
 
 bool Ram(uint32_t a) { return Memory::IsObjectRam(a); }

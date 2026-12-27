@@ -53,6 +53,7 @@
 // Up to 12 players nothing here changes the game's behaviour, except in Retro Rewind with Item
 // Fever's items (OverflowActive).
 
+#include "guest_abi/guest_region.h"          // (armplayBigRacesRegions: MKW100's PAL addresses, translated)
 #include "abi_bridge.h"
 #include "hle/mii_racers.h"
 #include "guest_function_imports.h"
@@ -87,10 +88,10 @@ void TestProfiler_Dump();
 
 namespace {
 
-constexpr uint32_t kRaceHeapRacedataGlobal = 0x809BD728;  // RaceConfig::spInstance
+const uint32_t kRaceHeapRacedataGlobal = ::GuestRegion::Translate(0x809BD728u);// RaceConfig::spInstance
 constexpr uint32_t kRaceHeapPlayerCount = 0x24;           // u8, race scenario player count
 constexpr uint32_t kRaceHeapInlinePlayers = 12;
-constexpr uint32_t kRkSystem = 0x802A4080;                // EGG::System object
+const uint32_t kRkSystem = ::GuestRegion::Translate(0x802A4080u);// EGG::System object
 constexpr uint32_t kSceneManager = 0x54;
 constexpr uint32_t kCurrentScene = 0xC;
 constexpr uint32_t kSceneId = 0x28;
@@ -110,7 +111,7 @@ constexpr uint32_t kSceneParent = 0x20;
 constexpr uint32_t kSceneHeapDebug = 0x1C;
 constexpr uint32_t kRootHeapsSda = 0x5CA0;
 constexpr uint32_t kRootHeapDebug = 0x20;
-constexpr uint32_t kCreateExpHeapEx = 0x80198CA8;  // MEMCreateExpHeapEx(start, size, flags)
+const uint32_t kCreateExpHeapEx = ::GuestRegion::Translate(0x80198CA8u);// MEMCreateExpHeapEx(start, size, flags)
 // Zeroed blocks, as the struct heaps give (GameScene creates those with flag 1 and its objects
 // count on it: unzeroed arena blocks left a G3D heap's objects with stale fields), and thread
 // safe, as archives are loaded on another thread.
@@ -267,10 +268,10 @@ class DescendingFree {
 public:
     DescendingFree(CpuContext* ctx, uint32_t heap) : ctx_(ctx), heap_(heap), lists_(heap + 0x3C), below_(Memory::Read32(heap + 0x40)) {
         locked_ = (Memory::Read32(heap + 0x38) & 4) != 0;
-        if (locked_) Mutex(0x801A7EE4);  // OSLockMutex
+        if (locked_) Mutex(::GuestRegion::Translate(0x801A7EE4u));  // OSLockMutex
     }
     ~DescendingFree() {
-        if (locked_) Mutex(0x801A7FC0);  // OSUnlockMutex
+        if (locked_) Mutex(::GuestRegion::Translate(0x801A7FC0u));  // OSUnlockMutex
     }
     DescendingFree(const DescendingFree&) = delete;
     DescendingFree& operator=(const DescendingFree&) = delete;
@@ -738,7 +739,7 @@ void Allocated(uint32_t block, const Chain& chain) {
                 RT_LOGF("heap-guard", "watching victim %u (header 0x%08X)\n", g_ordinal, v.header);
             }
         }
-        if (chain[2] == 0x8055B344u && chain[3] == 0x805B89C0u) {
+        if (chain[2] == ::GuestRegion::Translate(0x8055B344u) && chain[3] == ::GuestRegion::Translate(0x805B89C0u)) {
             const auto now = std::chrono::steady_clock::now();
             if (g_victims.empty() || now - g_lastShadow > std::chrono::seconds(3)) {
                 if (!g_victims.empty()) RT_LOGF("heap-guard", "load %u: %u kart shadows\n", g_load, g_ordinal);
@@ -855,7 +856,7 @@ uint32_t RaceHeap_FallbackFree(CpuContext* ctx, uint32_t egg) {
     for (const uint32_t field : behind) {
         if (SceneRvlHeap(scene, field) == 0) continue;
         ctx->gpr[3] = Memory::Read32(scene + field);
-        InvokeIndirectCpu(0x80226C88, ctx);
+        InvokeIndirectCpu(::GuestRegion::Translate(0x80226C88u), ctx);
         free += ctx->gpr[3];
         *ctx = saved;
     }

@@ -13,6 +13,7 @@
 // index * 12 / count: 1st keeps the leader's entry and last the last entry. Up to 12 players the
 // game's function runs unchanged.
 
+#include "guest_abi/guest_region.h"          // (armplayBigRacesRegions: MKW100's PAL addresses, translated)
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
 #include "guest_abi/wide_bytes.h"
@@ -22,7 +23,7 @@
 
 namespace {
 
-constexpr uint32_t kRankParamsRacedataGlobal = 0x809BD728;  // RaceConfig::spInstance
+const uint32_t kRankParamsRacedataGlobal = ::GuestRegion::Translate(0x809BD728u);// RaceConfig::spInstance
 constexpr uint32_t kRankParamsPlayerCount = 0x24;           // u8, race scenario player count
 constexpr uint32_t kRankParamsEntries = 12;
 

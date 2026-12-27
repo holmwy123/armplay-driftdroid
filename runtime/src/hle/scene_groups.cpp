@@ -12,6 +12,7 @@
 // session turned away 13,000 models and a 255-racer one 3,000, and a bomb went off with no blast.
 // Up to 12 players the group is built unchanged.
 
+#include "guest_abi/guest_region.h"          // (armplayBigRacesRegions: MKW100's PAL addresses, translated)
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
 #include "guest_abi/wide_bytes.h"
@@ -30,7 +31,7 @@ namespace {
 
 constexpr uint32_t kScnStockPlayers = 12;
 constexpr uint32_t kScnStockChildren = 768;      // the constant in 0x80562444
-constexpr uint32_t kScnRacedata = 0x809BD728;    // Racedata*, u8 player count at +0x24
+const uint32_t kScnRacedata = ::GuestRegion::Translate(0x809BD728u);// Racedata*, u8 player count at +0x24
 
 bool gInCreateScnGroup = false;  // game thread only
 std::vector<uint32_t> gSceneGroups;  // the scene's ScnGroups, for ScnGroups_Check
@@ -85,7 +86,7 @@ constexpr uint32_t kScnRootStockObjects = 768;  // the constants in 0x80562180
 } // namespace
 
 extern "C" void ScnMgr_InitImpl_80562180(CpuContext* ctx) {
-    if (ctx->lr == 0x805B3B20u) gSceneGroups.clear();  // from ScnMgrRace::Init; a scene's other managers come after it
+    if (ctx->lr == ::GuestRegion::Translate(0x805B3B20u)) gSceneGroups.clear();  // from ScnMgrRace::Init; a scene's other managers come after it
     gInScnMgrInit = ScaledScnMgr(ctx->gpr[3]);
     MKW_GUEST_NEXT(80562180)(ctx);
     gInScnMgrInit = false;

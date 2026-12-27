@@ -914,7 +914,7 @@ extern "C" void KartLink_IsCPU_80590664(CpuContext* ctx) {
     MKW_GUEST_FUNC(80590664)(ctx);
     if (g_cpuDriven) {
         ctx->gpr[3] = ctx->gpr[0] & 3;
-    } else if (NetplayHumanPaths() && ctx->gpr[3] != 0 && caller >= 0x80570000u && caller < 0x805A0000u) {
+    } else if (NetplayHumanPaths() && ctx->gpr[3] != 0 && caller >= ::GuestRegion::Translate(0x80570000u) && caller < ::GuestRegion::Translate(0x805A0000u)) {
         // Netplay: a remote human's kart simulation takes the human paths, as a real online
         // racer's does (Kart::Move 0x8057A8B4: a CPU's boost speed factor jumps to its target where a
         // human's ramps up; 0x8057B9BC, 0x80587D68, Kart::Status 0x805959D4, 0x80597A88). Only for

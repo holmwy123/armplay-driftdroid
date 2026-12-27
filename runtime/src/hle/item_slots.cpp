@@ -15,6 +15,7 @@
 // not a reconstruction: the game has no data for 13+ players. Up to 12 players the game's own remap
 // runs unchanged.
 
+#include "guest_abi/guest_region.h"          // (armplayBigRacesRegions: MKW100's PAL addresses, translated)
 #include "kart_workers.h"
 #include "abi_bridge.h"
 #include "hle/mod_build.h"
@@ -37,8 +38,8 @@ constexpr uint32_t kRowBytes = 0x26;      // 19 items x u16
 constexpr uint32_t kFeverRowBytes = 0x56; // Item Fever's 43 items x u16 (its patches: mulli 0x56 at 0x807BAD5C)
 constexpr uint32_t kCloudColumn = 14 * 2;  // Thunder Cloud (ItemId 14), u16, same column with Item Fever
 constexpr uint32_t kCpuTableOffset = 0x18;  // {rows, table*} of the CPU table; the player table is at +0x10
-constexpr uint32_t kNewArray = 0x80229DF0;     // operator new[](size), the current heap
-constexpr uint32_t kDeleteArray = 0x80229EE0;  // operator delete[](void*)
+const uint32_t kNewArray = ::GuestRegion::Translate(0x80229DF0u);// operator new[](size), the current heap
+const uint32_t kDeleteArray = ::GuestRegion::Translate(0x80229EE0u);// operator delete[](void*)
 
 uint32_t CallGuest(CpuContext* ctx, uint32_t function, uint32_t argument) {
     ctx->gpr[3] = argument;
@@ -145,7 +146,7 @@ extern "C" void ItemSlotData_Init_807baf48(CpuContext* ctx) {
     const uint32_t self = ctx->gpr[3];
     MKW_GUEST_NEXT(807BAF48)(ctx);
     if (Memory::Read32(self + kPlayerCountOffset) <= kItemMapPlayers) return;
-    if (Memory::Read8(0x809C38B9) != 0 || Memory::Read8(0x809C38BA) != 0) return;  // already remapped
+    if (Memory::Read8(::GuestRegion::Translate(0x809C38B9u)) != 0 || Memory::Read8(::GuestRegion::Translate(0x809C38BAu)) != 0) return;  // already remapped
     const CpuContext saved = *ctx;
     for (const uint32_t table : {0x10u, 0x18u}) {
         *ctx = saved;

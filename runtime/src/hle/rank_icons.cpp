@@ -15,6 +15,7 @@
 // however many places a player passes. Textures must sit in MEM1/MEM2: the GX layer rejects texture
 // data outside them (a fixed runtime span gave "GXLoadTexObj rejected data-out-of-range").
 
+#include "guest_abi/guest_region.h"          // (armplayBigRacesRegions: MKW100's PAL addresses, translated)
 #include "rank_icons.h"
 #include "rank_compose.h"
 #include "save_state.h"
@@ -44,11 +45,11 @@ namespace {
 constexpr uint32_t kFirstPlace = 13;
 constexpr uint32_t kLastPlace = PlayerSlots::kMaxPlayers;
 constexpr uint32_t kMaxTplBytes = 0xB440;  // a 180x128 RGB5A3 TPL is 0xB440 bytes (64x64 RGBA8: 0x4040)
-constexpr uint32_t kIconRkSystem = 0x802A4080;
+const uint32_t kIconRkSystem = ::GuestRegion::Translate(0x802A4080u);
 constexpr uint32_t kIconSceneManager = 0x54;    // EGG::SceneManager*: current scene at +0xC
 constexpr uint32_t kIconStructsDebug = 0xC90;   // GameScene: EGG::ExpHeap* (MEM2; see race_heap.cpp)
 constexpr uint32_t kIconRvlHeap = 0x10;
-constexpr uint32_t kIconAllocFromExpHeap = 0x80198D88;  // MEMAllocFromExpHeapEx(heap, size, align)
+const uint32_t kIconAllocFromExpHeap = ::GuestRegion::Translate(0x80198D88u);// MEMAllocFromExpHeapEx(heap, size, align)
 
 // This race's buffers: the bound copy of `place` at `tpl` (0: not allocated yet).
 constexpr uint32_t kSlots = 12;
@@ -360,7 +361,7 @@ void WatchIcon(size_t index, const IconCounter& counter, uint32_t place, uint32_
         const double ms = std::chrono::duration<double, std::milli>(now - w.since).count();
         if (w.run > w.longest) { w.longest = w.run; w.longestMs = ms; }
     }
-    const uint32_t info = Memory::Read32(0x809BD730), frame = info ? Memory::Read32(info + 0x20) : 0;
+    const uint32_t info = Memory::Read32(::GuestRegion::Translate(0x809BD730u)), frame = info ? Memory::Read32(info + 0x20) : 0;
     if (w.frames % 60 == 0) {
         RT_LOGF("rank-icons", "counter %zu frame %u: place %u of %u, %s; %u of %u frames late, longest %u (%.0f ms), hidden %u\n", index, frame,
                 place, racers, right ? "right" : "late", w.late, w.frames, w.longest, w.longestMs, w.hidden);

@@ -15,6 +15,7 @@
 // is scaled by the same factor: at 100 players 2,500 frames, about 42 seconds. A gameplay choice:
 // the game has no data for 13+ players. Up to 12 players everything runs unchanged.
 
+#include "guest_abi/guest_region.h"          // (armplayBigRacesRegions: MKW100's PAL addresses, translated)
 #include "kart_workers.h"
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
@@ -41,12 +42,12 @@ constexpr bool kScaleItemLimits = true;
 // 100-racer oracle race: 14 of 648 pulls (2.2%) -> 8 of 662 (1.2%).
 constexpr bool kRarerFieldItems = true;
 constexpr uint32_t kItemStockPlayers = 12;
-constexpr uint32_t kItemRacedata = 0x809BD728;      // Racedata*, u8 player count at +0x24
-constexpr uint32_t kItemObjProperties = 0x809C2F48; // Item::ObjProperties[15]
+const uint32_t kItemRacedata = ::GuestRegion::Translate(0x809BD728u);// Racedata*, u8 player count at +0x24
+const uint32_t kItemObjProperties = ::GuestRegion::Translate(0x809C2F48u);// Item::ObjProperties[15]
 constexpr uint32_t kItemObjStride = 0x74;
 constexpr uint32_t kItemObjLimit = 0x4;
 constexpr uint32_t kItemObjKinds = 15;
-constexpr uint32_t kItemTable = 0x809C36A0;         // by ItemId, stride 0x1C: ItemObjId +0x4, how many +0x8
+const uint32_t kItemTable = ::GuestRegion::Translate(0x809C36A0u);// by ItemId, stride 0x1C: ItemObjId +0x4, how many +0x8
 constexpr uint32_t kItemCooldownFrames = 300;       // the game's own constant in 0x807BB380
 
 // ItemObjId: 5 blue shell, 6 lightning, 10 blooper, 11 POW. Their cooldown timers are

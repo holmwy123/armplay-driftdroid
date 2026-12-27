@@ -27,6 +27,7 @@
 // putting a light that is still in use back on the free list. Up to 12 players nothing here
 // changes the game's behaviour.
 
+#include "guest_abi/guest_region.h"          // (armplayBigRacesRegions: MKW100's PAL addresses, translated)
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
 #include "guest_abi/wide_bytes.h"
@@ -44,7 +45,7 @@
 
 namespace {
 
-constexpr uint32_t kLightRacedataGlobal = 0x809BD728;  // RaceConfig::spInstance
+const uint32_t kLightRacedataGlobal = ::GuestRegion::Translate(0x809BD728u);// RaceConfig::spInstance
 constexpr uint32_t kLightPlayerCount = 0x24;           // u8, race scenario player count
 constexpr uint32_t kLightInlinePlayers = 12;
 // LightMgrHolder: nw4r::ut::List acquiredLightsList at 0x0 (head, tail, u16 count, u16 link offset)
@@ -61,10 +62,10 @@ MKW_SAVE_STATE(g_sharedLights, g_nextShared);
 constexpr uint32_t kLightPoolKarts = 48;     // so many karts fit in the game's pool
 constexpr uint32_t kLightKeepKarts = 12;     // past that, so many keep real ones
 constexpr uint32_t kLightSize = 0x58;
-constexpr uint32_t kLightNew = 0x80229DCC;   // operator new(size), the current heap
-constexpr uint32_t kLightInit = 0x80560648;  // (Light*, number, also its scene light and ambient colour)
+const uint32_t kLightNew = ::GuestRegion::Translate(0x80229DCCu);// operator new(size), the current heap
+const uint32_t kLightInit = ::GuestRegion::Translate(0x80560648u);// (Light*, number, also its scene light and ambient colour)
 constexpr uint32_t kLightNumbers = 8;
-constexpr uint32_t kLightModelSet = 0x8055D920;  // (ModelDirector*, s8 light set): for all its materials
+const uint32_t kLightModelSet = ::GuestRegion::Translate(0x8055D920u);// (ModelDirector*, s8 light set): for all its materials
 constexpr uint32_t kLightModelLight = 0x40;  // ModelDirector: the Light it was given
 // Light
 constexpr uint32_t kLightSet = 0x10, kLightManager = 0x14, kLightNumberBefore = 0x20, kLightNumber = 0x21, kLightColour = 0x44, kLightAmbient = 0x48, kLightShown = 0x4C;

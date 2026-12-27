@@ -14,6 +14,7 @@
 // each racer, it calls Kart::Movement::ApplyInk and clears the strength. That loop ends at racer 11, so all others were marked and
 // never inked. BlooperInkRest does it for them, right after Item::Manager::Update.
 
+#include "guest_abi/guest_region.h"          // (armplayBigRacesRegions: MKW100's PAL addresses, translated)
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
 #include "memory.h"
@@ -28,17 +29,17 @@
 
 namespace {
 
-constexpr uint32_t kRacedata = 0x809BD728;         // RaceConfig*: player slots, team at +0xF4
-constexpr uint32_t kRaceinfo = 0x809BD730;         // Raceinfo*: players** +0xC, place->player u8 +0x18
-constexpr uint32_t kKartManager = 0x809C18F8;      // KartPlayer** at +0x20
-constexpr uint32_t kTeamBattleFlag = 0x809C38BB;   // non-zero: every rival gets strength 2
-constexpr uint32_t kTeamCheckFlag = 0x809C38BD;    // non-zero: team-mates are left out
-constexpr uint32_t kItemManager = 0x809C3618;      // item players at +0x14, 0x248 apart
+const uint32_t kRacedata = ::GuestRegion::Translate(0x809BD728u);// RaceConfig*: player slots, team at +0xF4
+const uint32_t kRaceinfo = ::GuestRegion::Translate(0x809BD730u);// Raceinfo*: players** +0xC, place->player u8 +0x18
+const uint32_t kKartManager = ::GuestRegion::Translate(0x809C18F8u);// KartPlayer** at +0x20
+const uint32_t kTeamBattleFlag = ::GuestRegion::Translate(0x809C38BBu);// non-zero: every rival gets strength 2
+const uint32_t kTeamCheckFlag = ::GuestRegion::Translate(0x809C38BDu);// non-zero: team-mates are left out
+const uint32_t kItemManager = ::GuestRegion::Translate(0x809C3618u);// item players at +0x14, 0x248 apart
 constexpr uint32_t kItemPlayerStride = 0x248;
 constexpr uint32_t kScreenDistance = 0x808A5860;   // f32[3] by weight class
 constexpr uint32_t kScreenScale = 0x808A586C;      // f32[3] by weight class
 constexpr uint32_t kGessoManager = 0x809C3648;
-constexpr uint32_t kItemPlayerCount = 0x809C38B8;  // the racers
+const uint32_t kItemPlayerCount = ::GuestRegion::Translate(0x809C38B8u);// the racers
 constexpr uint32_t kInkDelays = 0x808D1DA0;        // s32[12]: a racer's ink comes three times that many frames after the start
 constexpr uint32_t kTwelfthStrength = 1;           // 3 - (12 - 1) / 4
 
@@ -73,7 +74,7 @@ bool LeftOut(uint32_t user, uint32_t player) {
     if (static_cast<int32_t>(Memory::Read32(itemPlayer + 0x240)) > 0) {
         return true;
     }
-    return (flags8 & 0x80000010) != 0 || (flags12 & 0x8008000) != 0;
+    return (flags8 & ::GuestRegion::Translate(0x80000010u)) != 0 || (flags12 & 0x8008000) != 0;
 }
 
 // The original's second loop (0x807A9980..0x807A99E8) for one racer: a local racer's screen ink.

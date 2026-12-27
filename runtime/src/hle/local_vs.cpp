@@ -1,4 +1,5 @@
 // Local offline VS integration. Guest memory is only touched on the game thread.
+#include "guest_abi/guest_region.h"          // (armplayBigRacesRegions: MKW100's PAL addresses, translated)
 #include "kart_workers.h"
 #include "local_vs.h"
 #include "abi_bridge.h"
@@ -366,7 +367,7 @@ bool PlaceSound() { return local_vs_detail::placeSound.load(); }
 
 // SectionMgr (0x809C1E38) +0x98 -> +0x124, low byte.
 uint32_t SectionLocalPlayers() {
-    const uint32_t mgr = Memory::Read32(0x809C1E38);
+    const uint32_t mgr = Memory::Read32(::GuestRegion::Translate(0x809C1E38u));
     const uint32_t section = mgr ? Memory::Read32(mgr + 0x98) : 0;
     return section ? Memory::Read8(section + 0x124 + 3) : 0;
 }
@@ -803,7 +804,7 @@ void TestItems(CpuContext* ctx, uint32_t info) {
     static int64_t lastTime=0;
     const int64_t now=local_vs_detail::NowMs();
     const uint32_t frame=Memory::Read32(info+0x20);
-    if (observedInfo!=info || frame<lastFrame || (Memory::Read32(0x809C1874)&1)) {
+    if (observedInfo!=info || frame<lastFrame || (Memory::Read32(::GuestRegion::Translate(0x809C1874u))&1)) {
         observedInfo=info; lastFrame=frame; lastTime=now;
     } else if (now-lastTime>=1000) {
         local_vs_detail::simulationRate=uint32_t((frame-lastFrame)*1000/(now-lastTime));
@@ -1311,12 +1312,12 @@ void SetPaneMessage(CpuContext* ctx, const CpuContext& saved, uint32_t control, 
     *ctx = saved;
     ctx->gpr[1] = info - 0x80;
     ctx->gpr[3] = control; ctx->gpr[4] = pane; ctx->gpr[5] = bmg; ctx->gpr[6] = info;
-    InvokeIndirectCpu(0x8063DCBC, ctx);
+    InvokeIndirectCpu(::GuestRegion::Translate(0x8063DCBCu), ctx);
 }
 
 // CtrlRaceResult::Fill(control, place, player) with the place text set for any place.
 void FillPlace(CpuContext* ctx, const CpuContext& saved, uint32_t control, uint32_t place, uint32_t player) {
-    Call(ctx, saved, 0x807F5FEC, control, std::min(place, kRows), player);
+    Call(ctx, saved, ::GuestRegion::Translate(0x807F5FECu), control, std::min(place, kRows), player);
     if (place <= kRows) return;
     const uint32_t ordinal = CustomMessages::PlaceBmg(place);
     SetPaneMessage(ctx, saved, control, kPositionPane, ordinal ? ordinal : kIntegerMessage, place);
@@ -1342,18 +1343,18 @@ void FillRaceRow(CpuContext* ctx, const CpuContext& saved, uint32_t pg, uint32_t
     const uint32_t before = e.total - e.earned;
     FillPlace(ctx, saved, control, place, player);
     const bool vr = Netplay::VrRace();
-    Call(ctx, saved, 0x807F56D4, control, animate ? before : after, vr ? kVrMessage : kNumberMessage);  // FillScore
+    Call(ctx, saved, ::GuestRegion::Translate(0x807F56D4u), control, animate ? before : after, vr ? kVrMessage : kNumberMessage);  // FillScore
     if (animate) {
         // Worldwide: FillScoreDiff's online timing (game modes 7..10: the change over a set time, up
         // or down). Its offline step is a fixed amount a frame, so +289 VR was cut off by the results
         // pages' timeout (ww-play-f) and a change down never ended the page (wfc15-vr).
         const uint32_t mode = Memory::Read32(rd + 0xB70);
         if (vr) Memory::Write32(rd + 0xB70, kOnlineVs);
-        Call(ctx, saved, 0x807F579C, control, after - before, row == 0 ? 1 : 0);  // FillScoreDiff
+        Call(ctx, saved, ::GuestRegion::Translate(0x807F579Cu), control, after - before, row == 0 ? 1 : 0);  // FillScoreDiff
         if (vr) Memory::Write32(rd + 0xB70, mode);
     }
     SetPaneMessage(ctx, saved, control, kPointsPane, kSignedMessage, e.earned);  // "+N" of this racer
-    Call(ctx, saved, Memory::Read32(rd + 0xB70) == 0 ? 0x807F595C : 0x807F52F4, control, player);  // time or name
+    Call(ctx, saved, Memory::Read32(rd + 0xB70) == 0 ? ::GuestRegion::Translate(0x807F595Cu) : ::GuestRegion::Translate(0x807F52F4u), control, player);  // time or name
     rowPlayer[row] = player;
     Teams::TintResultRow(ctx, control, player);
     *ctx = saved;
@@ -1366,8 +1367,8 @@ void FillTeamRow(CpuContext* ctx, const CpuContext& saved, uint32_t pg, uint32_t
     for (const auto& e : rows) if (Teams::TeamOf(e.id) == s.team) { best = e.id; break; }  // rows: best total first
     const uint32_t control = Control(pg, row);
     FillPlace(ctx, saved, control, place, best);
-    Call(ctx, saved, 0x807F56D4, control, s.Score(), kNumberMessage);  // FillScore: average or total
-    Call(ctx, saved, 0x8063DEEC, control, kGetPointPane);
+    Call(ctx, saved, ::GuestRegion::Translate(0x807F56D4u), control, s.Score(), kNumberMessage);  // FillScore: average or total
+    Call(ctx, saved, ::GuestRegion::Translate(0x8063DEECu), control, kGetPointPane);
     SetPaneMessage(ctx, saved, control, kNamePane, CustomMessages::TeamNameBmg(Teams::ColourIndexOf(s.team), Teams::ScoreByAverage()), 0);
     rowPlayer[row] = best;
     Teams::TintResultRow(ctx, control, best);
@@ -1388,9 +1389,9 @@ void FillStandingsRows(CpuContext* ctx, const CpuContext& saved, uint32_t pg,
         const uint32_t entry = Memory::Read32(pg + 0x1A4) + 12 * row;
         Memory::Write32(entry, e.total); Memory::Write32(entry + 4, e.earned); WideBytes::Write(entry + 8, e.id);
         FillPlace(ctx, saved, control, index + 1, e.id);
-        Call(ctx, saved, 0x807F56D4, control, e.total, Netplay::VrRace() ? kVrMessage : kNumberMessage);
-        Call(ctx, saved, 0x8063DEEC, control, kGetPointPane);  // as the game's standings page does
-        Call(ctx, saved, 0x807F52F4, control, e.id);           // FillName
+        Call(ctx, saved, ::GuestRegion::Translate(0x807F56D4u), control, e.total, Netplay::VrRace() ? kVrMessage : kNumberMessage);
+        Call(ctx, saved, ::GuestRegion::Translate(0x8063DEECu), control, kGetPointPane);  // as the game's standings page does
+        Call(ctx, saved, ::GuestRegion::Translate(0x807F52F4u), control, e.id);           // FillName
         rowPlayer[row] = e.id;
         Teams::TintResultRow(ctx, control, e.id);
         *ctx = saved;
@@ -1567,7 +1568,7 @@ extern "C" void LocalVs_LeaderboardScroll_8085c0c4(CpuContext* ctx) {
     const int roll = RollRows(frameTime);
     KeepPageOpen(pg, frameTime);
     const CpuContext saved = *ctx;
-    Call(ctx, saved, 0x805EEE0C, 0);  // ManipulatorManager::GetControllerHolder(0)
+    Call(ctx, saved, ::GuestRegion::Translate(0x805EEE0Cu), 0);  // ManipulatorManager::GetControllerHolder(0)
     const uint32_t holder = ctx->gpr[3];
     *ctx = saved;
     if (holder < 0x80000000u) return;
@@ -1769,7 +1770,7 @@ void PollFinishNow(CpuContext* ctx) {
     // 0x8085BC10), battle when a team's wins (+0x68, +0x6C) reach +0x64.
     static const bool testFinal = std::getenv("MKW100_TEST_FINAL") != nullptr;
     if (testFinal && BootRace::Scripted() && info >= 0x80000000u && Memory::Read32(info + 0x20) == 1) {
-        const uint32_t mgr = Memory::Read32(0x809C1E38);
+        const uint32_t mgr = Memory::Read32(::GuestRegion::Translate(0x809C1E38u));
         const uint32_t global = mgr != 0 ? Memory::Read32(mgr + 0x98) : 0;
         if (global != 0) {
             const bool battle = Memory::Read32(Memory::Read32(MKW_GADDR(809BD728)) + 0x20 + 0xB50) == 3;
@@ -1988,7 +1989,7 @@ namespace {
 constexpr uint32_t kAwardNamePane = 0x80892C57;   // "mii_name": the name text box of an item
 constexpr uint32_t kAwardPointPane = 0x80892C69;  // "point": its score
 constexpr uint32_t kAwardMessage = 0x488;         // the page's congratulations control
-constexpr uint32_t kSetMessageAll = 0x8063DDB4;   // LayoutUIControl::SetMessageAll(control, bmg, info)
+const uint32_t kSetMessageAll = ::GuestRegion::Translate(0x8063DDB4u);// LayoutUIControl::SetMessageAll(control, bmg, info)
 
 void LocalVsAwardTeamRows(CpuContext* ctx, uint32_t page, const std::vector<Teams::AwardRow>& rows) {
     constexpr uint32_t kItems = 12;
@@ -2002,7 +2003,7 @@ void LocalVsAwardTeamRows(CpuContext* ctx, uint32_t page, const std::vector<Team
             continue;
         }
         results_scroll::Call(ctx, saved, MKW_GADDR(805BBBD0), item, rows[k].slot, 0, flag);  // SetValues
-        results_scroll::Call(ctx, saved, 0x8063DCBC, item, kAwardNamePane,
+        results_scroll::Call(ctx, saved, ::GuestRegion::Translate(0x8063DCBCu), item, kAwardNamePane,
                              CustomMessages::TeamNameBmg(rows[k].colour, Teams::ScoreByAverage()), 0);
         results_scroll::SetPaneMessage(ctx, saved, item, kAwardPointPane, results_scroll::kIntegerMessage, rows[k].score);
         *ctx = saved;
@@ -2127,18 +2128,18 @@ REGISTER_NATIVE_WRAPPER_AS(0x8083F988, LocalVs_GpClassClick_8083f988, "LocalVs_G
 // reads false for exactly those callers in an offline battle: the menus load the normal allkart
 // archive and offer every vehicle. (The race itself still loads team colours where they exist.)
 extern "C" void LocalVs_IsBattle_80860a8c(CpuContext* ctx) {
-    switch (ctx->lr) {
-    case 0x805F55A0: case 0x805F563C:  // Pages::ModelRenderer::OnActivate: team colour, archive colour
-    case 0x805F5778: case 0x805F5834:  // LoadKartModelsByCharacter and its twin: archive colour
-    case 0x8081E594: case 0x8081EDF8:  // MenuModelBRRESHandle::BindKartBRRES / LoadKartModel: names
-    case 0x8084A46C: case 0x8084A618:  // MultiKartSelect::FillPossibleKarts and its count
+    // (armplayBigRacesRegions: the callers by their PAL names, matched in this game's region)
+    const uint32_t lr = ctx->lr;
+    using ::GuestRegion::Is;
+    if (Is<0x805F55A0>(lr) || Is<0x805F563C>(lr) ||  // Pages::ModelRenderer::OnActivate: team colour, archive colour
+        Is<0x805F5778>(lr) || Is<0x805F5834>(lr) ||  // LoadKartModelsByCharacter and its twin: archive colour
+        Is<0x8081E594>(lr) || Is<0x8081EDF8>(lr) ||  // MenuModelBRRESHandle::BindKartBRRES / LoadKartModel: names
+        Is<0x8084A46C>(lr) || Is<0x8084A618>(lr)) {  // MultiKartSelect::FillPossibleKarts and its count
         if (const uint32_t rd = Memory::Read32(MKW_GADDR(809BD728)); rd != 0 && Memory::Read32(rd + 0x1760) == 3) {
             ctx->gpr[3] = 0;
             ctx->cr = (ctx->cr & 0x0FFFFFFFu) | 0x20000000u;  // cr0 = eq, as the vanilla cmpwi r0, 0
             return;
         }
-        break;
-    default: break;
     }
     MKW_GUEST_NEXT(80860A8C)(ctx);
 }
@@ -2168,30 +2169,5 @@ extern "C" void LocalVs_BalloonsPosition_8059098c(CpuContext* ctx) {
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8059098C, LocalVs_BalloonsPosition_8059098c, "LocalVs_BalloonsPosition_8059098c");
 
-// Retro Rewind's leaderboard display (rr-pulsar UI/Leaderboard/LeaderboardDisplay.cpp; L/R or the
-// d-pad toggles names and times) refills every result row after the page is filled:
-// fillLeaderboardResults gives row i the racer in place i + 1 (Raceinfo playerIdInEachPosition)
-// through fillLeaderboardResult (0x81859FDC, CtrlRaceResult&, playerId), which calls FillName or
-// FillFinishTime. Past 12 racers the rows show a window (149th-160th), so each row got the name of
-// a top-12 racer under another racer's icon and place (the player's own row a CPU's skin name;
-// the series standings page, which Retro Rewind does not refill, was right). The row's racer is
-// the one this page shows in it. Known Retro Rewind build only.
-extern "C" void LocalVs_RrFillLeaderboardResult_81859fdc(CpuContext* ctx) {
-    using namespace results_scroll;
-    if (ModBuild::HasKnownRetroRewindCode() && page != 0 && count > kRows) {
-        for (uint32_t row = 0; row < kRows; ++row) {
-            if (Control(page, row) == ctx->gpr[3]) {
-                static uint32_t logged = 0;
-                if (ctx->gpr[4] != rowPlayer[row] && logged < 24) {
-                    ++logged;
-                    RT_LOGF("local-vs", "leaderboard row %u: racer %u (Retro Rewind's display gave %u)\n", row,
-                            rowPlayer[row], ctx->gpr[4]);
-                }
-                ctx->gpr[4] = rowPlayer[row];
-                break;
-            }
-        }
-    }
-    MKW_GUEST_NEXT(81859FDC)(ctx);
-}
-REGISTER_NATIVE_WRAPPER_AS(0x81859FDC, LocalVs_RrFillLeaderboardResult_81859fdc, "LocalVs_RrFillLeaderboardResult_81859fdc");
+// (ArmPlay big races: MKW100's Retro Rewind leaderboard row fix is left out until that pack is ported)
+
