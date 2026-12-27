@@ -235,7 +235,14 @@ static void ArmPlayTestAutopilot(PADStatus* statuses)
     PADStatus& p = statuses[0];
     p = PADStatus{};
     p.err = PAD_ERR_NONE;
-    if (g_playerDriving.load(std::memory_order_relaxed)) {
+    // (a guest's karts never moved in the 2026-12-26 tests: the game's own "driving" check said no there, so in a race run in step
+    // the autopilot drives anyway, and says once what that check found)
+    const bool drivingNow = g_playerDriving.load(std::memory_order_relaxed);
+    if (ArmLink::Synced() && !drivingNow) {
+        static bool said = false;
+        if (!said) { said = true; ArmLink::Note("autopilot: in a race in step but the driving check says no (driving anyway)"); }
+    }
+    if (drivingNow || ArmLink::Synced()) {
         p.button = PAD_BUTTON_A;
         // (armplayTestAutopilotRoute, 2026-12-26: the weave alone never finished a lap in 10 minutes, so no race ended and Next Race
         // went untested. Now it steers along the computer racers' route: the next route point, heading from where the kart was 10
@@ -284,9 +291,12 @@ static void ArmPlayTestAutopilot(PADStatus* statuses)
                     if (hx * hx + hz * hz > 25.0) {
                         const double angle = std::atan2(hz * dx - hx * dz, hx * dx + hz * dz);
                         steer = -sign * angle * 1.6;
-                        if (tick % 300u == 0u)
-                            std::fprintf(stderr, "[armplay] autopilot: point %d of %d, %.0f away, angle %.2f, steer %.2f, kart %.0f %.0f %.0f\n", target,
-                                         routeCount, std::sqrt(dist2(target)), angle, steer, pos[0], pos[1], pos[2]);
+                        if (tick % 300u == 0u) {
+                            char line[200];
+                            std::snprintf(line, sizeof(line), "autopilot: point %d of %d, %.0f away, angle %.2f, steer %.2f, kart %.0f %.0f %.0f", target,
+                                          routeCount, std::sqrt(dist2(target)), angle, steer, pos[0], pos[1], pos[2]);
+                            ArmLink::Note("%s", line);
+                        }
                         steered = true;
                         badFrames = std::fabs(angle) > 2.0 ? badFrames + 1 : std::max(0, badFrames - 2);
                         if (badFrames > 300) {

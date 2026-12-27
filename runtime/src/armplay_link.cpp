@@ -1521,13 +1521,22 @@ int CourseRoute(float* xyz, int maxPoints) {
     uint32_t map = 0, acc = 0, entries = 0, e = 0, raw = 0;
     if (!Memory::TryRead32(MKW_GADDR(809BD6E8), map) || map == 0 || !Memory::TryRead32(map + 0x08, acc) || acc == 0) return 0;
     if (!Memory::TryRead32(acc, entries) || entries == 0 || !Memory::TryRead32(entries, e) || e == 0 || !Memory::TryRead32(e, raw) || raw < 8) return 0;
-    uint32_t magic = 0;
-    if (!Memory::TryRead32(raw - 8, magic) || magic != 0x454E5054u) {          // 'ENPT'
+    // (the 3rd try found 'KTPT', the start points, there: the KMP's sections come one after another, KTPT then ENPT, so the ENPT
+    // header is looked for after it)
+    uint32_t magic = 0, header = raw - 8;
+    bool found = false;
+    for (uint32_t step = 0; step < 0x4000; step += 4) {
+        if (!Memory::TryRead32(header + step, magic)) break;
+        if (magic == 0x454E5054u) { header += step; found = true; break; }          // 'ENPT'
+    }
+    if (!found) {
         static bool said = false;
-        if (!said) { said = true; LogShared("autopilot: no ENPT header before the first route point (found %08x)", magic); }
+        if (!said) { said = true; LogShared("autopilot: no ENPT section after the start points"); }
         return 0;
     }
-    const int count = std::min<int>(Memory::Read16(raw - 4), maxPoints);
+    raw = header + 8;
+    const int count = std::min<int>(Memory::Read16(header + 4), maxPoints);
+    { static int said = -1; if (said != count) { said = count; LogShared("autopilot: route of %d points from the course file", count); } }
     int got = 0;
     for (int i = 0; i < count; ++i) {
         const uint32_t at = raw + 0x14u * static_cast<uint32_t>(i);
