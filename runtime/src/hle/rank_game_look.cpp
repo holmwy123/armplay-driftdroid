@@ -273,13 +273,14 @@ std::vector<uint8_t> Rgba(uint32_t place, uint32_t racers) {
     const std::string digits = std::to_string(place);
     std::vector<Image> parts;
     std::vector<int> overlap;
-    for (char ch : digits) { parts.push_back(Tint(g_glyph[ch], colour)); overlap.push_back(6); }
+    for (char ch : digits) { parts.push_back(Tint(g_glyph[ch], colour)); overlap.push_back(12); }          // (the game's 10th: the 0 sits 12 px into the 1)
+    overlap.back() = 22;          // (and the suffix tucks 22 px under the last digit)
     // the suffix as English has it: 21st, 22nd, 23rd, but 11th-13th, 111th-113th (the game's own letters from 1st, 2nd, 3rd, 4th)
     const uint32_t last2 = place % 100, last = place % 10;
     const char* suffix = (last2 >= 11 && last2 <= 13) ? "th" : last == 1 ? "sT" : last == 2 ? "nd" : last == 3 ? "rD" : "th";
-    parts.push_back(Tint(g_glyph[suffix[0]], colour)); overlap.push_back(2);
+    parts.push_back(Tint(g_glyph[suffix[0]], colour)); overlap.push_back(3);
     parts.push_back(Tint(g_glyph[suffix[1]], colour)); overlap.push_back(0);
-    int width = 10;
+    int width = 8;
     for (size_t i = 0; i < parts.size(); ++i) width += parts[i].w - overlap[i];
     Image canvas;
     canvas.w = std::max(width, 1); canvas.h = kH;
@@ -297,31 +298,35 @@ std::vector<uint8_t> Rgba(uint32_t place, uint32_t racers) {
         }
         x += p.w - overlap[i];
     }
-    // into the game's 180x128: narrowed when wider (as the game's own 10th-12th are), else centred
+    // into the game's 180x128: centred; when wider, shrunk evenly in both directions and kept on the bottom line (user 2026-12-27:
+    // narrowing only the width made the digits thinner than the game's own)
     std::vector<uint8_t> out(size_t(kW) * kH * 4, 0);
-    if (canvas.w <= kW) {
-        const int off = (kW - canvas.w) / 2;
-        for (int y = 0; y < kH; ++y) std::copy_n(canvas.at(0, y), size_t(canvas.w) * 4, &out[(size_t(y) * kW + off) * 4]);
-    } else {
-        const float scale = float(canvas.w) / kW;
-        for (int y = 0; y < kH; ++y) for (int ox = 0; ox < kW; ++ox) {
-            const float x0 = ox * scale, x1 = (ox + 1) * scale;
-            float acc[4] = {}, wsum = 0;
+    const float scale = canvas.w <= kW ? 1.0f : float(canvas.w) / kW;          // source pixels per output pixel
+    const int outW = int(std::lround(canvas.w / scale)), outH = int(std::lround(kH / scale));
+    const int offX = (kW - outW) / 2, offY = kH - outH;
+    for (int oy = 0; oy < outH; ++oy) for (int ox = 0; ox < outW; ++ox) {
+        const float x0 = ox * scale, x1 = (ox + 1) * scale, y0 = oy * scale, y1 = (oy + 1) * scale;
+        float acc[4] = {}, wsum = 0;
+        for (int sy = int(y0); sy < int(std::ceil(y1)) && sy < kH; ++sy) {
+            const float wy = std::min(y1, float(sy + 1)) - std::max(y0, float(sy));
+            if (wy <= 0) continue;
             for (int sx = int(x0); sx < int(std::ceil(x1)) && sx < canvas.w; ++sx) {
-                const float wgt = std::min(x1, float(sx + 1)) - std::max(x0, float(sx));
-                if (wgt <= 0) continue;
-                const uint8_t* s = canvas.at(sx, y);
+                const float wx = std::min(x1, float(sx + 1)) - std::max(x0, float(sx));
+                if (wx <= 0) continue;
+                const float wgt = wx * wy;
+                const uint8_t* s = canvas.at(sx, sy);
                 const float a = s[3] / 255.f;
                 for (int k = 0; k < 3; ++k) acc[k] += s[k] * a * wgt;
-                acc[3] += s[3] * wgt; wsum += wgt;
-            }
-            uint8_t* d = &out[(size_t(y) * kW + ox) * 4];
-            if (wsum > 0 && acc[3] > 0) {
-                const float alpha = acc[3] / wsum;
-                for (int k = 0; k < 3; ++k) d[k] = uint8_t(std::clamp(acc[k] / wsum / (alpha / 255.f), 0.f, 255.f));
-                d[3] = uint8_t(std::clamp(alpha, 0.f, 255.f));
+                acc[3] += s[3] * wgt;
+                wsum += wgt;
             }
         }
+        const int dx = ox + offX, dy = oy + offY;
+        if (dx < 0 || dx >= kW || dy < 0 || dy >= kH || wsum <= 0 || acc[3] <= 0) continue;
+        uint8_t* d = &out[(size_t(dy) * kW + dx) * 4];
+        const float alpha = acc[3] / wsum;
+        for (int k = 0; k < 3; ++k) d[k] = uint8_t(std::clamp(acc[k] / wsum / (alpha / 255.f), 0.f, 255.f));
+        d[3] = uint8_t(std::clamp(alpha, 0.f, 255.f));
     }
     return out;
 }
