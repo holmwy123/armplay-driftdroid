@@ -121,10 +121,33 @@ bool Tpl(const std::vector<uint8_t>& d, Image& im) {
     return false;
 }
 
-// The picture's pieces, left to right: each a full-height strip of the pixels nearest one bright shape
+// 8-neighbour distance (in steps, up to `cap`) from every pixel to the nearest `true` one
+std::vector<uint8_t> StepsTo(const std::vector<uint8_t>& mask, int w, int h, int cap) {
+    std::vector<uint8_t> d(mask.size(), uint8_t(cap + 1));
+    std::deque<int> q;
+    for (size_t i = 0; i < mask.size(); ++i) if (mask[i]) { d[i] = 0; q.push_back(int(i)); }
+    while (!q.empty()) {
+        const int i = q.front(); q.pop_front();
+        if (d[i] >= cap) continue;
+        const int cx = i % w, cy = i / w;
+        for (int dy = -1; dy <= 1; ++dy) for (int dx = -1; dx <= 1; ++dx) {
+            const int x = cx + dx, y = cy + dy;
+            if (x < 0 || y < 0 || x >= w || y >= h) continue;
+            uint8_t& o = d[size_t(y) * w + x];
+            if (o > d[i] + 1) { o = uint8_t(d[i] + 1); q.push_back(y * w + x); }
+        }
+    }
+    return d;
+}
+
+// The picture's pieces, left to right: each a full-height strip. A piece is its coloured face (a bright shape), the black outline
+// round it (4 px) and its dark 3D side (the outline moved down 8 px and right 3 px). Where the game drew the next character over a
+// piece's outline or side (the "th" over the 0 of 10th), that part is drawn again in the game's black and grey, so every digit is
+// whole wherever it is put (user 2026-12-27: corners were cut off). The suffix letters keep only their own outline and side.
 std::vector<Image> Pieces(const Image& im) {
     const int w = im.w, h = im.h;
-    std::vector<int> label(size_t(w) * h, 0);
+    const size_t n = size_t(w) * h;
+    std::vector<int> label(n, 0);
     std::vector<int> sizes{0};
     std::vector<int> minX{0};
     auto bright = [&](int x, int y) { const uint8_t* p = im.at(x, y); return std::max({p[0], p[1], p[2]}) > 110 && p[3] > 30; };
@@ -147,31 +170,69 @@ std::vector<Image> Pieces(const Image& im) {
     }
     std::vector<int> keep;
     for (int id = 1; id < int(sizes.size()); ++id) if (sizes[id] > 80) keep.push_back(id); else for (int& l : label) if (l == id) l = 0;
-    // every visible pixel to the nearest kept shape (a breadth-first spread, 8 neighbours)
-    std::vector<int> owner(label);
-    std::deque<int> q;
-    for (size_t i = 0; i < owner.size(); ++i) if (owner[i]) q.push_back(int(i));
-    while (!q.empty()) {
-        const int i = q.front(); q.pop_front();
-        const int cx = i % w, cy = i / w;
-        for (int dy = -1; dy <= 1; ++dy) for (int dx = -1; dx <= 1; ++dx) {
-            const int x = cx + dx, y = cy + dy;
-            if (x < 0 || y < 0 || x >= w || y >= h) continue;
-            int& o = owner[size_t(y) * w + x];
-            if (!o) { o = owner[i]; q.push_back(y * w + x); }
+    std::sort(keep.begin(), keep.end(), [&](int a, int b) { return minX[a] < minX[b]; });
+    const size_t count = keep.size();
+    // each piece's face, outline ring and whole shape (ring and side)
+    std::vector<std::vector<uint8_t>> face(count), ring(count), shape(count), toFace(count);
+    for (size_t k = 0; k < count; ++k) {
+        face[k].assign(n, 0);
+        for (size_t i = 0; i < n; ++i) face[k][i] = label[i] == keep[k];
+        toFace[k] = StepsTo(face[k], w, h, 8);
+        ring[k].assign(n, 0);
+        for (size_t i = 0; i < n; ++i) ring[k][i] = toFace[k][i] <= 4;
+        shape[k] = ring[k];
+        for (int t = 1; t <= 8; ++t) {
+            const int dx = (3 * t + 4) / 8, dy = t;
+            for (int y = dy; y < h; ++y) for (int x = dx; x < w; ++x)
+                if (ring[k][size_t(y - dy) * w + (x - dx)]) shape[k][size_t(y) * w + x] = 1;
         }
     }
-    std::sort(keep.begin(), keep.end(), [&](int a, int b) { return minX[a] < minX[b]; });
+    // who owns each visible pixel: the nearest face; then the 3D sides, the outlines and the faces, each later piece over an earlier one
+    std::vector<int> owner(label);
+    {
+        std::deque<int> q;
+        for (size_t i = 0; i < n; ++i) if (owner[i]) q.push_back(int(i));
+        while (!q.empty()) {
+            const int i = q.front(); q.pop_front();
+            const int cx = i % w, cy = i / w;
+            for (int dy = -1; dy <= 1; ++dy) for (int dx = -1; dx <= 1; ++dx) {
+                const int x = cx + dx, y = cy + dy;
+                if (x < 0 || y < 0 || x >= w || y >= h) continue;
+                int& o = owner[size_t(y) * w + x];
+                if (!o) { o = owner[i]; q.push_back(y * w + x); }
+            }
+        }
+    }
+    auto visible = [&](size_t i) { return im.px[i * 4 + 3] != 0; };
+    for (size_t i = 0; i < n; ++i) if (!visible(i)) owner[i] = 0;
+    for (size_t k = 0; k < count; ++k) for (size_t i = 0; i < n; ++i) if (shape[k][i] && visible(i)) owner[i] = keep[k];
+    for (size_t k = 0; k < count; ++k) for (size_t i = 0; i < n; ++i) if (ring[k][i] && visible(i)) owner[i] = keep[k];
+    for (size_t k = 0; k < count; ++k) for (size_t i = 0; i < n; ++i) if (face[k][i]) owner[i] = keep[k];
     std::vector<Image> out;
-    for (int id : keep) {
+    for (size_t k = 0; k < count; ++k) {
+        const bool letter = count >= 2 && k + 2 >= count;          // the suffix's two letters are the last two pieces
+        std::vector<uint8_t> inside(n, 0);
+        for (size_t i = 0; i < n; ++i) inside[i] = !shape[k][i];
+        const std::vector<uint8_t> toOutside = StepsTo(inside, w, h, 3);
+        Image full;
+        full.w = w; full.h = h;
+        full.px.assign(n * 4, 0);
+        for (size_t i = 0; i < n; ++i) {
+            if (owner[i] == keep[k] && (!letter || shape[k][i])) {
+                std::copy_n(&im.px[i * 4], 4, &full.px[i * 4]);
+            } else if (shape[k][i] && visible(i)) {          // covered by another character in the game's picture: drawn again
+                const bool black = toOutside[i] <= 2 || toFace[k][i] <= 4;
+                const uint8_t c[4] = {uint8_t(black ? 3 : 60), uint8_t(black ? 3 : 60), uint8_t(black ? 2 : 58), 255};
+                std::copy_n(c, 4, &full.px[i * 4]);
+            }
+        }
         int x0 = w, x1 = -1;
-        for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) if (owner[size_t(y) * w + x] == id && im.at(x, y)[3]) { x0 = std::min(x0, x); x1 = std::max(x1, x); }
+        for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) if (full.at(x, y)[3]) { x0 = std::min(x0, x); x1 = std::max(x1, x); }
         if (x1 < x0) continue;
         Image piece;
         piece.w = x1 - x0 + 1; piece.h = h;
         piece.px.assign(size_t(piece.w) * h * 4, 0);
-        for (int y = 0; y < h; ++y) for (int x = x0; x <= x1; ++x)
-            if (owner[size_t(y) * w + x] == id) std::copy_n(im.at(x, y), 4, piece.at(x - x0, y));
+        for (int y = 0; y < h; ++y) std::copy_n(full.at(x0, y), size_t(piece.w) * 4, piece.at(0, y));
         out.push_back(std::move(piece));
     }
     return out;
