@@ -234,3 +234,4 @@ armplayBigRacesRankEvenTint
 armplayEdgeLog
 armplayWideRaceBars
 armplayPerfLog
+armplayBigRacesKartThreads

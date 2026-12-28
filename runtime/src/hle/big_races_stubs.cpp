@@ -1,6 +1,7 @@
 // ArmPlay big races (armplayBigRacesStubs): what MKW100 features that aren't ported yet give the ported code: off, none, 0.
 // (Online play, save states, race recording and the race studio, TV cameras, race moments, Retro Rewind's KO modes, 8-player
-// split screen, the access tracer, the write watcher, video captions; karts on several threads and far-pair culling.)
+// split screen, the access tracer, the write watcher, video captions; far-pair culling. Karts on several threads: ported since,
+// kart_loops.cpp)
 #include "save_state.h"
 #include "hle/netplay.h"
 #include "hle/race_studio.h"
@@ -153,6 +154,8 @@ void Dump() {}
 void KartPhase(int phase, uint32_t stackTop) {}
 void KartAccess(uint32_t address, uint32_t size, bool isWrite) {}
 void KartDump(uint32_t frames, uint32_t karts) {}
+void KartPlan(const uint8_t* ordered, uint32_t count) {}  // (kart_loops.cpp ported, armplayBigRacesKartThreads; the tracer isn't)
+void KartOrdered() {}
 } // namespace AccessTrace
 
 namespace WriteWatch {
@@ -177,13 +180,7 @@ uint32_t g_hi[kMaxRanges]{};
 const uint8_t* FarPairs_Units(uint32_t) { return nullptr; }
 void FarPairs_LeftOut(uint32_t) {}
 void FarPairs_NewRace() {}
-void KartLoops_Decides(bool) {}
 
-// (kart_workers.h: a kart's scratch kept across a call; one thread, so there is nothing to keep)
-namespace KartScratch {
-Kept::Kept() {}
-Kept::~Kept() {}
-} // namespace KartScratch
 
 // (team_ui.cpp: the team colours on result and award rows; teams aren't ported)
 #include "hle/teams.h"
@@ -193,11 +190,6 @@ void ForgetAwardRows() {}
 void TintResultRow(CpuContext*, uint32_t, uint32_t) {}
 } // namespace Teams
 
-// (kart_loops.cpp: karts on several threads, not ported: one thread)
-namespace KartWorkers {
-bool Allowed() { return false; }
-void SetAllowed(bool) {}
-} // namespace KartWorkers
 
 // (base_product.cpp: the base game is no Retro Rewind build)
 extern "C" const uint8_t kMkwRetroRewindBuild = 0;

@@ -1,4 +1,5 @@
 #include "gx_internal.h"
+#include "kart_workers.h"
 #include "runtime_log.h"
 
 #include <cstddef>
@@ -641,8 +642,28 @@ extern "C" void GxNotifyDisplayListMemoryWrite(uint32_t addr, uint32_t size);
 // cache stores) that the SDK brackets with DCInvalidateRange rather than a flush, so the normal
 // DC flush/store interceptors never see them. Without this call, GX caches keyed on guest bytes
 // keep serving stale contents and a reloaded track reuses old texture pixels at the same address.
+// (armplayBigRacesKartThreads, from MKW100) karts updated on several threads (kart_workers.h) send these too: a kart with a star
+// recolours its models every frame (Kart::StarAnmMgr 0x8056BE20). The texture caches aren't for several writers, so each thread keeps
+// its own until the loop is done; kart_loops.cpp sends them then, on the game's thread.
+static std::vector<std::pair<uint32_t, uint32_t>> g_kartDmaWrites[KartWorkers::kMaxThreads];
+
+void GxSendKartDmaWrites() {
+    for (auto& writes : g_kartDmaWrites) {
+        for (const auto& [addr, size] : writes) {
+            MarkTexObjsDirtyForRange(addr, size);
+            MarkTlutObjsDirtyForRange(addr, size);
+            GxNotifyDisplayListMemoryWrite(addr, size);
+        }
+        writes.clear();
+    }
+}
+
 extern "C" void GxNotifyGuestRamDmaWrite(uint32_t addr, uint32_t size) {
     if (size == 0) {
+        return;
+    }
+    if (const int thread = KartWorkers::CurrentThread(); thread >= 0) {
+        g_kartDmaWrites[thread].emplace_back(addr, size);
         return;
     }
     MarkTexObjsDirtyForRange(addr, size);

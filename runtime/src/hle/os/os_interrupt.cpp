@@ -9,6 +9,7 @@
 #include <mutex>
 
 #include "abi_bridge.h"
+#include "kart_workers.h"
 #include "memory.h"
 #include "hle_stubs.h"
 #include "ppc_runtime.h"
@@ -76,6 +77,9 @@ static inline bool SwapInterruptsEnabled(bool enabled, const void* site) noexcep
 
 extern "C" int32_t OS__DisableInterrupts_801a65ac()
 {
+    // (armplayBigRacesKartThreads, from MKW100) on a helper thread of a kart loop (kart_loops.cpp): nothing; the flag is the game
+    // thread's, and nothing interrupts a helper
+    if (KartWorkers::CurrentThread() > 0) return 1;
     if (SoundCore::Enabled() && SoundCore::OnSoundThread()) {
         return SoundCore::SoundThreadSetInterrupts(false);
     }
@@ -86,6 +90,9 @@ extern "C" int32_t OS__DisableInterrupts_801a65ac()
 
 extern "C" int32_t OS__RestoreInterrupts_801a65d4(int32_t level)
 {
+    // (armplayBigRacesKartThreads, from MKW100) on a helper thread of a kart loop (kart_loops.cpp): nothing; the flag is the game
+    // thread's, and nothing interrupts a helper
+    if (KartWorkers::CurrentThread() > 0) return 1;
     if (SoundCore::Enabled() && SoundCore::OnSoundThread()) {
         return SoundCore::SoundThreadSetInterrupts(level != 0);
     }
