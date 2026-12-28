@@ -248,3 +248,5 @@ linkIntroTogether
 armplayFewFastCores
 armplayBigRacesOwnSave
 armplayBigRacesPhoneSkins
+armplayBigRacesPhoneKartThreads
+armplayBigRacesPhonePerf

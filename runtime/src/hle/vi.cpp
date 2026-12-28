@@ -865,8 +865,8 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
     // armplayPerfLog (ARMPLAY_PERF_LOG=1, any platform): every 5 s the frames shown, the slowest gap between two and how many racers,
     // to the log, for comparing speed (100 racers, skins on or off) on the PC before the phones
     {
-        static const bool perf = [] { const char* v = std::getenv("ARMPLAY_PERF_LOG"); return v && v[0] == '1'; }();
-        if (perf) {
+        extern bool ArmPlayPerfOn();  // armplay_perf.cpp (armplayBigRacesPhonePerf: on by default on a phone)
+        if (ArmPlayPerfOn()) {
             using Clock = std::chrono::steady_clock;
             static Clock::time_point start = Clock::now(), last = Clock::now();
             static int frames = 0;
@@ -878,11 +878,36 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
             const double span = std::chrono::duration<double>(now - start).count();
             if (span >= 5.0) {
                 const uint32_t rd = Memory::Read32(MKW_GADDR(809BD728));
-                extern std::atomic<uint64_t> g_armplayPerfCalcNs, g_armplayPerfDrawNs;  // armplay_perf.cpp
+                extern std::atomic<uint64_t> g_armplayPerfCalcNs, g_armplayPerfDrawNs, g_armplayPerfKartNs;  // armplay_perf.cpp
+                extern int ArmPlayKartThreads();  // kart_loops.cpp
                 const double calcMs = g_armplayPerfCalcNs.exchange(0) / 1e6 / frames, drawMs = g_armplayPerfDrawNs.exchange(0) / 1e6 / frames;
-                std::fprintf(stderr, "[perf] %.1f fps over %.1f s, slowest frame %.1f ms; a frame: game logic %.1f ms, building the picture %.1f ms, the rest %.1f ms (racers %u)\n",
-                             frames / span, span, slowest, calcMs, drawMs, 1000.0 * span / frames - calcMs - drawMs,
+                const double kartMs = g_armplayPerfKartNs.exchange(0) / 1e6 / frames;
+                char line[400];
+                std::snprintf(line, sizeof(line), "[perf] %.1f fps over %.1f s, slowest frame %.1f ms; a frame: game logic %.1f ms (the karts %.1f ms on %d threads), building the picture %.1f ms, the rest %.1f ms (racers %u)",
+                             frames / span, span, slowest, calcMs, kartMs, ArmPlayKartThreads(), drawMs, 1000.0 * span / frames - calcMs - drawMs,
                              rd ? uint32_t(Memory::Read8(rd + 0x24 + 3)) : 0u);
+                std::fprintf(stderr, "%s\n", line);
+#if defined(__ANDROID__)
+                {   // (armplayBigRacesPhonePerf) the phone's file, with the game thread's core and its speed (a hot phone slows its cores)
+                    static const std::string path = (RuntimeConfigFile::ApplicationDataDirectory() / "armplay_perf.txt").string();
+                    static bool begun = false;
+                    if (FILE* f = std::fopen(path.c_str(), begun ? "a" : "w")) {
+                        begun = true;
+                        const int core = sched_getcpu();
+                        long khz = 0, maxKhz = 0;
+                        char fp[96];
+                        std::snprintf(fp, sizeof(fp), "/sys/devices/system/cpu/cpu%d/cpufreq/scaling_cur_freq", core);
+                        if (FILE* q = std::fopen(fp, "r")) { if (std::fscanf(q, "%ld", &khz) != 1) khz = 0; std::fclose(q); }
+                        std::snprintf(fp, sizeof(fp), "/sys/devices/system/cpu/cpu%d/cpufreq/scaling_max_freq", core);
+                        if (FILE* q = std::fopen(fp, "r")) { if (std::fscanf(q, "%ld", &maxKhz) != 1) maxKhz = 0; std::fclose(q); }
+                        const std::time_t t = std::time(nullptr);
+                        char when[16];
+                        std::strftime(when, sizeof(when), "%H:%M:%S", std::localtime(&t));
+                        std::fprintf(f, "%s %s; core %d at %ld of %ld MHz\n", when, line, core, khz / 1000, maxKhz / 1000);
+                        std::fclose(f);
+                    }
+                }
+#endif
                 start = now; frames = 0; slowest = 0.0;
             }
         }

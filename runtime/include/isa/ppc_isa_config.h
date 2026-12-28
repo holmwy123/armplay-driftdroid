@@ -7,7 +7,10 @@
 // is written to never touch them: it is recognised by its one CpuContext (MkwIsSoundCpu), keeps
 // its own memos and sets its own FP control register.
 // MKW_FORCE_GUEST_STATE_GLOBAL selects the same layout on a desktop build, for testing.
-#if defined(__SWITCH__) || defined(__ANDROID__) || defined(MKW_FORCE_GUEST_STATE_GLOBAL)
+// (ArmPlay big races, armplayBigRacesPhoneKartThreads, 2026-12-27) not on Android in this engine (ArmPlay's "100 racers"): its karts run
+// on several threads (kart_loops.cpp), so each thread needs its own guest state there too. The thread_local accesses cost a little on
+// every thread; 100 karts on 4 threads gain far more. The plain game's engine (usa) keeps the globals
+#if defined(__SWITCH__) || defined(MKW_FORCE_GUEST_STATE_GLOBAL)
 #define MKW_GUEST_STATE_GLOBAL 1
 #endif
 

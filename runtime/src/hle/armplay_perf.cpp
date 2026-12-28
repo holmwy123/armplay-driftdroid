@@ -8,14 +8,25 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include "runtime_config.h"
 
-std::atomic<uint64_t> g_armplayPerfCalcNs{0}, g_armplayPerfDrawNs{0};
+std::atomic<uint64_t> g_armplayPerfCalcNs{0}, g_armplayPerfDrawNs{0}, g_armplayPerfKartNs{0};
 
-namespace {
-bool PerfOn() {
-    static const bool on = [] { const char* v = std::getenv("ARMPLAY_PERF_LOG"); return v && v[0] == '1'; }();
+// (armplayBigRacesPhonePerf, 2026-12-27) on a phone it's on by default ([video] perf_log = false turns it off), written to
+// WiiCompiled/armplay_perf.txt: the phone's own speed log at 100 racers
+bool ArmPlayPerfOn() {
+    static const bool on = [] {
+        if (const char* v = std::getenv("ARMPLAY_PERF_LOG")) return v[0] == '1';
+#if defined(__ANDROID__)
+        return RuntimeConfigFile::Get().videoPerfLog.value_or(true);
+#else
+        return false;
+#endif
+    }();
     return on;
 }
+namespace {
+bool PerfOn() { return ArmPlayPerfOn(); }
 uint64_t NowNs() {
     return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
 }

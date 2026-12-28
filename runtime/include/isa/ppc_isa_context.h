@@ -72,8 +72,8 @@ MKW_PPC_FORCE_INLINE CpuContext*& MkwCurrentCpuRef() noexcept
     return *reinterpret_cast<CpuContext**>(tls + g_mkwCurrentCpuTlsOffset);
 }
 #define g_currentCpuContext (MkwCurrentCpuRef())
-#elif defined(__ANDROID__)
-inline CpuContext* g_currentCpuContext = nullptr;
+#elif defined(MKW_GUEST_STATE_GLOBAL)
+inline CpuContext* g_currentCpuContext = nullptr;          // (armplayBigRacesPhoneKartThreads: Android is per thread in this engine)
 #else
 inline thread_local CpuContext* g_currentCpuContext = nullptr;
 #endif

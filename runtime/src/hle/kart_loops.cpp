@@ -39,6 +39,7 @@
 #include "kart_workers.h"
 #include "light_pool.h"
 #include "memory.h"
+#include "runtime_config.h"
 #include "mod_build.h"
 #include "netplay.h"
 #include "runtime_log.h"
@@ -95,7 +96,17 @@ int KartLoops_Threads() {
         const char* v = std::getenv("MKW100_TEST_KART_THREADS");
         return AccessTrace::kEnabled ? 1 : v == nullptr ? 0 : std::clamp(std::atoi(v), 1, 16);
     }();
+#if defined(__ANDROID__)
+    // (armplayBigRacesPhoneKartThreads) a phone: its cores are real cores (no second thread per core), and the game thread, the graphics
+    // thread and the sound need some: up to 4 threads for the karts (the game thread one of them), at most half of the cores.
+    // [video] kart_threads overrides (1: all on the game thread)
+    static const int own = [] {
+        const uint32_t set = RuntimeConfigFile::Get().videoKartThreads.value_or(0);
+        return set != 0 ? std::clamp(int(set), 1, 8) : std::clamp(int(std::thread::hardware_concurrency()) / 2, 1, 4);
+    }();
+#else
     static const int own = std::clamp(int(std::thread::hardware_concurrency()) / 2 - 1, 1, 6);
+#endif
 #if defined(MKW_GUEST_STATE_GLOBAL)
     // (armplayBigRacesKartThreads) Android and Switch keep the guest's current context, dispatch memos and NI mirror in plain globals
     // (ppc_isa_config.h: a thread_local is an out-of-line call there), so guest code runs on one thread only: the karts too
@@ -626,6 +637,8 @@ bool KartLoops_MayShare(uint32_t count) {
 }
 
 }  // namespace
+// (armplayBigRacesPhonePerf) for the speed log (vi.cpp)
+int ArmPlayKartThreads() { return KartLoops_Threads(); }
 
 namespace {
 // ObjectsKCLMgr: the course's moving floors (escalators and the like), u16 count +4, array +8. The first question of a frame works out
@@ -774,6 +787,11 @@ REGISTER_NATIVE_WRAPPER_AS(0x80591924, KartLoops_InitLights_80591924, "KartLoops
 void FarCpuSound_Frame(uint32_t mgr);  // far_cpu_sound.cpp (armplayBigRacesFarSound)
 extern "C" void BigRaces_KartManagerUpdate_8058ffe8(CpuContext* ctx) {
     FarCpuSound_Frame(ctx->gpr[3]);
+    // (armplayBigRacesPhonePerf) the karts' update timed for the speed log
+    extern bool ArmPlayPerfOn();
+    extern std::atomic<uint64_t> g_armplayPerfKartNs;
+    const auto t0 = ArmPlayPerfOn() ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     if (!KartLoops_Update(ctx)) MKW_GUEST_NEXT(8058FFE8)(ctx);
+    if (ArmPlayPerfOn()) g_armplayPerfKartNs += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8058FFE8, BigRaces_KartManagerUpdate_8058ffe8, "BigRaces_KartManagerUpdate_8058ffe8");

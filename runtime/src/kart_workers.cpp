@@ -8,6 +8,9 @@
 #include <iterator>
 #include <memory>
 #include <thread>
+#if defined(__ANDROID__)
+#include <sched.h>
+#endif
 
 #if defined(__x86_64__)
 #include <immintrin.h>
@@ -120,6 +123,14 @@ void TakeKarts(int thread) {
 }
 
 void Helper(int thread) {
+#if defined(__ANDROID__)
+    // (armplayBigRacesPhoneKartThreads) a new thread keeps its maker's cores: the game thread is held to the phone's fastest one or two
+    // (main.cpp), and the helpers there too would take turns with it. They may run on any core
+    cpu_set_t all;
+    CPU_ZERO(&all);
+    for (int c = 0; c < CPU_SETSIZE && c < 64; ++c) CPU_SET(c, &all);
+    sched_setaffinity(0, sizeof(all), &all);
+#endif
     uint32_t seen = 0;
     for (;;) {
         const auto from = Clock::now();
