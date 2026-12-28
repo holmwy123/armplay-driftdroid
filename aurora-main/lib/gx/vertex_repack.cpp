@@ -304,6 +304,142 @@ void repack_with_layout(const std::array<AttrConfig, MaxVtxAttr>& src, u32 srcSt
   }
 }
 
+// (ArmPlay armplayBigRacesRepackOps, 2026-12-27) the per-attribute work of repack_with_layout's fast path, worked out once per layout:
+// most of the phone's 100-racer draws are strips of ~6 vertices, and walking all 26 attributes, sizes and kinds again for each of
+// them cost as much as the vertices. Run vertex by vertex over just the attributes present; the bytes written are repack_with_layout's
+// (same element lookup, bounds, zeros and conversions)
+struct RepackOp {
+  u8 kind = 0;          // 0 a matrix index, 1 a colour, 2 components
+  u8 attr = 0, type = 0, perGroup = 0, groups = 1, csize = 0, colorBytes = 0;
+  bool direct = false, index16 = false, packed = false;
+  u32 srcOff = 0, dstOff = 0, dsz = 0, gbytes = 0, stride = 0;
+  float inv = 1.0f;
+};
+struct RepackOps {
+  bool ok = false;            // the layout is one the ops cover (repacked_layout()'s contiguous one)
+  bool identicalLayout = false;
+  u32 n = 0;
+  std::array<RepackOp, MaxVtxAttr> op{};
+};
+
+static void build_repack_ops(const std::array<AttrConfig, MaxVtxAttr>& src, const std::array<AttrConfig, MaxVtxAttr>& dst,
+                             u32 dstStride, RepackOps& r) {
+  r = {};
+  bool identical = true;
+  u32 covered = 0;
+  for (u32 attr = GX_VA_PNMTXIDX; attr <= GX_VA_TEX7; ++attr) {
+    const auto& s = src[attr];
+    const auto& d = dst[attr];
+    if (s.attrType == GX_NONE) continue;
+    identical = identical && s.attrType == GX_DIRECT && d.attrType == GX_DIRECT && s.compType == d.compType && s.cnt == d.cnt &&
+                s.offset == d.offset && (s.compType == GX_F32 || is_color_attr(attr));
+    RepackOp o;
+    o.attr = static_cast<u8>(attr);
+    o.srcOff = s.offset;
+    o.dstOff = d.offset;
+    o.dsz = dst_size(d, attr);
+    covered += o.dsz;
+    o.direct = s.attrType == GX_DIRECT;
+    o.index16 = s.attrType == GX_INDEX16;
+    o.stride = s.stride;
+    if (is_index_attr(attr)) {
+      o.kind = 0;
+    } else if (is_color_attr(attr)) {
+      o.kind = 1;
+      o.colorBytes = static_cast<u8>(color_size(s.compType));
+      o.packed = s.compType == GX_RGB565 || s.compType == GX_RGBA4 || s.compType == GX_RGBA6;
+    } else {
+      o.kind = 2;
+      o.type = s.compType;
+      o.csize = static_cast<u8>(comp_size(s.compType));
+      const bool nbt3 = attr == GX_VA_NRM && s.cnt == 9 && s.nrmIndexCount == 3 && s.attrType != GX_DIRECT;
+      o.groups = nbt3 ? 3 : 1;
+      o.perGroup = static_cast<u8>(s.cnt / o.groups);
+      o.gbytes = u32(o.perGroup) * o.csize;
+      o.inv = 1.0f / static_cast<float>(1u << (s.frac & 31u));
+    }
+    r.op[r.n++] = o;
+  }
+  r.identicalLayout = identical;
+  r.ok = covered == dstStride;
+}
+
+static void run_repack_ops(const RepackOps& r, u32 srcStride, u32 dstStride, const u8* vertices, u16 count,
+                           const std::array<AttrArray, MaxVtxAttr>& arrays, std::vector<u8>& out) {
+  if (r.identicalLayout && srcStride == dstStride) {
+    out.assign(vertices, vertices + static_cast<size_t>(count) * dstStride);
+    return;
+  }
+  out.resize(static_cast<size_t>(count) * dstStride);
+  struct Arr { const u8* data; u64 size; bool le; };
+  std::array<Arr, MaxVtxAttr> arr{};
+  for (u32 i = 0; i < r.n; ++i) {
+    const auto& a = arrays[r.op[i].attr];
+    arr[i] = {static_cast<const u8*>(a.data), a.size, a.le};
+  }
+  u8* const base = out.data();
+  for (u32 v = 0; v < count; ++v) {
+    const u8* sv = vertices + static_cast<size_t>(v) * srcStride;
+    u8* dv = base + static_cast<size_t>(v) * dstStride;
+    for (u32 i = 0; i < r.n; ++i) {
+      const RepackOp& o = r.op[i];
+      const u8* srcBase = sv + o.srcOff;
+      u8* d = dv + o.dstOff;
+      if (o.kind == 0) {
+        d[0] = srcBase[0];
+        std::memset(d + 1, 0, o.dsz - 1);
+        continue;
+      }
+      if (o.kind == 1) {
+        const u32 bytes = o.colorBytes;
+        const u8* p;
+        bool le = false;
+        if (o.direct) p = srcBase;
+        else {
+          const u32 index = o.index16 ? ((u32(srcBase[0]) << 8) | srcBase[1]) : srcBase[0];
+          const u64 offset = static_cast<u64>(index) * o.stride;
+          p = (arr[i].data == nullptr || offset + bytes > arr[i].size) ? nullptr : arr[i].data + offset;
+          le = arr[i].le;
+        }
+        if (p == nullptr) { std::memset(d, 0, o.dsz); continue; }
+        if (o.packed && le) for (u32 b = 0; b < bytes; ++b) d[b] = p[bytes - 1 - b];
+        else std::memcpy(d, p, bytes);
+        if (o.dsz > bytes) std::memset(d + bytes, 0, o.dsz - bytes);
+        continue;
+      }
+      for (u32 g = 0; g < o.groups; ++g) {
+        u8* dg = d + 4u * g * o.perGroup;
+        bool le = false;
+        const u8* p;
+        if (o.direct) p = srcBase + g * o.gbytes;
+        else {
+          const u32 index = o.index16 ? ((u32(srcBase[2 * g]) << 8) | srcBase[2 * g + 1]) : srcBase[g];
+          const u64 offset = static_cast<u64>(index) * o.stride;
+          p = (arr[i].data == nullptr || offset + o.gbytes > arr[i].size) ? nullptr : arr[i].data + offset;
+          le = arr[i].le;
+        }
+        if (p == nullptr) { std::memset(dg, 0, 4u * o.perGroup); continue; }
+        const u32 n = o.perGroup;
+        const float inv = o.inv;
+        // (one 32-bit big-endian store per component, the same bytes as write_f32_be)
+        const auto put = [dg](u32 c, float f) { const u32 b = __builtin_bswap32(std::bit_cast<u32>(f)); std::memcpy(dg + 4u * c, &b, 4); };
+        const auto r16 = [p, le](u32 c) -> u32 { u16 h; std::memcpy(&h, p + 2u * c, 2); return le ? h : __builtin_bswap16(h); };
+        switch (o.type) {
+        case GX_U8: for (u32 c = 0; c < n; ++c) put(c, static_cast<float>(p[c]) * inv); break;
+        case GX_S8: for (u32 c = 0; c < n; ++c) put(c, static_cast<float>(static_cast<s8>(p[c])) * inv); break;
+        case GX_U16: for (u32 c = 0; c < n; ++c) put(c, static_cast<float>(r16(c)) * inv); break;
+        case GX_S16: for (u32 c = 0; c < n; ++c) put(c, static_cast<float>(static_cast<s16>(r16(c))) * inv); break;
+        default:
+          if (!le) std::memcpy(dg, p, 4u * n);
+          else for (u32 c = 0; c < n; ++c) { dg[4 * c] = p[4 * c + 3]; dg[4 * c + 1] = p[4 * c + 2]; dg[4 * c + 2] = p[4 * c + 1]; dg[4 * c + 3] = p[4 * c]; }
+          break;
+        }
+      }
+    }
+  }
+}
+
+std::atomic<bool> g_repackOps{true};          // (armplayBigRacesRepackOps) AuroraSetRepackOps
 namespace {
 // (armplayBigRacesRepackCache) the kept results, at most kRepackCacheBytes in all: past that, all of them go and filling starts again
 constexpr size_t kRepackCacheBytes = size_t{48} << 20;
@@ -403,6 +539,7 @@ const std::vector<u8>& repack(GXVtxFmt fmt, const u8* vertices, u16 count, u32 s
     std::array<AttrConfig, MaxVtxAttr> src{}, dst{};
     u32 dstStride = 0;
     u64 layoutHash = 0;
+    RepackOps ops;          // (armplayBigRacesRepackOps)
   };
   thread_local std::array<Kept, MaxVtxFmt> kept;
   const bool fmtOk = static_cast<u32>(fmt) < MaxVtxFmt;
@@ -421,7 +558,12 @@ const std::vector<u8>& repack(GXVtxFmt fmt, const u8* vertices, u16 count, u32 s
       k.dstStride = repacked_layout(k.dst);
       k.valid = true;
       k.layoutHash = XXH3_64bits(k.src.data(), sizeof(k.src)) ^ (XXH3_64bits(k.dst.data(), sizeof(k.dst)) * 31u);
+      build_repack_ops(k.src, k.dst, k.dstStride, k.ops);
     }
+    const auto repackNow = [&] {
+      if (k.ops.ok && g_repackOps.load(std::memory_order_relaxed)) run_repack_ops(k.ops, srcStride, k.dstStride, vertices, count, g_gxState.arrays, out);
+      else repack_with_layout(k.src, srcStride, k.dst, k.dstStride, vertices, count, g_gxState.arrays, out);
+    };
     // (ArmPlay armplayBigRacesRepackCache, 2026-12-27: at 100 racers repacking was ~40% of the phone's game thread, though most draws
     // repack the very same bytes every frame: the karts' models, the course. The result is kept, keyed by everything it is made
     // from: the layout, the draw's vertex stream, and for every indexed attribute its array and the bytes of it the indices reach.
@@ -430,11 +572,11 @@ const std::vector<u8>& repack(GXVtxFmt fmt, const u8* vertices, u16 count, u32 s
     // more than the decoding it saved)
     constexpr u16 kCacheFrom = 48;
     if (count < kCacheFrom) {
-      repack_with_layout(k.src, srcStride, k.dst, k.dstStride, vertices, count, g_gxState.arrays, out);
+      repackNow();
       return out;
     }
     if (const std::vector<u8>* kept2 = cached_repack(k, fmt, vertices, count, srcStride)) return *kept2;
-    repack_with_layout(k.src, srcStride, k.dst, k.dstStride, vertices, count, g_gxState.arrays, out);
+    repackNow();
     remember_repack(out);
     return out;
   }
@@ -467,3 +609,6 @@ extern "C" void AuroraTakeRepackCacheStats(uint64_t* hits, uint64_t* misses, uin
   *hits = g_repackHits.exchange(0); *misses = g_repackMisses.exchange(0); *hitBytes = g_repackHitBytes.exchange(0);
   *missBytes = g_repackMissBytes.exchange(0); *clears = g_repackClears.exchange(0);
 }
+
+// (armplayBigRacesRepackOps) [video] repack_ops = false: the per-attribute loop again
+extern "C" void AuroraSetRepackOps(bool enabled) { aurora::gx::vertex_repack::g_repackOps.store(enabled, std::memory_order_relaxed); }
