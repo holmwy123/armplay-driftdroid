@@ -265,3 +265,4 @@ armplayBigRacesRankNewRace
 armplayBigRacesPhoneExecAddress
 armplayBigRacesFetchSpan
 armplayTricksOnlyDriving
+armplayFetchSpan
