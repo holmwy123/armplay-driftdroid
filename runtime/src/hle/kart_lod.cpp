@@ -165,3 +165,10 @@ extern "C" void DriverController_CreateModelDirectors_807d21f8(CpuContext* ctx) 
 }
 REGISTER_NATIVE_WRAPPER_AS(0x807D21F8, DriverController_CreateModelDirectors_807d21f8,
                            "DriverController_CreateModelDirectors_807d21f8");
+
+// (armplayBigRacesPhonePerf) for the speed log: how many racers have the low-detail models this race
+int ArmPlayLowDetailRacers() {
+    int n = 0;
+    for (bool b : g_lowDetail) n += b ? 1 : 0;
+    return n;
+}

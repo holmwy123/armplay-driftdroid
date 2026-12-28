@@ -11,6 +11,7 @@
 
 #include <dolphin/vi.h>
 #include <dolphin/gx/GXAurora.h>
+#include <aurora/gfx.h>          // (armplayBigRacesPhonePerf) aurora_get_stats
 
 #include <algorithm>
 #include <array>
@@ -863,6 +864,7 @@ extern "C" void ArmPlayStuckWatch_Frame() noexcept;  // armplay_stuck.cpp (armpl
 bool ArmPlayPerfOn();
 extern std::atomic<uint64_t> g_armplayPerfCalcNs, g_armplayPerfDrawNs, g_armplayPerfKartNs;
 int ArmPlayKartThreads();
+int ArmPlayLowDetailRacers();  // kart_lod.cpp
 extern "C" void AuroraTakeRepackCacheStats(uint64_t* hits, uint64_t* misses, uint64_t* hitBytes, uint64_t* missBytes, uint64_t* clears, uint64_t* missDirect);  // aurora vertex_repack.cpp
 void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
     ZoneScopedN("VI_HLE_PresentFrame");
@@ -907,9 +909,13 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
                         std::strftime(when, sizeof(when), "%H:%M:%S", std::localtime(&t));
                         uint64_t rh = 0, rm = 0, rhb = 0, rmb = 0, rc = 0, rmd = 0;
                         AuroraTakeRepackCacheStats(&rh, &rm, &rhb, &rmb, &rc, &rmd);
-                        std::fprintf(f, "%s %s; core %d at %ld of %ld MHz; repack kept %.0f/frame (%.1f MB/s), done %.0f/frame (%.1f MB/s, %.0f direct), cleared %llu\n",
+                        const AuroraStats* st = aurora_get_stats();
+                        std::fprintf(f, "%s %s; core %d at %ld of %ld MHz; repack kept %.0f/frame (%.1f MB/s), done %.0f/frame (%.1f MB/s, %.0f direct), cleared %llu; "
+                                        "GPU draws %u (+%u merged), vertices %u KB, uniforms %u KB, interpolated frames %u of %u; low-detail racers %d\n",
                                      when, line, core, khz / 1000, maxKhz / 1000, double(rh) / frames, rhb / span / 1e6, double(rm) / frames, rmb / span / 1e6,
-                                     double(rmd) / frames, (unsigned long long)rc);
+                                     double(rmd) / frames, (unsigned long long)rc, st ? st->drawCallCount : 0u, st ? st->mergedDrawCallCount : 0u,
+                                     st ? st->lastVertSize / 1024 : 0u, st ? st->lastUniformSize / 1024 : 0u, st ? st->interpolatedFrameCount : 0u,
+                                     st ? st->presentedFrameCount : 0u, ArmPlayLowDetailRacers());
                         std::fclose(f);
                     }
                 }
