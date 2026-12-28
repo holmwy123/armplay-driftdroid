@@ -1,4 +1,5 @@
 #include <cstdlib>
+#include <unordered_set>
 #include <chrono>
 #include "hle_stubs.h"
 #include "guest_abi/guest_region.h"
@@ -1641,6 +1642,38 @@ static void ArmPlayLoadPaneMtx(CpuContext* ctx, bool textBox) {
         } else if (std::fabs(ry) >= eps) {
             if ((ry > 0.0f) == (half == 0)) m[1][3] += ry - yc;          // (this phone's player's: spread to the whole screen)
             else m[1][3] += 100.0f * H;                                   // (the other player's)
+        }
+    }
+    // armplayEdgeLog (ARMPLAY_EDGE_LOG=1, tests): every 2D piece that shows on the strips a wide screen adds past the menus' frame,
+    // once per piece, parent and place (in tenths of the frame's half), with whether a race is on, to the log: what slides through
+    // or waits on the screen's edges that a TV in the game's own shape would not show
+    {
+        static const bool edgeLog = [] { const char* v = std::getenv("ARMPLAY_EDGE_LOG"); return v && v[0] == '1'; }();
+        if (edgeLog && g_armplayProjOrtho != 0 && std::fabs(g_armplayProjOffsetX) < 0.001f && g_armplayProjScaleX > 1e-6f) {
+            const float share = ArmPlayFrameShare();
+            const float screenHalf = 1.0f / g_armplayProjScaleX, frameHalf = screenHalf * share;
+            const float halfW = 0.5f * std::fabs(m[0][0]) * std::fabs(Memory::ReadFloat32(pane + 0x4Cu));
+            const float px = m[0][3];
+            if (share < 0.999f && std::fabs(px) + halfW > frameHalf * 1.01f && std::fabs(px) - halfW < screenHalf && ArmPlayPaneShows(pane)) {
+                static std::unordered_set<std::string> said;
+                static int lines = 0;
+                const uint32_t parent = Memory::Read32(pane + 0x0Cu);
+                const uint32_t grand = parent ? Memory::Read32(parent + 0x0Cu) : 0;
+                char pn[17] = {0}, an[17] = {0}, gn[17] = {0};
+                for (int i = 0; i < 16; ++i) {
+                    pn[i] = static_cast<char>(Memory::Read8(pane + 0xBCu + i));
+                    if (parent) an[i] = static_cast<char>(Memory::Read8(parent + 0xBCu + i));
+                    if (grand) gn[i] = static_cast<char>(Memory::Read8(grand + 0xBCu + i));
+                }
+                const bool race = Memory::Read32(MKW_GADDR(809BD730)) != 0;
+                const int at = static_cast<int>(px / frameHalf * 10.0f);
+                const std::string key = std::string(gn) + "/" + an + "/" + pn + ":" + std::to_string(at) + (race ? "R" : "M");
+                if (lines < 3000 && said.insert(key).second) {
+                    ++lines;
+                    std::fprintf(stderr, "[edge-log] %s %s/%s/%s at %.2f half-width %.2f (frame halves, screen %.2f) text %d\n", race ? "race" : "menu", gn, an, pn,
+                                 px / frameHalf, halfW / frameHalf, screenHalf / frameHalf, textBox ? 1 : 0);
+                }
+            }
         }
     }
     const uint32_t callerSp = ctx->gpr[1];

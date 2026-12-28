@@ -231,3 +231,4 @@ armplayBigRacesSkinTurns
 armplayHangDump
 armplayWideOffFrame
 armplayBigRacesRankEvenTint
+armplayEdgeLog
