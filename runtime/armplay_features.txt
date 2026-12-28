@@ -252,3 +252,4 @@ armplayBigRacesPhoneKartThreads
 armplayBigRacesPhonePerf
 armplayBigRacesPhoneLinkFix
 armplayBigRacesRankFullColour
+armplayBigRacesRepackCache

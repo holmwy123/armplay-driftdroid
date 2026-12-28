@@ -9,6 +9,9 @@
 #include <atomic>
 #include <bit>
 #include <cstring>
+#include <unordered_map>
+
+#include <xxhash.h>
 
 namespace aurora::gx::vertex_repack {
 namespace {
@@ -301,6 +304,78 @@ void repack_with_layout(const std::array<AttrConfig, MaxVtxAttr>& src, u32 srcSt
   }
 }
 
+namespace {
+// (armplayBigRacesRepackCache) the kept results, at most kRepackCacheBytes in all: past that, all of them go and filling starts again
+constexpr size_t kRepackCacheBytes = size_t{48} << 20;
+struct RepackCache {
+  std::unordered_map<u64, std::vector<u8>> results;
+  size_t bytes = 0;
+  u64 pendingKey = 0;  // the key of the miss being repacked now (remember_repack)
+  bool pending = false;
+};
+thread_local RepackCache t_repackCache;
+
+// The bytes of one indexed attribute's array the draw's indices reach (its lowest to its highest element), hashed with the array's place.
+template <typename Layout>
+bool hash_reached(const Layout& k, u32 attr, const u8* vertices, u16 count, u32 srcStride, XXH3_state_t* st) {
+  const AttrConfig& s = k.src[attr];
+  const bool index16 = s.attrType == GX_INDEX16;
+  const bool nbt3 = attr == GX_VA_NRM && s.cnt == 9 && s.nrmIndexCount == 3;
+  const u32 groups = nbt3 ? 3u : 1u;
+  const u32 elemBytes = is_color_attr(attr) ? color_size(s.compType) : (s.cnt / groups) * comp_size(s.compType);
+  u32 lo = 0xFFFFFFFFu, hi = 0;
+  for (u32 v = 0; v < count; ++v) {
+    const u8* b = vertices + static_cast<size_t>(v) * srcStride + s.offset;
+    for (u32 g = 0; g < groups; ++g) {
+      const u32 index = index16 ? ((u32(b[2 * g]) << 8) | b[2 * g + 1]) : b[g];
+      lo = std::min(lo, index); hi = std::max(hi, index);
+    }
+  }
+  const auto& array = g_gxState.arrays[attr];
+  const uintptr_t place = reinterpret_cast<uintptr_t>(array.data);
+  const u64 meta[4] = {place, array.size, (u64(lo) << 32) | hi, (u64(s.stride) << 8) | (array.le ? 1u : 0u)};
+  XXH3_64bits_update(st, meta, sizeof(meta));
+  if (array.data == nullptr || count == 0) return true;
+  const u64 from = u64(lo) * s.stride;
+  u64 to = u64(hi) * s.stride + elemBytes;
+  if (from >= array.size) return true;
+  to = std::min<u64>(to, array.size);
+  XXH3_64bits_update(st, static_cast<const u8*>(array.data) + from, static_cast<size_t>(to - from));
+  return true;
+}
+
+template <typename Layout>
+const std::vector<u8>* cached_repack(const Layout& k, GXVtxFmt fmt, const u8* vertices, u16 count, u32 srcStride) {
+  RepackCache& c = t_repackCache;
+  c.pending = false;
+  thread_local XXH3_state_t* st = XXH3_createState();
+  if (st == nullptr) return nullptr;
+  XXH3_64bits_reset(st);
+  const u64 head[3] = {k.layoutHash, (u64(fmt) << 48) | (u64(k.dstStride) << 32) | (u64(srcStride) << 16) | count, 0x5250434Bu};
+  XXH3_64bits_update(st, head, sizeof(head));
+  XXH3_64bits_update(st, vertices, static_cast<size_t>(count) * srcStride);
+  for (u32 attr = GX_VA_PNMTXIDX; attr <= GX_VA_TEX7; ++attr) {
+    const AttrConfig& s = k.src[attr];
+    if (s.attrType == GX_NONE || s.attrType == GX_DIRECT || is_index_attr(attr)) continue;
+    hash_reached(k, attr, vertices, count, srcStride, st);
+  }
+  const u64 key = XXH3_64bits_digest(st);
+  if (auto it = c.results.find(key); it != c.results.end()) return &it->second;
+  c.pendingKey = key;
+  c.pending = true;
+  return nullptr;
+}
+
+void remember_repack(const std::vector<u8>& out) {
+  RepackCache& c = t_repackCache;
+  if (!c.pending) return;
+  c.pending = false;
+  if (c.bytes + out.size() > kRepackCacheBytes) { c.results.clear(); c.bytes = 0; }
+  c.results.emplace(c.pendingKey, out);
+  c.bytes += out.size();
+}
+} // namespace
+
 const std::vector<u8>& repack(GXVtxFmt fmt, const u8* vertices, u16 count, u32 srcStride) {
   thread_local std::vector<u8> out;
   // (ArmPlay armplayRepackLayoutCache, 2026-12-25: working the two layouts out again for every draw was ~6% of the Xiaomi's game
@@ -314,6 +389,7 @@ const std::vector<u8>& repack(GXVtxFmt fmt, const u8* vertices, u16 count, u32 s
     std::array<bool, MaxVtxAttr> le{};
     std::array<AttrConfig, MaxVtxAttr> src{}, dst{};
     u32 dstStride = 0;
+    u64 layoutHash = 0;
   };
   thread_local std::array<Kept, MaxVtxFmt> kept;
   const bool fmtOk = static_cast<u32>(fmt) < MaxVtxFmt;
@@ -331,8 +407,15 @@ const std::vector<u8>& repack(GXVtxFmt fmt, const u8* vertices, u16 count, u32 s
       k.dst = k.src;
       k.dstStride = repacked_layout(k.dst);
       k.valid = true;
+      k.layoutHash = XXH3_64bits(k.src.data(), sizeof(k.src)) ^ (XXH3_64bits(k.dst.data(), sizeof(k.dst)) * 31u);
     }
+    // (ArmPlay armplayBigRacesRepackCache, 2026-12-27: at 100 racers repacking was ~40% of the phone's game thread, though most draws
+    // repack the very same bytes every frame: the karts' models, the course. The result is kept, keyed by everything it is made
+    // from: the layout, the draw's vertex stream, and for every indexed attribute its array and the bytes of it the indices reach.
+    // Any change to any of those is a new key, so what's drawn is the same; only the decoding is skipped)
+    if (const std::vector<u8>* kept2 = cached_repack(k, fmt, vertices, count, srcStride)) return *kept2;
     repack_with_layout(k.src, srcStride, k.dst, k.dstStride, vertices, count, g_gxState.arrays, out);
+    remember_repack(out);
     return out;
   }
   std::array<AttrConfig, MaxVtxAttr> src{};
