@@ -508,30 +508,36 @@ std::vector<uint8_t> Tpl(uint32_t place, uint32_t racers, bool showRacers) {
     if (px.empty()) px = Rgba(place, racers, showRacers);
     if (px.empty()) return {};
     // The game's header layout, image data at 0x40 in 4x4 blocks.
-    std::vector<uint8_t> tpl(0x40 + size_t(width) * rc::kH * 2, 0);
+    // (armplayBigRacesRankFullColour, 2026-12-27; user: the made-up places didn't look full quality beside the game's own) RGBA8
+    // (format 6): 8 bits per colour and for the see-through, as the composed picture is. RGB5A3 kept 4 bits of colour and 3 of
+    // alpha wherever a pixel is see-through, which is most of the icon's stripes and edges: they came out banded and dull
+    std::vector<uint8_t> tpl(0x40 + size_t(width) * rc::kH * 4, 0);
     rc::Put32(tpl, 0x00, 0x0020AF30);
     rc::Put32(tpl, 0x04, 1);
     rc::Put32(tpl, 0x08, 0x0C);
     rc::Put32(tpl, 0x0C, 0x14);
     tpl[0x14] = uint8_t(rc::kH >> 8); tpl[0x15] = uint8_t(rc::kH);
     tpl[0x16] = uint8_t(width >> 8); tpl[0x17] = uint8_t(width);
-    rc::Put32(tpl, 0x18, 5);
+    rc::Put32(tpl, 0x18, 6);
     rc::Put32(tpl, 0x1C, 0x40);
     rc::Put32(tpl, 0x28, 1);
     rc::Put32(tpl, 0x2C, 1);
     size_t at = 0x40;
     for (int by = 0; by < rc::kH; by += 4)
-        for (int bx = 0; bx < width; bx += 4)
-            for (int y = by; y < by + 4; ++y)
-                for (int x = bx; x < bx + 4; ++x) {
-                    uint16_t v = 0;
-                    if (x < width && y < rc::kH) {
-                        const uint8_t* p = &px[(size_t(y) * width + x) * 4];
-                        v = rc::Rgb5a3(p[0], p[1], p[2], p[3]);
+        for (int bx = 0; bx < width; bx += 4) {
+            // a 4x4 block: 16 AR pairs, then 16 GB pairs
+            for (int half = 0; half < 2; ++half)
+                for (int y = by; y < by + 4; ++y)
+                    for (int x = bx; x < bx + 4; ++x) {
+                        uint8_t r = 0, g = 0, b = 0, al = 0;
+                        if (x < width && y < rc::kH) {
+                            const uint8_t* p = &px[(size_t(y) * width + x) * 4];
+                            r = p[0]; g = p[1]; b = p[2]; al = p[3];
+                        }
+                        if (half == 0) { tpl[at++] = al; tpl[at++] = r; }
+                        else { tpl[at++] = g; tpl[at++] = b; }
                     }
-                    tpl[at++] = uint8_t(v >> 8);
-                    tpl[at++] = uint8_t(v);
-                }
+        }
     return tpl;
 }
 

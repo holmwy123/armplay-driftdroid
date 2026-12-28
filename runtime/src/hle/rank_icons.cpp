@@ -45,7 +45,8 @@ namespace {
 
 constexpr uint32_t kFirstPlace = 13;
 constexpr uint32_t kLastPlace = PlayerSlots::kMaxPlayers;
-constexpr uint32_t kMaxTplBytes = 0x40 + RankCompose::kMaxWide * 128 * 2;  // a 180x128 RGB5A3 TPL is 0xB440 bytes; the game's look at full size is up to kMaxWide wide (armplayBigRacesRankWide)
+constexpr uint32_t kMaxTplBytes = 0x40 + RankCompose::kMaxWide * 128 * 4;  // (armplayBigRacesRankFullColour: RGBA8, 4 bytes a pixel)
+//  // a 180x128 RGB5A3 TPL is 0xB440 bytes; the game's look at full size is up to kMaxWide wide (armplayBigRacesRankWide)
 const uint32_t kIconRkSystem = ::GuestRegion::Translate(0x802A4080u);
 constexpr uint32_t kIconSceneManager = 0x54;    // EGG::SceneManager*: current scene at +0xC
 constexpr uint32_t kIconStructsDebug = 0xC90;   // GameScene: EGG::ExpHeap* (MEM2; see race_heap.cpp)
