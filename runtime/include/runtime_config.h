@@ -38,6 +38,8 @@ struct RuntimeUserConfig {
     std::optional<bool> localVsThirtyFps;
     std::optional<bool> localVsAdaptiveFps;
     std::optional<bool> localVsSeveralCores;
+    std::optional<bool> videoLowDetailCpus;              // (armplayBigRacesKartLod) [video] low_detail_cpus
+    std::optional<bool> videoLowDetailCourse;            // [video] low_detail_course
     std::optional<bool> localVsInstantBoxes;
     std::optional<std::string> localVsRivals;            // who the computer racers are (hle/rivals.h)
     std::optional<std::string> localVsCpuSkins;          // base game: "off", "retro_rewind", "character_expansion"
@@ -480,6 +482,8 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.localVsThirtyFps = FindConfigValue<bool>(document, "local_vs", "render_30fps");
     config.localVsAdaptiveFps = FindConfigValue<bool>(document, "local_vs", "adaptive_30fps");
     config.localVsSeveralCores = FindConfigValue<bool>(document, "local_vs", "several_cores");
+    config.videoLowDetailCpus = FindConfigValue<bool>(document, "video", "low_detail_cpus");
+    config.videoLowDetailCourse = FindConfigValue<bool>(document, "video", "low_detail_course");
     config.localVsInstantBoxes = FindConfigValue<bool>(document, "local_vs", "instant_boxes");
     config.localVsRivals = FindConfigValue<std::string>(document, "local_vs", "rivals");
     config.localVsCpuSkins = FindConfigValue<std::string>(document, "local_vs", "cpu_skins");

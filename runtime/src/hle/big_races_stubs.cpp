@@ -205,5 +205,4 @@ bool TestProfiler_LoadMode() { return false; }
 void TestProfiler_Dump() {}
 uint64_t GameThreadCpuNanos() { return 0; }
 bool FarPairs_Skip(uint32_t, uint32_t) { return false; }
-void KartLod_OnLoadKartArchive(CpuContext*) {}
 bool HudSpeedometerNative() { return false; }

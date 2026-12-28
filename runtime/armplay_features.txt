@@ -236,3 +236,5 @@ armplayWideRaceBars
 armplayPerfLog
 armplayBigRacesKartThreads
 armplayBigRacesSkinMapIcons
+armplayBigRacesKartLod
+armplayBigRacesShuffledRoster

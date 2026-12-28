@@ -19,6 +19,7 @@
 #include <dolphin/pad.h> // R25_GAMEPAD_AUTOBIND
 
 #include <algorithm>
+#include <random>
 #include <array>
 #include <cstdlib>
 #include <charconv>
@@ -227,6 +228,13 @@ void SetUpMenuScenario(uint32_t course) {
         }
         if (varied.empty()) varied.assign(kDiverseCharacters.begin(), kDiverseCharacters.end());
     }
+    // armplayBigRacesShuffledRoster (user 2026-12-27: a new field every time, as a new Grand Prix deals one): the varied roster's
+    // characters in a new order each cycle and each run, and each repeat of a character on a kart or bike it hasn't had yet in this
+    // race, picked at random. ARMPLAY_RACE_FIXED_SEEDS=1 (and netplay) keeps the old fixed order.
+    const bool fixedRoster = [] { const char* v = std::getenv("ARMPLAY_RACE_FIXED_SEEDS"); return (v && v[0] == '1'); }() || Netplay::Active();
+    std::mt19937 rosterRandom(std::random_device{}());
+    std::vector<DiverseRacer> rosterCycle;
+    std::array<uint16_t, 0x30> rosterUsed{};
     uint32_t cpu = 0;  // the varied roster's CPUs so far
     std::vector<Rivals::Pick> rivals;  // --race-rivals
     if (!Netplay::Active() && g_players > g_locals) rivals = Rivals::DealForStartedRace(g_players - g_locals);
@@ -235,8 +243,22 @@ void SetUpMenuScenario(uint32_t course) {
         Racer racer = g_diverseRoster ? SelectDiverseRacer(i) : kRacers[i % kRacers.size()];
         if (g_variedRoster && !(i < g_racerOverrides.size() && g_racerOverrides[i])) {
             // Every character once, then again with the next kart or bike of its weight class.
-            const DiverseRacer& pick = varied[cpu % varied.size()];
-            racer = Racer{pick.character, kDiverseVehicles[pick.weight][(cpu * 5u + cpu / varied.size()) % 12u]};
+            if (fixedRoster) {
+                const DiverseRacer& pick = varied[cpu % varied.size()];
+                racer = Racer{pick.character, kDiverseVehicles[pick.weight][(cpu * 5u + cpu / varied.size()) % 12u]};
+            } else {
+                if (cpu % varied.size() == 0) {
+                    rosterCycle = varied;
+                    std::shuffle(rosterCycle.begin(), rosterCycle.end(), rosterRandom);
+                }
+                const DiverseRacer& pick = rosterCycle[cpu % varied.size()];
+                uint16_t& used = rosterUsed[pick.character % rosterUsed.size()];
+                if (used == 0xFFF) used = 0;
+                uint32_t v = rosterRandom() % 12u;
+                while (used & (1u << v)) v = (v + 1) % 12u;
+                used |= uint16_t(1u << v);
+                racer = Racer{pick.character, kDiverseVehicles[pick.weight][v]};
+            }
             ++cpu;
         }
         if (i >= g_locals && i - g_locals < rivals.size()) racer = Racer{rivals[i - g_locals].character, rivals[i - g_locals].vehicle};
