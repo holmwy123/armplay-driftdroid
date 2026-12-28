@@ -40,6 +40,7 @@ struct RuntimeUserConfig {
     std::optional<bool> localVsSeveralCores;
     std::optional<bool> videoLowDetailCpus;              // (armplayBigRacesKartLod) [video] low_detail_cpus
     std::optional<bool> videoLowDetailCourse;            // [video] low_detail_course
+    std::optional<bool> videoFarCpuSound;                // (armplayBigRacesFarSound) [video] far_cpu_sound
     std::optional<bool> localVsInstantBoxes;
     std::optional<std::string> localVsRivals;            // who the computer racers are (hle/rivals.h)
     std::optional<std::string> localVsCpuSkins;          // base game: "off", "retro_rewind", "character_expansion"
@@ -484,6 +485,7 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.localVsSeveralCores = FindConfigValue<bool>(document, "local_vs", "several_cores");
     config.videoLowDetailCpus = FindConfigValue<bool>(document, "video", "low_detail_cpus");
     config.videoLowDetailCourse = FindConfigValue<bool>(document, "video", "low_detail_course");
+    config.videoFarCpuSound = FindConfigValue<bool>(document, "video", "far_cpu_sound");
     config.localVsInstantBoxes = FindConfigValue<bool>(document, "local_vs", "instant_boxes");
     config.localVsRivals = FindConfigValue<std::string>(document, "local_vs", "rivals");
     config.localVsCpuSkins = FindConfigValue<std::string>(document, "local_vs", "cpu_skins");

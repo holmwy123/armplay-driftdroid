@@ -771,7 +771,9 @@ REGISTER_NATIVE_WRAPPER_AS(0x80591924, KartLoops_InitLights_80591924, "KartLoops
 
 // (armplayBigRacesKartThreads) Kart::Manager::Update: MKW100 wraps it in far_cpu.cpp (not ported), which first decides the far CPU
 // racers' sound and clipping; here only the loops.
+void FarCpuSound_Frame(uint32_t mgr);  // far_cpu_sound.cpp (armplayBigRacesFarSound)
 extern "C" void BigRaces_KartManagerUpdate_8058ffe8(CpuContext* ctx) {
+    FarCpuSound_Frame(ctx->gpr[3]);
     if (!KartLoops_Update(ctx)) MKW_GUEST_NEXT(8058FFE8)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8058FFE8, BigRaces_KartManagerUpdate_8058ffe8, "BigRaces_KartManagerUpdate_8058ffe8");

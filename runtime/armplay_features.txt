@@ -240,3 +240,4 @@ armplayBigRacesKartLod
 armplayBigRacesShuffledRoster
 armplayBigRacesHudSort
 armplayBigRacesSkinLod
+armplayBigRacesFarSound
