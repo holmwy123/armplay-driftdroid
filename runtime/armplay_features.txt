@@ -238,3 +238,4 @@ armplayBigRacesKartThreads
 armplayBigRacesSkinMapIcons
 armplayBigRacesKartLod
 armplayBigRacesShuffledRoster
+armplayBigRacesHudSort
