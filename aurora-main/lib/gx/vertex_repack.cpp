@@ -314,6 +314,10 @@ struct RepackCache {
   bool pending = false;
 };
 thread_local RepackCache t_repackCache;
+}  // namespace
+// (armplayBigRacesRepackCache) counts for the speed log: kept results used, repacked, the bytes repacked, times the cache was emptied
+std::atomic<uint64_t> g_repackMissDirect{0}, g_repackHits{0}, g_repackMisses{0}, g_repackMissBytes{0}, g_repackClears{0}, g_repackHitBytes{0};
+namespace {
 
 // The bytes of one indexed attribute's array the draw's indices reach (its lowest to its highest element), hashed with the array's place.
 template <typename Layout>
@@ -333,14 +337,34 @@ bool hash_reached(const Layout& k, u32 attr, const u8* vertices, u16 count, u32 
   }
   const auto& array = g_gxState.arrays[attr];
   const uintptr_t place = reinterpret_cast<uintptr_t>(array.data);
-  const u64 meta[4] = {place, array.size, (u64(lo) << 32) | hi, (u64(s.stride) << 8) | (array.le ? 1u : 0u)};
+  // (the whole array's bytes, hashed once a frame: aurora takes arrays as fixed within a frame too, uploading each once a frame,
+  // gfx end_frame's cachedRange. Hashing the reached span for every draw was 15% of the GX worker: a kart's materials each reach most
+  // of its model's position array)
+  u64 content = 0;
+  if (array.data != nullptr && array.size != 0) {
+    // (a buffer the runtime reuses within a frame for other bytes of the same size, gx_dl.cpp's packed arrays, is told apart by a
+    // sample of its first, middle and last bytes)
+    struct Memo { uintptr_t place = 0; u64 size = 0; u32 frame = 0; u64 hash = 0; u8 sample[48]{}; };
+    thread_local std::array<Memo, 512> memo{};
+    const u32 frame = gfx::current_frame();
+    const u8* bytes = static_cast<const u8*>(array.data);
+    const size_t n = static_cast<size_t>(array.size);
+    u8 sample[48]{};
+    const size_t part = std::min<size_t>(16, n);
+    std::memcpy(sample, bytes, part);
+    std::memcpy(sample + 16, bytes + (n - part) / 2, part);
+    std::memcpy(sample + 32, bytes + n - part, part);
+    Memo& m = memo[(place >> 5 ^ array.size) & (memo.size() - 1)];
+    if (m.place != place || m.size != array.size || m.frame != frame || std::memcmp(m.sample, sample, sizeof(sample)) != 0) {
+      m.place = place; m.size = array.size; m.frame = frame;
+      std::memcpy(m.sample, sample, sizeof(sample));
+      m.hash = XXH3_64bits(array.data, n);
+    }
+    content = m.hash;
+  }
+  const u64 meta[5] = {place, array.size, (u64(lo) << 32) | hi, (u64(s.stride) << 8) | (array.le ? 1u : 0u), content};
   XXH3_64bits_update(st, meta, sizeof(meta));
-  if (array.data == nullptr || count == 0) return true;
-  const u64 from = u64(lo) * s.stride;
-  u64 to = u64(hi) * s.stride + elemBytes;
-  if (from >= array.size) return true;
-  to = std::min<u64>(to, array.size);
-  XXH3_64bits_update(st, static_cast<const u8*>(array.data) + from, static_cast<size_t>(to - from));
+  (void)elemBytes;
   return true;
 }
 
@@ -360,7 +384,13 @@ const std::vector<u8>* cached_repack(const Layout& k, GXVtxFmt fmt, const u8* ve
     hash_reached(k, attr, vertices, count, srcStride, st);
   }
   const u64 key = XXH3_64bits_digest(st);
-  if (auto it = c.results.find(key); it != c.results.end()) return &it->second;
+  if (auto it = c.results.find(key); it != c.results.end()) {
+    g_repackHits.fetch_add(1, std::memory_order_relaxed);
+    g_repackHitBytes.fetch_add(it->second.size(), std::memory_order_relaxed);
+    return &it->second;
+  }
+  g_repackMisses.fetch_add(1, std::memory_order_relaxed);
+  if (k.src[GX_VA_POS].attrType == GX_DIRECT) g_repackMissDirect.fetch_add(1, std::memory_order_relaxed);
   c.pendingKey = key;
   c.pending = true;
   return nullptr;
@@ -370,7 +400,8 @@ void remember_repack(const std::vector<u8>& out) {
   RepackCache& c = t_repackCache;
   if (!c.pending) return;
   c.pending = false;
-  if (c.bytes + out.size() > kRepackCacheBytes) { c.results.clear(); c.bytes = 0; }
+  g_repackMissBytes.fetch_add(out.size(), std::memory_order_relaxed);
+  if (c.bytes + out.size() > kRepackCacheBytes) { c.results.clear(); c.bytes = 0; g_repackClears.fetch_add(1, std::memory_order_relaxed); }
   c.results.emplace(c.pendingKey, out);
   c.bytes += out.size();
 }
@@ -439,3 +470,11 @@ void note_pipeline(u64 sourceHash, u64 repackedHash, u32 srcStride, u32 dstStrid
 }
 
 } // namespace aurora::gx::vertex_repack
+
+// (armplayBigRacesRepackCache) for the runtime's speed log
+extern "C" void AuroraTakeRepackCacheStats(uint64_t* hits, uint64_t* misses, uint64_t* hitBytes, uint64_t* missBytes, uint64_t* clears, uint64_t* missDirect) {
+  using namespace aurora::gx::vertex_repack;
+  *missDirect = g_repackMissDirect.exchange(0);
+  *hits = g_repackHits.exchange(0); *misses = g_repackMisses.exchange(0); *hitBytes = g_repackHitBytes.exchange(0);
+  *missBytes = g_repackMissBytes.exchange(0); *clears = g_repackClears.exchange(0);
+}
