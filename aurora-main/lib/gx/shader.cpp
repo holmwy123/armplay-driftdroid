@@ -2282,11 +2282,30 @@ fn fs_main(in: VertexOutput) -> {9} {{{6}{5}
     const auto to = shaderSource.find("fn raw_fetch_u16_1(");
     if (from != std::string::npos && to != std::string::npos && to > from) {
       const u32 v = config.fetchVariant;
-      const bool branchless = v == 1 || v == 3 || v == 4;
-      const bool noExtract = v == 1 || v == 2 || v == 4;
+      const bool branchless = v == 1 || v == 3 || v == 4 || v == 5 || v == 6;
+      const bool noExtract = v != 3;
       // (2026-12-28) 4: branchless like 1 but without the arrayLength clamp. On the Adreno 8xx phone 1 draws everything but some
       // Retro Rewind skins (invisible) and 2 (the branch) shows the driver's bug again; the clamp is the suspect
-      std::string ld32 = v == 4 ?
+      // 4 drew the bug again, though all its loads are aligned 32-bit words: the suspect now is the driver merging the two loads of
+      // neighbouring words (p[i], p[i + 1]) into one 64-bit load, wrong when i is odd. 5: the second word's index is one the compiler
+      // can't prove to be i + 1 (no clamp); 6: only the second load clamped
+      std::string ld32 = v == 5 ?
+          "fn ld32(p: ptr<storage, array<u32>>, byte_off: u32) -> u32 {\n"
+          "  let i = byte_off >> 2u;\n"
+          "  let sh = (byte_off & 3u) * 8u;\n"
+          "  let lo = p[i];\n"
+          "  let hi = p[select(i + 1u, i, byte_off == 0xFFFFFFFFu)];\n"
+          "  let joined = (lo >> sh) | ((hi << (31u - sh)) << 1u);\n"
+          "  return select(joined, lo, sh == 0u);\n"
+          "}\n" : v == 6 ?
+          "fn ld32(p: ptr<storage, array<u32>>, byte_off: u32) -> u32 {\n"
+          "  let i = byte_off >> 2u;\n"
+          "  let sh = (byte_off & 3u) * 8u;\n"
+          "  let lo = p[i];\n"
+          "  let hi = p[min(i + 1u, arrayLength(p) - 1u)];\n"
+          "  let joined = (lo >> sh) | ((hi << (31u - sh)) << 1u);\n"
+          "  return select(joined, lo, sh == 0u);\n"
+          "}\n" : v == 4 ?
           "fn ld32(p: ptr<storage, array<u32>>, byte_off: u32) -> u32 {\n"
           "  let i = byte_off >> 2u;\n"
           "  let sh = (byte_off & 3u) * 8u;\n"
