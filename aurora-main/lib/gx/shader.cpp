@@ -2282,9 +2282,19 @@ fn fs_main(in: VertexOutput) -> {9} {{{6}{5}
     const auto to = shaderSource.find("fn raw_fetch_u16_1(");
     if (from != std::string::npos && to != std::string::npos && to > from) {
       const u32 v = config.fetchVariant;
-      const bool branchless = v == 1 || v == 3;
-      const bool noExtract = v == 1 || v == 2;
-      std::string ld32 = branchless ?
+      const bool branchless = v == 1 || v == 3 || v == 4;
+      const bool noExtract = v == 1 || v == 2 || v == 4;
+      // (2026-12-28) 4: branchless like 1 but without the arrayLength clamp. On the Adreno 8xx phone 1 draws everything but some
+      // Retro Rewind skins (invisible) and 2 (the branch) shows the driver's bug again; the clamp is the suspect
+      std::string ld32 = v == 4 ?
+          "fn ld32(p: ptr<storage, array<u32>>, byte_off: u32) -> u32 {\n"
+          "  let i = byte_off >> 2u;\n"
+          "  let sh = (byte_off & 3u) * 8u;\n"
+          "  let lo = p[i];\n"
+          "  let hi = p[i + 1u];\n"
+          "  let joined = (lo >> sh) | ((hi << (31u - sh)) << 1u);\n"
+          "  return select(joined, lo, sh == 0u);\n"
+          "}\n" : branchless ?
           "fn ld32(p: ptr<storage, array<u32>>, byte_off: u32) -> u32 {\n"
           "  let n = arrayLength(p);\n"
           "  let i = byte_off >> 2u;\n"
