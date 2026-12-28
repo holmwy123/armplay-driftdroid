@@ -426,6 +426,13 @@ const std::vector<u8>& repack(GXVtxFmt fmt, const u8* vertices, u16 count, u32 s
     // repack the very same bytes every frame: the karts' models, the course. The result is kept, keyed by everything it is made
     // from: the layout, the draw's vertex stream, and for every indexed attribute its array and the bytes of it the indices reach.
     // Any change to any of those is a new key, so what's drawn is the same; only the decoding is skipped)
+    // (only for draws of 48 vertices or more: the phone's draws were ~77,000 a frame at ~6 vertices each, and for those the key cost
+    // more than the decoding it saved)
+    constexpr u16 kCacheFrom = 48;
+    if (count < kCacheFrom) {
+      repack_with_layout(k.src, srcStride, k.dst, k.dstStride, vertices, count, g_gxState.arrays, out);
+      return out;
+    }
     if (const std::vector<u8>* kept2 = cached_repack(k, fmt, vertices, count, srcStride)) return *kept2;
     repack_with_layout(k.src, srcStride, k.dst, k.dstStride, vertices, count, g_gxState.arrays, out);
     remember_repack(out);
