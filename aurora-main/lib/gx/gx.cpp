@@ -1,6 +1,7 @@
 #include "gx.hpp"
 
 #include "pipeline.hpp"
+#include "vertex_repack.hpp"
 #include "texture_bind_group_cache_key.hpp"
 #include "../dolphin/vi/vi_internal.hpp"
 #include "../webgpu/gpu.hpp"
@@ -1855,6 +1856,7 @@ void populate_pipeline_config(PipelineConfig& config, GXPrimitive primitive, GXV
   }
   config.shaderConfig.dualTexEnabled = (g_gxState.dualTex & 1u) != 0;
   config.shaderConfig.constantPnMtxIndexing = g_constantMatrixIndexing.load(std::memory_order_relaxed) ? 1 : 0;
+  config.shaderConfig.fetchVariant = static_cast<u8>(vertex_repack::fetch_variant());
   config.shaderConfig.tevSwapTable = g_gxState.tevSwapTable;
   for (u8 i = 0; i < g_gxState.numTevStages; ++i) {
     config.shaderConfig.tevStages[i] = g_gxState.tevStages[i];

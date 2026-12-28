@@ -59,6 +59,9 @@ void AuroraSetConstantMatrixIndexing(bool enabled) {
   aurora::gx::g_constantMatrixIndexing.store(enabled, std::memory_order_relaxed);
 }
 
+// (armplayBigRacesFetchVariant) 0 the usual shader byte loads; 1 branchless (always both words, clamped), no extractBits;
+// 2 the usual branches but no extractBits; 3 branchless with extractBits. Before the first draw
+void AuroraSetFetchVariant(int variant) { aurora::gx::g_fetchVariant.store(variant < 0 ? -1 : (variant & 7), std::memory_order_relaxed); }
 bool AuroraAdapterWantsConstantMatrixIndexing(void) { return aurora::webgpu::g_adapterAdrenoModel == 750; }
 
 void AuroraSetVertexRepackMode(AuroraVertexRepackMode mode) {

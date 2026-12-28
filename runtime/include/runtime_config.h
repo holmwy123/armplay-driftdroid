@@ -47,6 +47,7 @@ struct RuntimeUserConfig {
     std::optional<bool> lowDetailComputerKarts;
     std::optional<bool> thirtyFpsRaces;
     std::optional<std::string> vertexRepack;
+    std::optional<uint32_t> videoFetchVariant;           // (armplayFetchVariant) [video] fetch_variant
     std::optional<bool> threadedGx;
     std::optional<bool> overlapFrameEncode;
     std::optional<bool> thermalAutoQuality;
@@ -444,6 +445,7 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.lowDetailComputerKarts = FindConfigValue<bool>(document, "video", "low_detail_computer_karts");
     config.thirtyFpsRaces = FindConfigValue<bool>(document, "video", "thirty_fps_races");
     config.vertexRepack = FindConfigValue<std::string>(document, "video", "vertex_repack");
+    config.videoFetchVariant = FindConfigUint(document, "video", "fetch_variant");
     config.threadedGx = FindConfigValue<bool>(document, "video", "threaded_gx");
     config.overlapFrameEncode = FindConfigValue<bool>(document, "video", "overlap_frame_encode");
     config.thermalAutoQuality = FindConfigValue<bool>(document, "video", "thermal_auto_quality");

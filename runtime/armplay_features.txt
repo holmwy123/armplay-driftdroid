@@ -213,3 +213,4 @@ armplayLinkFinishWatch
 linkFinishTogether
 linkIntroTogether
 armplayFewFastCores
+armplayFetchVariant

@@ -2274,8 +2274,56 @@ fn fs_main(in: VertexOutput) -> {9} {{{6}{5}
                                         uniBufAttrs, texBindings, vtxOutAttrs, vtxInAttrs, vtxXfrAttrs, fragmentFn,
                                         fragmentFnPre, vtxXfrAttrsPre, uniformPre, fragmentReturnType,
                                         fragmentReturn);
+  // (ArmPlay armplayBigRacesFetchVariant) the byte loads written another way: load_u8 .. raw_fetch_u8_4 replaced as one block
+  std::string variantSource;
+  const std::string* source = &shaderSource;
+  if (config.fetchVariant != 0) {
+    const auto from = shaderSource.find("fn load_u8(");
+    const auto to = shaderSource.find("fn raw_fetch_u16_1(");
+    if (from != std::string::npos && to != std::string::npos && to > from) {
+      const u32 v = config.fetchVariant;
+      const bool branchless = v == 1 || v == 3;
+      const bool noExtract = v == 1 || v == 2;
+      std::string ld32 = branchless ?
+          "fn ld32(p: ptr<storage, array<u32>>, byte_off: u32) -> u32 {\n"
+          "  let n = arrayLength(p);\n"
+          "  let i = byte_off >> 2u;\n"
+          "  let sh = (byte_off & 3u) * 8u;\n"
+          "  let lo = p[min(i, n - 1u)];\n"
+          "  let hi = p[min(i + 1u, n - 1u)];\n"
+          "  let joined = (lo >> sh) | ((hi << (31u - sh)) << 1u);\n"
+          "  return select(joined, lo, sh == 0u);\n"
+          "}\n" :
+          "fn ld32(p: ptr<storage, array<u32>>, byte_off: u32) -> u32 {\n"
+          "  let i = byte_off >> 2u;\n"
+          "  let sh = (byte_off & 3u) * 8u;\n"
+          "  let lo = p[i];\n"
+          "  if (sh == 0u) { return lo; }\n"
+          "  let hi = p[i + 1u];\n"
+          "  return (lo >> sh) | (hi << (32u - sh));\n"
+          "}\n";
+      // byte k of a little-endian word (the buffer holds the guest's bytes in order)
+      const std::string byteOf = noExtract ? "((w >> (K * 8u)) & 0xFFu)" : "extractBits(w, K * 8u, 8u)";
+      auto byteAt = [&](const char* k) { std::string r = byteOf; r.replace(r.find('K'), 1, k); return r; };
+      std::string block = ld32;
+      block += "fn load_u8(p: ptr<storage, array<u32>>, byte_off: u32) -> u32 {\n  let w = ld32(p, byte_off);\n  return " + byteAt("0u") + ";\n}\n";
+      block += "fn load_u32_raw(p: ptr<storage, array<u32>>, byte_off: u32) -> u32 {\n  return ld32(p, byte_off);\n}\n";
+      block += "fn load_u16(p: ptr<storage, array<u32>>, byte_off: u32, le: bool) -> u32 {\n  let w = ld32(p, byte_off);\n  return bswap16(" + byteAt("0u") + " | (" + byteAt("1u") + " << 8u), le);\n}\n";
+      block += "fn load_u24_raw(p: ptr<storage, array<u32>>, byte_off: u32) -> u32 {\n  return ld32(p, byte_off) & 0x00FFFFFFu;\n}\n";
+      block += "fn load_u24(p: ptr<storage, array<u32>>, byte_off: u32, le: bool) -> u32 {\n  let raw = load_u24_raw(p, byte_off);\n  if (le) { return raw; }\n"
+               "  return ((raw & 0x0000FFu) << 16u) | (raw & 0x00FF00u) | ((raw & 0xFF0000u) >> 16u);\n}\n";
+      block += "fn load_u32(p: ptr<storage, array<u32>>, byte_off: u32, le: bool) -> u32 {\n  return bswap32(ld32(p, byte_off), le);\n}\n";
+      block += "fn load_f32(p: ptr<storage, array<u32>>, byte_off: u32, le: bool) -> f32 {\n  return bitcast<f32>(load_u32(p, byte_off, le));\n}\n";
+      block += "fn raw_fetch_u8_1(p: ptr<storage, array<u32>>, byte_off: u32) -> u32 {\n  return load_u8(p, byte_off);\n}\n";
+      block += "fn raw_fetch_u8_2(p: ptr<storage, array<u32>>, byte_off: u32) -> vec2u {\n  let w = ld32(p, byte_off);\n  return vec2u(" + byteAt("0u") + ", " + byteAt("1u") + ");\n}\n";
+      block += "fn raw_fetch_u8_3(p: ptr<storage, array<u32>>, byte_off: u32) -> vec3u {\n  let w = ld32(p, byte_off);\n  return vec3u(" + byteAt("0u") + ", " + byteAt("1u") + ", " + byteAt("2u") + ");\n}\n";
+      block += "fn raw_fetch_u8_4(p: ptr<storage, array<u32>>, byte_off: u32) -> vec4u {\n  let w = ld32(p, byte_off);\n  return vec4u(" + byteAt("0u") + ", " + byteAt("1u") + ", " + byteAt("2u") + ", " + byteAt("3u") + ");\n}\n\n";
+      variantSource = shaderSource.substr(0, from) + block + shaderSource.substr(to);
+      source = &variantSource;
+    }
+  }
   wgpu::ShaderSourceWGSL wgslDescriptor{};
-  wgslDescriptor.code = shaderSource.c_str();
+  wgslDescriptor.code = source->c_str();
   const auto label = fmt::format("GX Shader {:x}", hash);
   const auto shaderDescriptor = wgpu::ShaderModuleDescriptor{
       .nextInChain = &wgslDescriptor,

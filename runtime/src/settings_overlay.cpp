@@ -2942,6 +2942,8 @@ void InitializeRuntimeSettings() noexcept {
 #if !defined(__SWITCH__)
     AuroraSetVertexRepackMode(VertexRepackModeForChoice(g_vertexRepackChoice));
 #endif
+    // (armplayFetchVariant) unset: automatic, variant 1 and no CPU repack on Adreno 8xx (aurora vertex_repack.cpp)
+    AuroraSetFetchVariant(RuntimeConfigFile::Get().videoFetchVariant ? int(*RuntimeConfigFile::Get().videoFetchVariant) : -1);
     AuroraSetThreadedGx(g_threadedGx);
     aurora_set_overlap_frame_encode(RuntimeConfigFile::OverlapFrameEncode(true));
     ThermalQuality::SetEnabled(g_thermalAutoQuality);
