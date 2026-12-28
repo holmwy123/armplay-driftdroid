@@ -257,3 +257,4 @@ armplayBigRacesThreadedGx
 armplayBigRacesRankSmoothStripes
 armplayBigRacesDrawRuns
 armplayBigRacesRepackOps
+armplayBigRacesRepackKeepTypes

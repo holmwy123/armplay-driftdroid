@@ -59,6 +59,7 @@
 #include <aurora/gfx.h>
 #include <dolphin/gx/GXAurora.h>
 extern "C" void AuroraSetDrawRuns(bool enabled);          // (armplayBigRacesDrawRuns) aurora command_processor.cpp
+extern "C" void AuroraSetRepackKeepTypes(bool enabled);   // (armplayBigRacesRepackKeepTypes) aurora vertex_repack.cpp
 
 extern "C" int g_gxFrameCount;
 // dynamic_aspect.cpp
@@ -2951,6 +2952,7 @@ void InitializeRuntimeSettings() noexcept {
     AuroraSetThreadedGx(g_threadedGx);
     {   // (armplayBigRacesDrawRuns) runs of draws repacked and pushed as one; [video] draw_runs = false turns it off
         AuroraSetDrawRuns(RuntimeConfigFile::Get().videoDrawRuns.value_or(false));
+        AuroraSetRepackKeepTypes(RuntimeConfigFile::Get().videoRepackKeepTypes.value_or(false));
     }
     aurora_set_overlap_frame_encode(RuntimeConfigFile::OverlapFrameEncode(true));
     ThermalQuality::SetEnabled(g_thermalAutoQuality);
