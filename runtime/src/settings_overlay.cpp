@@ -195,6 +195,11 @@ AuroraVertexRepackMode VertexRepackModeForChoice(int choice) {
 #if defined(__SWITCH__)
 // On by default on Switch: measured 18 -> 22 FPS in a 12-kart race at stock clock.
 bool g_threadedGx = RuntimeConfigFile::ThreadedGx(true);
+#elif defined(__ANDROID__)
+// (ArmPlay big races, armplayBigRacesThreadedGx, 2026-12-27) on by default in "100 racers" on a phone: at 100 racers the GX command
+// processing (with Adreno's vertex repack) was over half of the game thread (simpleperf on a Snapdragon 8 Elite Gen 5). Display
+// settings' "Multithreaded graphics" still turns it off. The plain game's engine keeps it off
+bool g_threadedGx = RuntimeConfigFile::ThreadedGx(true);
 #else
 bool g_threadedGx = RuntimeConfigFile::ThreadedGx(false);
 #endif
@@ -2903,7 +2908,7 @@ void InitializeRuntimeSettings() noexcept {
                "dynamically indexed form"
             << std::endl;
     }
-    g_threadedGx = RuntimeConfigFile::ThreadedGx(false);
+    g_threadedGx = RuntimeConfigFile::ThreadedGx(true);          // (armplayBigRacesThreadedGx: this block is Android's)
     g_thermalAutoQuality = RuntimeConfigFile::ThermalAutoQuality(false);
     g_showFps = RuntimeConfigFile::ShowFps(false);
     g_showShaderCompilation = RuntimeConfigFile::ShowShaderCompilation(true);

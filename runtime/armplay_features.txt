@@ -253,3 +253,4 @@ armplayBigRacesPhonePerf
 armplayBigRacesPhoneLinkFix
 armplayBigRacesRankFullColour
 armplayBigRacesRepackCache
+armplayBigRacesThreadedGx
