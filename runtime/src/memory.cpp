@@ -569,6 +569,8 @@ Memory::Config Memory::Config::WiiDefaults() {
     // (armplayBigRacesKartThreads) karts on several threads (hle/kart_loops.cpp): a guest stack and scratch copy for each of up to 32
     // threads
     config.regions.push_back(RegionConfig{.name = "MKW100_KART_THREADS", .baseAddress = 0xF0000000, .sizeBytes = 32 * 0x20000});
+    // (armplayBigRacesSkinMapIcons) Retro Rewind's minimap icons of the bots' skins (hle/base_skins.cpp)
+    config.regions.push_back(RegionConfig{.name = "ARMPLAY_SKIN_ICONS", .baseAddress = 0xF0800000, .sizeBytes = 0x100000});
 
     // Locked cache (THP decoder fast RAM) is really 16KB at 0xE0000000, but a sub-page mapping can
     // never enter the coarse 1MiB bias tables, forcing every THP load/store through the checked

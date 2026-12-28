@@ -235,3 +235,4 @@ armplayEdgeLog
 armplayWideRaceBars
 armplayPerfLog
 armplayBigRacesKartThreads
+armplayBigRacesSkinMapIcons

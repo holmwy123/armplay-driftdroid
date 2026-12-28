@@ -34,6 +34,7 @@
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
 #include "local_vs.h"
+extern "C" void GxNotifyGuestRamDmaWrite(uint32_t addr, uint32_t size);  // gx_objects.cpp
 #include "netplay.h"
 #include "guest_abi/wide_bytes.h"
 #include "memory.h"
@@ -49,6 +50,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <algorithm>
+#include <filesystem>
+#include <iterator>
+#include <fstream>
 #include <map>
 #include <mutex>
 #include <random>
@@ -244,6 +248,38 @@ uint8_t LookFor(uint32_t racer, uint32_t character, const std::vector<uint8_t>& 
 
 uint8_t g_pendingSkin = 0;  // the skin the next archive path of this load gets
 
+// armplayBigRacesSkinMapIcons: the skin each racer got at its last archive load (0: stock) and its character, for the minimap
+std::array<uint8_t, 256> g_racerSkin{};
+std::array<uint8_t, 256> g_racerCharacter{};
+
+// Retro Rewind's minimap icons of its skins (Character/Map/<char>-<n>.tpl: 32x32 RGB5A3, the game's own icons' size and format),
+// copied into guest memory (ARMPLAY_SKIN_ICONS, memory.cpp) once each: the icon's guest address, or 0
+constexpr uint32_t kIconMemory = 0xF0800000, kIconMemorySize = 0x100000, kIconBytes = 32 * 32 * 2;
+uint32_t SkinMapIcon(uint32_t character, uint8_t skin) {
+    static std::map<uint32_t, uint32_t> icons;
+    static uint32_t used = 0;
+    const uint32_t key = character << 8 | skin;
+    if (const auto found = icons.find(key); found != icons.end()) return found->second;
+    uint32_t& at = icons[key];
+    const std::string name = GuestString(Memory::Read32(kCharacterNames + character * 4), 16);
+    const fs::path folder = SourceFolder(BootSource());
+    if (name.empty() || folder.empty() || used + kIconBytes > kIconMemorySize) return at = 0;
+    std::ifstream file(folder / "Map" / (name + "-" + std::to_string(skin) + ".tpl"), std::ios::binary);
+    const std::vector<uint8_t> tpl((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    const auto be32 = [&](size_t o) { return o + 4 <= tpl.size() ? uint32_t(tpl[o]) << 24 | uint32_t(tpl[o + 1]) << 16 | uint32_t(tpl[o + 2]) << 8 | tpl[o + 3] : 0u; };
+    const auto be16 = [&](size_t o) { return o + 2 <= tpl.size() ? uint32_t(tpl[o]) << 8 | tpl[o + 1] : 0u; };
+    if (tpl.size() < 0x40 || be32(0) != 0x0020AF30u) return at = 0;
+    const uint32_t header = be32(be32(8));                               // the first image's header
+    if (be16(header) != 32 || be16(header + 2) != 32 || be32(header + 4) != 5) return at = 0;   // 32x32 RGB5A3 only
+    const uint32_t data = be32(header + 8);
+    if (data + kIconBytes > tpl.size()) return at = 0;
+    at = kIconMemory + used;
+    used += kIconBytes;
+    for (uint32_t i = 0; i < kIconBytes; ++i) Memory::Write8(at + i, tpl[data + i]);
+    GxNotifyGuestRamDmaWrite(at, kIconBytes);
+    return at;
+}
+
 } // namespace
 } // namespace BaseSkins
 
@@ -272,6 +308,7 @@ bool BaseSkins::ParseArgument(std::string_view arg) {
 
 bool BaseSkins::OnLoadKartArchive(CpuContext* ctx) {
     g_pendingSkin = 0;
+    if (ctx->gpr[4] < g_racerSkin.size() && ctx->gpr[8] == kFullDetail) g_racerSkin[ctx->gpr[4]] = 0;
     if (!g_active || ctx->gpr[7] != kNoColour || ctx->gpr[8] != kFullDetail) return false;
     const uint32_t racer = ctx->gpr[4], kart = ctx->gpr[5], character = ctx->gpr[6];
     if (kart >= kKarts || character >= kCharacters || !IsCpu(racer)) return false;
@@ -285,6 +322,7 @@ bool BaseSkins::OnLoadKartArchive(CpuContext* ctx) {
     const std::vector<uint8_t>& skins = SkinsFor(kartName, characterName);
     if (skins.empty()) return false;
     g_pendingSkin = LookFor(racer, character, skins);
+    if (racer < g_racerSkin.size()) { g_racerSkin[racer] = g_pendingSkin; g_racerCharacter[racer] = uint8_t(character); }
     return g_pendingSkin != 0;
 }
 
@@ -334,3 +372,37 @@ void BaseSkins::DrawSetting() {
         ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "Close and start the game again: skins load only at start.");
     }
 }
+
+// armplayBigRacesSkinMapIcons: LayoutUIControl::SetPaneTexture(this, pane, source pane) (PAL 0x8063E0F0) copies a source pane's
+// textures onto a pane. CtrlRace2DMapCharacter::InitSelf (0x807EAECC) uses it for a minimap marker's icon and its two shadows (calls
+// returning to 0x807EB18C, 0x807EB19C, 0x807EB1AC), from the character's "cha_NN_name" pane. For a racer wearing a Retro Rewind skin
+// with a map icon of its own, the copied texture then points at that icon instead (the same size and format). The marker's racer:
+// this +0x1B4. The pane: Layout::FindPaneByName (PAL 0x805E8368) from this +0xA8, as SetPaneTexture finds it; its material
+// (vtable +0x68), the material's texture maps (+0x40, 0x1C bytes each, the image first).
+extern "C" void BaseSkins_SetPaneTexture_8063e0f0(CpuContext* ctx) {
+    const uint32_t from = ctx->lr, control = ctx->gpr[3], paneName = ctx->gpr[4];
+    MKW_GUEST_NEXT(8063E0F0)(ctx);
+    static const uint32_t sites[] = {MKW_GADDR(807EB18C), MKW_GADDR(807EB19C), MKW_GADDR(807EB1AC)};
+    if (!BaseSkins::g_active || (from != sites[0] && from != sites[1] && from != sites[2])) return;
+    const uint32_t racer = Memory::Read8(control + 0x1B4);
+    const uint8_t skin = BaseSkins::g_racerSkin[racer];
+    if (skin == 0) return;
+    const uint32_t icon = BaseSkins::SkinMapIcon(BaseSkins::g_racerCharacter[racer], skin);
+    if (icon == 0) return;
+    const uint32_t r3 = ctx->gpr[3], r4 = ctx->gpr[4], lr = ctx->lr;
+    ctx->gpr[3] = control + 0xA8;
+    ctx->gpr[4] = paneName;
+    InvokeIndirectCpu(MKW_GADDR(805E8368), ctx);
+    const uint32_t pane = ctx->gpr[3];
+    if (Memory::IsObjectRam(pane)) {
+        ctx->gpr[3] = pane;
+        InvokeIndirectCpu(Memory::Read32(Memory::Read32(pane) + 0x68), ctx);
+        const uint32_t material = ctx->gpr[3];
+        const uint32_t maps = Memory::IsObjectRam(material) ? Memory::Read32(material + 0x40) : 0;
+        if (Memory::IsObjectRam(maps)) Memory::Write32(maps, icon);
+    }
+    ctx->gpr[3] = r3;
+    ctx->gpr[4] = r4;
+    ctx->lr = lr;
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8063E0F0, BaseSkins_SetPaneTexture_8063e0f0, "BaseSkins_SetPaneTexture_8063e0f0");
