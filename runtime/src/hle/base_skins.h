@@ -26,6 +26,9 @@ bool ParseArgument(std::string_view arg);
 // r6 character, r7 colour, r8 detail level. True when this racer gets a skin (it then keeps the
 // full-detail archive: the skins have no low-detail set).
 bool OnLoadKartArchive(CpuContext* ctx);
+// (armplayBigRacesSkinLod) After OnLoadKartArchive gave a skin: whether the skin has a low-detail archive, so the racer may be
+// made low detail (kart_lod.cpp) and load "<kart>-<char>-<n>_4.szs".
+bool PendingSkinHasLowDetail();
 
 // The "CPU character skins" choice on the VS settings page.
 void DrawSetting();

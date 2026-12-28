@@ -247,6 +247,7 @@ uint8_t LookFor(uint32_t racer, uint32_t character, const std::vector<uint8_t>& 
 }
 
 uint8_t g_pendingSkin = 0;  // the skin the next archive path of this load gets
+bool g_pendingLowDetail = false;  // (armplayBigRacesSkinLod) that skin has a low-detail archive (<kart>-<char>-<n>_4.szs)
 
 // armplayBigRacesSkinMapIcons: the skin each racer got at its last archive load (0: stock) and its character, for the minimap
 std::array<uint8_t, 256> g_racerSkin{};
@@ -307,8 +308,11 @@ bool BaseSkins::ParseArgument(std::string_view arg) {
     return true;
 }
 
+bool BaseSkins::PendingSkinHasLowDetail() { return g_pendingSkin != 0 && g_pendingLowDetail; }
+
 bool BaseSkins::OnLoadKartArchive(CpuContext* ctx) {
     g_pendingSkin = 0;
+    g_pendingLowDetail = false;
     if (ctx->gpr[4] < g_racerSkin.size() && ctx->gpr[8] == kFullDetail) g_racerSkin[ctx->gpr[4]] = 0;
     if (!g_active || ctx->gpr[7] != kNoColour || ctx->gpr[8] != kFullDetail) return false;
     const uint32_t racer = ctx->gpr[4], kart = ctx->gpr[5], character = ctx->gpr[6];
@@ -323,6 +327,8 @@ bool BaseSkins::OnLoadKartArchive(CpuContext* ctx) {
     const std::vector<uint8_t>& skins = SkinsFor(kartName, characterName);
     if (skins.empty()) return false;
     g_pendingSkin = LookFor(racer, character, skins);
+    g_pendingLowDetail = g_pendingSkin != 0 &&
+        MKW100_DvdPathExists(std::string(kDiscPrefix) + kartName + "-" + characterName + "-" + std::to_string(g_pendingSkin) + "_4.szs");
     if (racer < g_racerSkin.size()) { g_racerSkin[racer] = g_pendingSkin; g_racerCharacter[racer] = uint8_t(character); }
     return g_pendingSkin != 0;
 }
@@ -341,6 +347,11 @@ extern "C" void BaseSkins_Snprintf_80011938(CpuContext* ctx) {
     if (name.size() > 4 && name.compare(name.size() - 4, 4, ".szs") == 0) {
         extension = ".szs";
         name.resize(name.size() - 4);
+    }
+    // (armplayBigRacesSkinLod) the low-detail archive, "<kart>-<char>_4": the skin's is "<kart>-<char>-<n>_4"
+    if (name.size() > 2 && name.compare(name.size() - 2, 2, "_4") == 0) {
+        name.resize(name.size() - 2);
+        extension = "_4" + extension;
     }
     const std::string skinned = std::string(BaseSkins::kDiscPrefix + 1) + name + "-" + std::to_string(skin) + extension;
     if (skinned.size() + 1 > size) return;
