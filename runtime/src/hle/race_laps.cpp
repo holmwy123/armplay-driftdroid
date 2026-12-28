@@ -28,6 +28,7 @@
 #include "runtime_log.h"
 #include "save_state.h"
 #include "start_grid.h"
+#include "rank_icons.h"          // (armplayBigRacesRankNewRace)
 
 #include <cstdint>
 
@@ -110,6 +111,15 @@ extern "C" void RaceinfoPlayer_ct_80533ed8(CpuContext* ctx) {
     MKW_GUEST_NEXT(80533ED8)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80533ED8, RaceinfoPlayer_ct_80533ed8, "RaceinfoPlayer_ct_80533ed8");
+
+// (ArmPlay armplayBigRacesRankNewRace, 2026-12-28) a race being built forgets the last race's place-icon buffers (RankIcons::NewRace). MKW100
+// called it from its own Raceinfo constructor wrapper, which was left out with the pack-only ones: the second race of a series wrote the
+// 13th+ icons into its freed heap and stopped on a TPLBind panic, "invalid version number for texture palette" (phone, 100 racers)
+extern "C" void Raceinfo_ct_805327a0(CpuContext* ctx) {
+    RankIcons::NewRace();
+    MKW_GUEST_NEXT(805327A0)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x805327A0, Raceinfo_ct_805327a0, "Raceinfo_ct_805327a0");
 
 extern "C" void Raceinfo_GetLapCount_805336a4(CpuContext* ctx) {
     if (const uint32_t n = RaceLaps_Wanted()) {
