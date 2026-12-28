@@ -26,7 +26,10 @@ struct MemoryReservation {
 // Defined here as `inline thread_local` with a constant initializer, not `extern thread_local`
 // in the .cpp: every indirect dispatch scopes this, so an out-of-line ctor/dtor would cost two
 // un-inlinable calls plus a register spill each for three instructions of work.
-#if defined(MKW_GUEST_STATE_GLOBAL)
+// (ArmPlay armplayBigRacesPhoneExecAddress, 2026-12-28) a plain global on Android too: every indirect dispatch reads and writes it, and a
+// thread_local there is a call into the dynamic linker's TLS resolver each time (about 4% of the phone's game thread at 100 racers). The kart
+// threads share it then, so a crash report may name another kart thread's function: it is only ever read for diagnostics
+#if defined(MKW_GUEST_STATE_GLOBAL) || defined(__ANDROID__)
 inline uint32_t g_currentTranslatedExecutionAddress = 0;  // see g_currentCpuContext
 #else
 inline thread_local uint32_t g_currentTranslatedExecutionAddress = 0;
