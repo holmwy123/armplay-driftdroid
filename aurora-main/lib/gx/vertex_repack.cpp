@@ -337,34 +337,16 @@ bool hash_reached(const Layout& k, u32 attr, const u8* vertices, u16 count, u32 
   }
   const auto& array = g_gxState.arrays[attr];
   const uintptr_t place = reinterpret_cast<uintptr_t>(array.data);
-  // (the whole array's bytes, hashed once a frame: aurora takes arrays as fixed within a frame too, uploading each once a frame,
-  // gfx end_frame's cachedRange. Hashing the reached span for every draw was 15% of the GX worker: a kart's materials each reach most
-  // of its model's position array)
-  u64 content = 0;
-  if (array.data != nullptr && array.size != 0) {
-    // (a buffer the runtime reuses within a frame for other bytes of the same size, gx_dl.cpp's packed arrays, is told apart by a
-    // sample of its first, middle and last bytes)
-    struct Memo { uintptr_t place = 0; u64 size = 0; u32 frame = 0; u64 hash = 0; u8 sample[48]{}; };
-    thread_local std::array<Memo, 512> memo{};
-    const u32 frame = gfx::current_frame();
-    const u8* bytes = static_cast<const u8*>(array.data);
-    const size_t n = static_cast<size_t>(array.size);
-    u8 sample[48]{};
-    const size_t part = std::min<size_t>(16, n);
-    std::memcpy(sample, bytes, part);
-    std::memcpy(sample + 16, bytes + (n - part) / 2, part);
-    std::memcpy(sample + 32, bytes + n - part, part);
-    Memo& m = memo[(place >> 5 ^ array.size) & (memo.size() - 1)];
-    if (m.place != place || m.size != array.size || m.frame != frame || std::memcmp(m.sample, sample, sizeof(sample)) != 0) {
-      m.place = place; m.size = array.size; m.frame = frame;
-      std::memcpy(m.sample, sample, sizeof(sample));
-      m.hash = XXH3_64bits(array.data, n);
-    }
-    content = m.hash;
-  }
-  const u64 meta[5] = {place, array.size, (u64(lo) << 32) | hi, (u64(s.stride) << 8) | (array.le ? 1u : 0u), content};
+  // (2026-12-27: hashing each array once a frame, by its place and size, broke the HUD and made shadows flicker on the phone: arrays
+  // are rewritten within a frame. Back to the bytes this draw reaches, every draw)
+  const u64 meta[4] = {place, array.size, (u64(lo) << 32) | hi, (u64(s.stride) << 8) | (array.le ? 1u : 0u)};
   XXH3_64bits_update(st, meta, sizeof(meta));
-  (void)elemBytes;
+  if (array.data == nullptr || count == 0) return true;
+  const u64 from = u64(lo) * s.stride;
+  u64 to = u64(hi) * s.stride + elemBytes;
+  if (from >= array.size) return true;
+  to = std::min<u64>(to, array.size);
+  XXH3_64bits_update(st, static_cast<const u8*>(array.data) + from, static_cast<size_t>(to - from));
   return true;
 }
 
