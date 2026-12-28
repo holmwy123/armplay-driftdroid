@@ -133,7 +133,7 @@ struct Arena {
     uint32_t start, size;
     uint32_t heap = 0;  // MEMiHeapHead*, 0 if there is none
 };
-std::array<Arena, 2> g_arenas{{{Memory::kExtraRamCachedBase, uint32_t(Memory::kExtraRamSize)},
+std::array<Arena, 2> g_arenas{{{Memory::kExtraRamCachedBase, uint32_t(Memory::kExtraRamSize - Memory::kSkinIconsSize)},  // (skin icons above)
                                {Memory::kExtraRam2CachedBase, uint32_t(Memory::kExtraRam2Size)}}};
 uint32_t g_arenaParent = 0;                       // MEMiHeapHead* of the system's debug heap
 std::map<uint32_t, uint32_t> g_arenaSpans;        // arena block -> its end

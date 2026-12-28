@@ -35,6 +35,11 @@ public:
     static constexpr uint32_t kExtraRamPhysicalEnd = kExtraRamPhysicalBase + static_cast<uint32_t>(kExtraRamSize);
     static constexpr uint32_t kExtraRamCachedEnd = kExtraRamCachedBase + static_cast<uint32_t>(kExtraRamSize);
     static_assert(kExtraRamCachedEnd <= kMem2CachedBase && kExtraRamPhysicalEnd <= kMem2PhysicalBase);
+    // (armplayBigRacesSkinMapIcons) the last MiB of the extra RAM holds Retro Rewind's minimap icons of the bots' skins
+    // (hle/base_skins.cpp): GX reads a texture by its physical address, which the extra RAM has and a region of our own doesn't;
+    // the race heap's arena (hle/race_heap.cpp) ends below it
+    static constexpr size_t kSkinIconsSize = 1024u * 1024u;
+    static constexpr uint32_t kSkinIconsCachedBase = kExtraRamCachedEnd - static_cast<uint32_t>(kSkinIconsSize);
     static constexpr size_t kExtraRam2Size = 512u * 1024u * 1024u;
     static constexpr uint32_t kExtraRam2PhysicalBase = 0x20000000u;
     static constexpr uint32_t kExtraRam2CachedBase = 0xA0000000u;

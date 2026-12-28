@@ -878,7 +878,10 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
             const double span = std::chrono::duration<double>(now - start).count();
             if (span >= 5.0) {
                 const uint32_t rd = Memory::Read32(MKW_GADDR(809BD728));
-                std::fprintf(stderr, "[perf] %.1f fps over %.1f s, slowest frame %.1f ms, racers %u\n", frames / span, span, slowest,
+                extern std::atomic<uint64_t> g_armplayPerfCalcNs, g_armplayPerfDrawNs;  // armplay_perf.cpp
+                const double calcMs = g_armplayPerfCalcNs.exchange(0) / 1e6 / frames, drawMs = g_armplayPerfDrawNs.exchange(0) / 1e6 / frames;
+                std::fprintf(stderr, "[perf] %.1f fps over %.1f s, slowest frame %.1f ms; a frame: game logic %.1f ms, building the picture %.1f ms, the rest %.1f ms (racers %u)\n",
+                             frames / span, span, slowest, calcMs, drawMs, 1000.0 * span / frames - calcMs - drawMs,
                              rd ? uint32_t(Memory::Read8(rd + 0x24 + 3)) : 0u);
                 start = now; frames = 0; slowest = 0.0;
             }

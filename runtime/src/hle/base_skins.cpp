@@ -253,8 +253,9 @@ std::array<uint8_t, 256> g_racerSkin{};
 std::array<uint8_t, 256> g_racerCharacter{};
 
 // Retro Rewind's minimap icons of its skins (Character/Map/<char>-<n>.tpl: 32x32 RGB5A3, the game's own icons' size and format),
-// copied into guest memory (ARMPLAY_SKIN_ICONS, memory.cpp) once each: the icon's guest address, or 0
-constexpr uint32_t kIconMemory = 0xF0800000, kIconMemorySize = 0x100000, kIconBytes = 32 * 32 * 2;
+// copied into guest memory once each (the extra RAM's last MiB, Memory::kSkinIconsCachedBase: GX reads textures by physical address,
+// and a region of our own at 0xF0800000 had none, so the icons drew as noise; user 2026-12-27): the icon's guest address, or 0
+constexpr uint32_t kIconMemory = Memory::kSkinIconsCachedBase, kIconMemorySize = uint32_t(Memory::kSkinIconsSize), kIconBytes = 32 * 32 * 2;
 uint32_t SkinMapIcon(uint32_t character, uint8_t skin) {
     static std::map<uint32_t, uint32_t> icons;
     static uint32_t used = 0;
