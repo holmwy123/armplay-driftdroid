@@ -2320,7 +2320,7 @@ bool submit_draw_in_stream(GXPrimitive prim, GXVtxFmt fmt, const uint8_t* vertic
 // a frame of ~6 vertices each, and setting each one up (layout check, repack, two pushes) was most of the GX worker. Only where
 // the per-primitive path would merge them anyway: no lines or points, no frame interpolation identities. AuroraSetDrawRuns(false)
 // ([video] draw_runs = false) turns it off
-std::atomic<bool> g_drawRuns{true};
+std::atomic<bool> g_drawRuns{false};          // (off by default: on the phone it made reuse fail and ran at 1.7 fps, 2026-12-27)
 static bool handle_draw_run(u8 cmd, GXVtxFmt fmt, GXPrimitive prim, u16 vtxCount, u32 vtxSize, const u8* data, u32& pos, u32 size,
                             bool bigEndian) {
   (void)cmd;
