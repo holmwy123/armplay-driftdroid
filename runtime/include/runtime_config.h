@@ -43,6 +43,7 @@ struct RuntimeUserConfig {
     std::optional<bool> videoPerfLog;                    // (armplayBigRacesPhonePerf) [video] perf_log
     std::optional<bool> videoDrawRuns;                   // (armplayBigRacesDrawRuns) [video] draw_runs
     std::optional<bool> videoRepackKeepTypes;            // (armplayBigRacesRepackKeepTypes) [video] repack_keep_types
+    std::optional<uint32_t> videoFetchVariant;           // (armplayBigRacesFetchVariant) [video] fetch_variant
     std::optional<bool> videoLowDetailCourse;            // [video] low_detail_course
     std::optional<bool> videoFarCpuSound;                // (armplayBigRacesFarSound) [video] far_cpu_sound
     std::optional<bool> localVsInstantBoxes;
@@ -492,6 +493,7 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.videoPerfLog = FindConfigValue<bool>(document, "video", "perf_log");
     config.videoDrawRuns = FindConfigValue<bool>(document, "video", "draw_runs");
     config.videoRepackKeepTypes = FindConfigValue<bool>(document, "video", "repack_keep_types");
+    config.videoFetchVariant = FindConfigUint(document, "video", "fetch_variant");
     config.videoLowDetailCourse = FindConfigValue<bool>(document, "video", "low_detail_course");
     config.videoFarCpuSound = FindConfigValue<bool>(document, "video", "far_cpu_sound");
     config.localVsInstantBoxes = FindConfigValue<bool>(document, "local_vs", "instant_boxes");

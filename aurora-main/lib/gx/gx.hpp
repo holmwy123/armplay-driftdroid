@@ -492,6 +492,7 @@ void resolve_sampled_textures(const ShaderInfo& info) noexcept;
 
 // Set from the producer, read while building pipeline configs; see AuroraSetConstantMatrixIndexing.
 inline std::atomic_bool g_constantMatrixIndexing{false};
+inline std::atomic<int> g_fetchVariant{0};          // (armplayBigRacesFetchVariant)
 
 inline float clear_depth_value() {
   // g_gxState.clearDepth is in GX's own distance terms (0 = near, larger = farther), independent of
@@ -570,7 +571,9 @@ struct ShaderConfig {
   // dynamic array index (see AuroraSetConstantMatrixIndexing). Uses a former padding bit, so
   // recipes with it off keep their existing hashes.
   u8 constantPnMtxIndexing : 1 = 0;
-  u8 pad1 : 3 = 0;
+  // (ArmPlay armplayBigRacesFetchVariant, 2026-12-27) another way to write the shader's storage-buffer byte loads, to find one the
+  // Adreno 8xx driver compiles right (see AuroraSetFetchVariant); 0 the usual. A former padding field, so 0 keeps existing hashes
+  u8 fetchVariant : 3 = 0;
   u8 numTexGens = 0;
   u32 zTexture = 0; // bias[0:23], format[24:25], op[26:27]; 0 disables shader depth output.
   std::array<AttrConfig, MaxVtxAttr> attrs;

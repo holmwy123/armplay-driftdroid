@@ -111,6 +111,7 @@ void AuroraSetViewportPolicy(AuroraViewportPolicy policy);
 // shaders (reported on Adreno: skinned characters render as only their eyes). Takes effect for
 // pipelines created after the call.
 void AuroraSetConstantMatrixIndexing(bool enabled);
+void AuroraSetFetchVariant(int variant);          // (armplayBigRacesFetchVariant)
 // True when the active adapter is one the workaround above should be on for unless the player
 // chose otherwise: the Adreno 750, whose driver drops skinned characters. Valid once the
 // graphics backend is up.

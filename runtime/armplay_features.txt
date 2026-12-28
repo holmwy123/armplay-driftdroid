@@ -258,3 +258,4 @@ armplayBigRacesRankSmoothStripes
 armplayBigRacesDrawRuns
 armplayBigRacesRepackOps
 armplayBigRacesRepackKeepTypes
+armplayBigRacesFetchVariant
