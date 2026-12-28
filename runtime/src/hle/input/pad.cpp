@@ -167,7 +167,10 @@ void ApplyArmPlayTricks(PADStatus* statuses) {
         PADStatus& pad = statuses[chan];
         TrickState& t = g_tricks[chan];
         // (ArmPlay's own touch controls too: they have no trick button of their own)
-        if (pad.err != PAD_ERR_NONE) {
+        // (armplayTricksOnlyDriving, 2026-12-28) only while the player drives: in the menus R tapped up on the D-pad 2 frames later
+        // (the trick's fallback for "not known whether in the air"), so on the character screen R (Retro Rewind's skin button) also
+        // moved the cursor up, and the right stick's flick moved it too
+        if (pad.err != PAD_ERR_NONE || !g_playerDriving.load(std::memory_order_relaxed)) {
             t = TrickState{};
             continue;
         }

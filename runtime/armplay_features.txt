@@ -264,3 +264,4 @@ armplayFetchVariant
 armplayBigRacesRankNewRace
 armplayBigRacesPhoneExecAddress
 armplayBigRacesFetchSpan
+armplayTricksOnlyDriving
