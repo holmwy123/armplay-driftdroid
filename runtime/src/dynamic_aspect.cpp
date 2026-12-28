@@ -688,8 +688,9 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
     // fade, is drawn whole: Picture_DrawSelf_HLE lifts the cut for it)
     widen.wholeWidth = right - left >= frameHalf;
     // (armplayWideRaceBars, user 2026-12-27: on a race's results board the player's highlight bar, which runs past the frame's left
-    // edge, was carried on to the screen's edge and poked out left of every other row. In a race only whole-width pictures are widened)
-    if (!widen.wholeWidth && Memory::Read32(MKW_GADDR(809BD730)) != 0) return widen;
+    // edge, was carried on to the screen's edge and poked out left of every other row. In a race only pictures that reach both edges)
+    // (both edges: the highlight bar is nearly as wide as the frame and reaches only its left edge)
+    if (Memory::Read32(MKW_GADDR(809BD730)) != 0 && !(left <= -edge && right >= edge)) return widen;
 #if defined(__ANDROID__)
     // ArmPlay (TEMP-WIDEN): panes near a 16:9 edge that aren't widened, into WiiCompiled/armplay_widen.txt (each name once), to find the
     // ones that stop short (a thin black line under the "karts only" text bar, 2026-12-14)
@@ -1438,6 +1439,17 @@ static bool ArmPlayPaneShows(uint32_t pane) {
 extern "C" int ArmPlayHudBandOn();
 extern "C" int ArmPlayLinkViewHalf();
 extern "C" float g_armplayProjScaleY;
+// In a race the off-frame rule is for the results board's own pieces only (rows "ranking_null", the name lines "chara_name_null"):
+// the HUD (minimap, its icons, position, item box) sits past a 4:3 frame on purpose on a wide screen (user 2026-12-27 17:34)
+static bool ArmPlayOffFramePane(uint32_t pane) {
+    if (Memory::Read32(MKW_GADDR(809BD730)) == 0) return true;
+    for (uint32_t q = pane, i = 0; q != 0 && i < 16; q = Memory::Read32(q + 0x0Cu), ++i) {
+        char n[17] = {0};
+        for (int k = 0; k < 16; ++k) n[k] = static_cast<char>(Memory::Read8(q + 0xBCu + k));
+        if (std::strcmp(n, "ranking_null") == 0 || std::strcmp(n, "chara_name_null") == 0) return true;
+    }
+    return false;
+}
 // armplayWideOffFrame: whether pieces wholly past the menus' frame are drawn past the screen's edge now (below)
 static bool ArmPlayOffFrameNow() {
     const uint32_t raceinfo = Memory::Read32(MKW_GADDR(809BD730));
@@ -1445,6 +1457,7 @@ static bool ArmPlayOffFrameNow() {
     static const bool on = [] { const char* v = std::getenv("ARMPLAY_WIDE_OFFFRAME"); return !(v && v[0] == '0'); }();
     if (!on) return false;
     if (raceinfo == 0) return true;
+    // In a race: see ArmPlayOffFramePane (the results board only)
     // Raceinfo +0xC: its players; the first one's state flags +0x38, bit 0x2 finished
     const uint32_t players = Memory::Read32(raceinfo + 0xCu);
     const uint32_t first = players >= 0x80000000u ? Memory::Read32(players) : 0;
@@ -1612,7 +1625,7 @@ static void ArmPlayLoadPaneMtx(CpuContext* ctx, bool textBox) {
     // panels showed for a moment at the screen's edges before sliding in or after sliding out. In a race only once the first local
     // player has finished, so name tags and the HUD near the edges of a wide screen are left alone while racing. ARMPLAY_WIDE_OFFFRAME=0
     // turns it off except for Midnight's menus)
-    if (!g_armplayAwardClip && ArmPlayOffFrameNow() && g_armplayProjOrtho != 0 && std::fabs(g_armplayProjOffsetX) < 0.001f &&
+    if (!g_armplayAwardClip && ArmPlayOffFrameNow() && ArmPlayOffFramePane(pane) && g_armplayProjOrtho != 0 && std::fabs(g_armplayProjOffsetX) < 0.001f &&
         g_armplayProjScaleX > 1e-6f) {
         const float share = ArmPlayFrameShare();
         if (share < 0.999f) {
@@ -1625,30 +1638,8 @@ static void ArmPlayLoadPaneMtx(CpuContext* ctx, bool textBox) {
             }
         }
     }
-    // armplayWideRaceBars: once the race is over for the first local player (results, standings), a wide bar or panel that runs past
-    // the frame's edge (the player's highlight on the results board, rows sliding out and stopping just past the frame) is drawn
-    // squeezed to end at the frame's edge, where a TV in the game's own shape cuts it, instead of showing on the strip the wide screen
-    // adds. Pictures and windows at least 0.6 of the frame's half wide and narrower than the frame; text and the small HUD pieces
-    // (position, item box, map) are left as they are
-    if (!textBox && !g_armplayAwardClip && Memory::Read32(MKW_GADDR(809BD730)) != 0 && ArmPlayOffFrameNow() && g_armplayProjOrtho != 0 &&
-        std::fabs(g_armplayProjOffsetX) < 0.001f && g_armplayProjScaleX > 1e-6f && std::fabs(m[0][1]) < 1e-4f) {
-        const float share = ArmPlayFrameShare();
-        if (share < 0.999f) {
-            const float F = share / g_armplayProjScaleX;
-            const float w = Memory::ReadFloat32(pane + 0x4Cu);
-            const uint32_t bp = Memory::Read8(pane + 0xBAu) % 3u;          // basePosition: 0 left, 1 centre, 2 right
-            const float lx0 = bp == 0 ? 0.0f : bp == 1 ? -0.5f * w : -w;
-            float a = m[0][0] * lx0 + m[0][3], b = m[0][0] * (lx0 + w) + m[0][3];
-            if (a > b) std::swap(a, b);
-            const float na = std::max(a, -F), nb = std::min(b, F);
-            if (b - a >= 0.6f * F && b - a < 1.9f * F && na < nb && (na > a + 0.5f || nb < b - 0.5f)) {
-                const float sc = (nb - na) / (b - a);
-                const float t = m[0][0] >= 0.0f ? na - sc * a : nb - sc * b;
-                m[0][0] *= sc; m[0][1] *= sc; m[0][2] *= sc;
-                m[0][3] = sc * m[0][3] + t;
-            }
-        }
-    }
+    // (armplayWideRaceBars: a squeeze of wide bars past the frame after the finish was tried and taken out the same evening: it caught
+    // the minimap and other HUD pieces, user 2026-12-27 17:34)
     // ArmPlay Link race, each phone full screen (gx_transform.cpp): the 2-player HUD is laid out for half the screen. Each piece of
     // this phone's player's HUD keeps its size but its place is spread from the middle of its half to the whole screen (its layout's
     // distance from the half's middle doubled), so it lands where the 3D view, also stretched from the half, puts things (name tags
