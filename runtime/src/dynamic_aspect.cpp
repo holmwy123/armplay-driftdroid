@@ -687,6 +687,9 @@ EdgeWiden WidenPictureToScreenEdges(uint32_t pic, uint32_t drawInfo, uint32_t ba
     // (the award screen: the 2D drawing is cut at the frame's right edge by a scissor, gx_transform.cpp; a wide picture, a backdrop or
     // fade, is drawn whole: Picture_DrawSelf_HLE lifts the cut for it)
     widen.wholeWidth = right - left >= frameHalf;
+    // (armplayWideRaceBars, user 2026-12-27: on a race's results board the player's highlight bar, which runs past the frame's left
+    // edge, was carried on to the screen's edge and poked out left of every other row. In a race only whole-width pictures are widened)
+    if (!widen.wholeWidth && Memory::Read32(MKW_GADDR(809BD730)) != 0) return widen;
 #if defined(__ANDROID__)
     // ArmPlay (TEMP-WIDEN): panes near a 16:9 edge that aren't widened, into WiiCompiled/armplay_widen.txt (each name once), to find the
     // ones that stop short (a thin black line under the "karts only" text bar, 2026-12-14)
@@ -1619,6 +1622,30 @@ static void ArmPlayLoadPaneMtx(CpuContext* ctx, bool textBox) {
             const float px = m[0][3];
             if (std::fabs(px) - halfW > frameHalf && std::fabs(px) - halfW < screenHalf) {
                 m[0][3] += px > 0.0f ? screenHalf + frameHalf : -(screenHalf + frameHalf);
+            }
+        }
+    }
+    // armplayWideRaceBars: once the race is over for the first local player (results, standings), a wide bar or panel that runs past
+    // the frame's edge (the player's highlight on the results board, rows sliding out and stopping just past the frame) is drawn
+    // squeezed to end at the frame's edge, where a TV in the game's own shape cuts it, instead of showing on the strip the wide screen
+    // adds. Pictures and windows at least 0.6 of the frame's half wide and narrower than the frame; text and the small HUD pieces
+    // (position, item box, map) are left as they are
+    if (!textBox && !g_armplayAwardClip && Memory::Read32(MKW_GADDR(809BD730)) != 0 && ArmPlayOffFrameNow() && g_armplayProjOrtho != 0 &&
+        std::fabs(g_armplayProjOffsetX) < 0.001f && g_armplayProjScaleX > 1e-6f && std::fabs(m[0][1]) < 1e-4f) {
+        const float share = ArmPlayFrameShare();
+        if (share < 0.999f) {
+            const float F = share / g_armplayProjScaleX;
+            const float w = Memory::ReadFloat32(pane + 0x4Cu);
+            const uint32_t bp = Memory::Read8(pane + 0xBAu) % 3u;          // basePosition: 0 left, 1 centre, 2 right
+            const float lx0 = bp == 0 ? 0.0f : bp == 1 ? -0.5f * w : -w;
+            float a = m[0][0] * lx0 + m[0][3], b = m[0][0] * (lx0 + w) + m[0][3];
+            if (a > b) std::swap(a, b);
+            const float na = std::max(a, -F), nb = std::min(b, F);
+            if (b - a >= 0.6f * F && b - a < 1.9f * F && na < nb && (na > a + 0.5f || nb < b - 0.5f)) {
+                const float sc = (nb - na) / (b - a);
+                const float t = m[0][0] >= 0.0f ? na - sc * a : nb - sc * b;
+                m[0][0] *= sc; m[0][1] *= sc; m[0][2] *= sc;
+                m[0][3] = sc * m[0][3] + t;
             }
         }
     }

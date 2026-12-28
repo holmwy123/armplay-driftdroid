@@ -232,3 +232,4 @@ armplayHangDump
 armplayWideOffFrame
 armplayBigRacesRankEvenTint
 armplayEdgeLog
+armplayWideRaceBars
