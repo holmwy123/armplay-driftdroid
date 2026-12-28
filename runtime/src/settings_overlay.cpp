@@ -58,6 +58,7 @@
 #include <aurora/aurora.h>
 #include <aurora/gfx.h>
 #include <dolphin/gx/GXAurora.h>
+extern "C" void AuroraSetDrawRuns(bool enabled);          // (armplayBigRacesDrawRuns) aurora command_processor.cpp
 
 extern "C" int g_gxFrameCount;
 // dynamic_aspect.cpp
@@ -2949,7 +2950,6 @@ void InitializeRuntimeSettings() noexcept {
 #endif
     AuroraSetThreadedGx(g_threadedGx);
     {   // (armplayBigRacesDrawRuns) runs of draws repacked and pushed as one; [video] draw_runs = false turns it off
-        extern "C" void AuroraSetDrawRuns(bool enabled);
         AuroraSetDrawRuns(RuntimeConfigFile::Get().videoDrawRuns.value_or(true));
     }
     aurora_set_overlap_frame_encode(RuntimeConfigFile::OverlapFrameEncode(true));
