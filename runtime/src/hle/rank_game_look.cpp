@@ -271,14 +271,13 @@ Rgb TierColour(uint32_t place, uint32_t racers) {
     return {255 / 255.f, 70 / 255.f, 70 / 255.f};                   // red
 }
 
-// The tint over a piece's own shading: the black outline and the white rim along it stay, the striped fill takes the colour. The rim is
+// The tint (Tint below): the black outline and the white rim along it stay, the striped fill takes the colour. The rim is
 // the bright, grey pixels within 4 px of the outline; the silver shine inside the game's "2nd" is grey too but further in, so it takes
 // the colour as well (user 2026-12-27: 22nd, 23rd, 112th were half silver)
-Image Tint(const Image& src, Rgb c) {
-    Image im = src;
-    const int w = im.w, h = im.h;
+// Distance (8 neighbours, up to 5) of each pixel from the outline or the outside.
+std::vector<uint8_t> EdgeDistance(const Image& src) {
+    const int w = src.w, h = src.h;
     auto lum = [&](const uint8_t* p) { return (0.3f * p[0] + 0.59f * p[1] + 0.11f * p[2]) / 255.f; };
-    // distance (8 neighbours, up to 5) from the outline or the outside
     std::vector<uint8_t> dist(size_t(w) * h, 255);
     std::deque<int> q;
     for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
@@ -296,33 +295,83 @@ Image Tint(const Image& src, Rgb c) {
             if (o > d + 1) { o = uint8_t(d + 1); q.push_back(y * w + x); }
         }
     }
-    // armplayBigRacesRankEvenTint: the pieces come from places the game paints differently (the 2 from silver 2nd, the 3 from bronze 3rd,
-    // the rest from the grey 4th-12th), so their fills are not equally bright and one colour came out yellow on one digit and orange on
-    // the next (user 2026-12-27). The fill's brightness is scaled so its average is the same for every piece; the stripes stay.
-    double fillSum = 0;
-    size_t fillCount = 0;
-    for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
+    return dist;
+}
+
+// The rows of a piece's fill (away from its outline), top and bottom; false when it has none.
+bool FillRows(const Image& src, const std::vector<uint8_t>& dist, int& top, int& bottom) {
+    top = src.h; bottom = -1;
+    for (int y = 0; y < src.h; ++y) for (int x = 0; x < src.w; ++x) {
         const uint8_t* p = src.at(x, y);
-        const float L = lum(p);
-        if (p[3] >= 40 && L >= 0.2f && dist[size_t(y) * w + x] > 4) { fillSum += L; ++fillCount; }
+        const float L = (0.3f * p[0] + 0.59f * p[1] + 0.11f * p[2]) / 255.f;
+        if (p[3] >= 40 && L >= 0.2f && dist[size_t(y) * src.w + x] > 4) { top = std::min(top, y); bottom = std::max(bottom, y); }
     }
+    return bottom > top;
+}
+
+// armplayBigRacesRankEvenTint: one shading for every piece. The pieces come from places the game paints differently (the 2 and the
+// "nd" from silver 2nd with its shine, the 3 and "rd" from bronze 3rd, "st" from gold 1st, the rest from the striped 4th-12th), and
+// tinted from their own shading the same colour came out yellow with a fade on one character and orange on the next (user
+// 2026-12-27, twice). Every piece's fill now takes the stripes of the game's 4th, row by row over its own height, so all characters
+// of a place look alike; the black outline and the white rim along it stay each piece's own.
+constexpr int kStripeRows = 48;
+const std::array<float, kStripeRows>* Stripes() {
+    static std::array<float, kStripeRows> rows{};
+    static bool made = false, ok = false;
+    if (made) return ok ? &rows : nullptr;
+    made = true;
+    const auto four = g_glyph.find('4');
+    if (four == g_glyph.end()) return nullptr;
+    const Image& g = four->second;
+    const std::vector<uint8_t> dist = EdgeDistance(g);
+    int top = 0, bottom = 0;
+    if (!FillRows(g, dist, top, bottom)) return nullptr;
+    std::array<double, kStripeRows> sum{};
+    std::array<int, kStripeRows> n{};
+    for (int y = top; y <= bottom; ++y) for (int x = 0; x < g.w; ++x) {
+        const uint8_t* p = g.at(x, y);
+        const float L = (0.3f * p[0] + 0.59f * p[1] + 0.11f * p[2]) / 255.f;
+        if (p[3] < 40 || L < 0.2f || dist[size_t(y) * g.w + x] <= 4) continue;
+        const int bin = std::min(kStripeRows - 1, (y - top) * kStripeRows / (bottom - top + 1));
+        sum[bin] += L; ++n[bin];
+    }
+    double all = 0; int bins = 0;
+    for (int i = 0; i < kStripeRows; ++i) if (n[i]) { rows[i] = float(sum[i] / n[i]); all += rows[i]; ++bins; }
+    if (!bins) return nullptr;
+    for (int i = 0; i < kStripeRows; ++i) if (!n[i]) rows[i] = i ? rows[i - 1] : float(all / bins);
     constexpr float kFillLuminance = 0.62f;
-    const float even = fillCount ? std::clamp(kFillLuminance / float(fillSum / double(fillCount)), 0.5f, 2.0f) : 1.0f;
-    for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
-        uint8_t* p = im.at(x, y);
-        const float r = p[0] / 255.f, g = p[1] / 255.f, b = p[2] / 255.f;
-        const float mx = std::max({r, g, b}), mn = std::min({r, g, b});
-        const float sat = mx > 0 ? (mx - mn) / std::max(mx, 1e-6f) : 0.f;
-        const float L = 0.3f * r + 0.59f * g + 0.11f * b;
-        const float t = std::clamp(L * even * 1.25f, 0.f, 1.f);
-        const float k = std::clamp(0.35f + t, 0.f, 1.3f), hi = std::clamp(t - 0.8f, 0.f, 1.f) * 0.8f;
-        const float nr = std::clamp(c.r * k + hi, 0.f, 1.f), ng = std::clamp(c.g * k + hi, 0.f, 1.f), nb = std::clamp(c.b * k + hi, 0.f, 1.f);
-        const float nearEdge = dist[size_t(y) * w + x] <= 4 ? 1.f : 0.f;
-        const float rim = nearEdge * std::clamp((L - 0.75f) / 0.08f, 0.f, 1.f) * std::clamp((0.35f - sat) / 0.15f, 0.f, 1.f);
-        const float wgt = std::clamp((L - 0.12f) / 0.08f, 0.f, 1.f) * (1.f - rim);
-        p[0] = uint8_t(std::lround((r * (1 - wgt) + nr * wgt) * 255));
-        p[1] = uint8_t(std::lround((g * (1 - wgt) + ng * wgt) * 255));
-        p[2] = uint8_t(std::lround((b * (1 - wgt) + nb * wgt) * 255));
+    const float k = kFillLuminance / float(all / bins);
+    for (float& r : rows) r = std::clamp(r * k, 0.f, 1.f);
+    ok = true;
+    return &rows;
+}
+
+Image Tint(const Image& src, Rgb c) {
+    Image im = src;
+    const int w = im.w, h = im.h;
+    const std::vector<uint8_t> dist = EdgeDistance(src);
+    const std::array<float, kStripeRows>* stripes = Stripes();
+    int top = 0, bottom = 0;
+    const bool rows = stripes && FillRows(src, dist, top, bottom);
+    for (int y = 0; y < h; ++y) {
+        const int bin = rows ? std::clamp((y - top) * kStripeRows / (bottom - top + 1), 0, kStripeRows - 1) : 0;
+        for (int x = 0; x < w; ++x) {
+            uint8_t* p = im.at(x, y);
+            const float r = p[0] / 255.f, g = p[1] / 255.f, b = p[2] / 255.f;
+            const float mx = std::max({r, g, b}), mn = std::min({r, g, b});
+            const float sat = mx > 0 ? (mx - mn) / std::max(mx, 1e-6f) : 0.f;
+            const float L = 0.3f * r + 0.59f * g + 0.11f * b;
+            const float shade = rows ? (*stripes)[bin] : L;
+            const float t = std::clamp(shade * 1.25f, 0.f, 1.f);
+            const float k = std::clamp(0.35f + t, 0.f, 1.3f), hi = std::clamp(t - 0.8f, 0.f, 1.f) * 0.8f;
+            const float nr = std::clamp(c.r * k + hi, 0.f, 1.f), ng = std::clamp(c.g * k + hi, 0.f, 1.f), nb = std::clamp(c.b * k + hi, 0.f, 1.f);
+            const float nearEdge = dist[size_t(y) * w + x] <= 4 ? 1.f : 0.f;
+            const float rim = nearEdge * std::clamp((L - 0.75f) / 0.08f, 0.f, 1.f) * std::clamp((0.35f - sat) / 0.15f, 0.f, 1.f);
+            const float wgt = std::clamp((L - 0.12f) / 0.08f, 0.f, 1.f) * (1.f - rim);
+            p[0] = uint8_t(std::lround((r * (1 - wgt) + nr * wgt) * 255));
+            p[1] = uint8_t(std::lround((g * (1 - wgt) + ng * wgt) * 255));
+            p[2] = uint8_t(std::lround((b * (1 - wgt) + nb * wgt) * 255));
+        }
     }
     return im;
 }

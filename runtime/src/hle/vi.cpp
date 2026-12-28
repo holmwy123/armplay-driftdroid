@@ -862,6 +862,28 @@ extern "C" void ArmPlayStuckWatch_Frame() noexcept;  // armplay_stuck.cpp (armpl
 void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
     ZoneScopedN("VI_HLE_PresentFrame");
     ArmPlayStuckWatch_Frame();
+    // armplayPerfLog (ARMPLAY_PERF_LOG=1, any platform): every 5 s the frames shown, the slowest gap between two and how many racers,
+    // to the log, for comparing speed (100 racers, skins on or off) on the PC before the phones
+    {
+        static const bool perf = [] { const char* v = std::getenv("ARMPLAY_PERF_LOG"); return v && v[0] == '1'; }();
+        if (perf) {
+            using Clock = std::chrono::steady_clock;
+            static Clock::time_point start = Clock::now(), last = Clock::now();
+            static int frames = 0;
+            static double slowest = 0.0;
+            const auto now = Clock::now();
+            slowest = std::max(slowest, std::chrono::duration<double, std::milli>(now - last).count());
+            last = now;
+            ++frames;
+            const double span = std::chrono::duration<double>(now - start).count();
+            if (span >= 5.0) {
+                const uint32_t rd = Memory::Read32(MKW_GADDR(809BD728));
+                std::fprintf(stderr, "[perf] %.1f fps over %.1f s, slowest frame %.1f ms, racers %u\n", frames / span, span, slowest,
+                             rd ? uint32_t(Memory::Read8(rd + 0x24 + 3)) : 0u);
+                start = now; frames = 0; slowest = 0.0;
+            }
+        }
+    }
     // ArmPlay (armplayMidnightFirstPicture): a real game picture is being shown (the game's own frames come through here from
     // GXCopyDisp, gx_copy.cpp; the retrace path above only for black and start-up frames)
     // (armplayMidnightAfterStrap: not while the warning screen's scene is the current one. Midnight skips its button check, but the
