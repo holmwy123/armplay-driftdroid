@@ -314,9 +314,11 @@ bool FillRows(const Image& src, const std::vector<uint8_t>& dist, int& top, int&
 // tinted from their own shading the same colour came out yellow with a fade on one character and orange on the next (user
 // 2026-12-27, twice). Every piece's fill now takes the stripes of the game's 4th, row by row over its own height, so all characters
 // of a place look alike; the black outline and the white rim along it stay each piece's own.
-constexpr int kStripeRows = 48;
-const std::array<float, kStripeRows>* Stripes() {
-    static std::array<float, kStripeRows> rows{};
+// (armplayBigRacesRankSmoothStripes, 2026-12-27; user: the made-up places looked pixelated) the 4th's fill shading row by row at its own
+// full height, not in 48 bins: binned, every bin was one flat band and the next a step, so the stripes came out as blocky steps.
+// A piece of another height reads it with linear interpolation between rows
+const std::vector<float>* Stripes() {
+    static std::vector<float> rows;
     static bool made = false, ok = false;
     if (made) return ok ? &rows : nullptr;
     made = true;
@@ -326,46 +328,54 @@ const std::array<float, kStripeRows>* Stripes() {
     const std::vector<uint8_t> dist = EdgeDistance(g);
     int top = 0, bottom = 0;
     if (!FillRows(g, dist, top, bottom)) return nullptr;
-    std::array<double, kStripeRows> sum{};
-    std::array<int, kStripeRows> n{};
+    const int count = bottom - top + 1;
+    std::vector<double> sum(size_t(count), 0.0);
+    std::vector<int> n(size_t(count), 0);
     for (int y = top; y <= bottom; ++y) for (int x = 0; x < g.w; ++x) {
         const uint8_t* p = g.at(x, y);
         const float L = (0.3f * p[0] + 0.59f * p[1] + 0.11f * p[2]) / 255.f;
         if (p[3] < 40 || L < 0.2f || dist[size_t(y) * g.w + x] <= 4) continue;
-        const int bin = std::min(kStripeRows - 1, (y - top) * kStripeRows / (bottom - top + 1));
-        sum[bin] += L; ++n[bin];
+        sum[size_t(y - top)] += L; ++n[size_t(y - top)];
     }
-    double all = 0; int bins = 0;
-    for (int i = 0; i < kStripeRows; ++i) if (n[i]) { rows[i] = float(sum[i] / n[i]); all += rows[i]; ++bins; }
-    if (!bins) return nullptr;
-    for (int i = 0; i < kStripeRows; ++i) if (!n[i]) rows[i] = i ? rows[i - 1] : float(all / bins);
+    rows.assign(size_t(count), 0.f);
+    double all = 0; int used = 0;
+    for (int i = 0; i < count; ++i) if (n[size_t(i)]) { rows[size_t(i)] = float(sum[size_t(i)] / n[size_t(i)]); all += rows[size_t(i)]; ++used; }
+    if (!used) return nullptr;
+    for (int i = 0; i < count; ++i) if (!n[size_t(i)]) rows[size_t(i)] = i ? rows[size_t(i) - 1] : float(all / used);
     constexpr float kFillLuminance = 0.62f;
-    const float k = kFillLuminance / float(all / bins);
+    const float k = kFillLuminance / float(all / used);
     for (float& r : rows) r = std::clamp(r * k, 0.f, 1.f);
     ok = true;
     return &rows;
+}
+// the shading at row y of a piece whose fill runs from top to bottom
+float StripeAt(const std::vector<float>& rows, int y, int top, int bottom) {
+    const float f = std::clamp(float(y - top) / float(std::max(1, bottom - top)), 0.f, 1.f) * float(rows.size() - 1);
+    const size_t i = size_t(f);
+    const float t = f - float(i);
+    return i + 1 < rows.size() ? rows[i] * (1 - t) + rows[i + 1] * t : rows.back();
 }
 
 Image Tint(const Image& src, Rgb c) {
     Image im = src;
     const int w = im.w, h = im.h;
     const std::vector<uint8_t> dist = EdgeDistance(src);
-    const std::array<float, kStripeRows>* stripes = Stripes();
+    const std::vector<float>* stripes = Stripes();
     int top = 0, bottom = 0;
     const bool rows = stripes && FillRows(src, dist, top, bottom);
     for (int y = 0; y < h; ++y) {
-        const int bin = rows ? std::clamp((y - top) * kStripeRows / (bottom - top + 1), 0, kStripeRows - 1) : 0;
+        const float rowShade = rows ? StripeAt(*stripes, y, top, bottom) : 0.f;
         for (int x = 0; x < w; ++x) {
             uint8_t* p = im.at(x, y);
             const float r = p[0] / 255.f, g = p[1] / 255.f, b = p[2] / 255.f;
             const float mx = std::max({r, g, b}), mn = std::min({r, g, b});
             const float sat = mx > 0 ? (mx - mn) / std::max(mx, 1e-6f) : 0.f;
             const float L = 0.3f * r + 0.59f * g + 0.11f * b;
-            const float shade = rows ? (*stripes)[bin] : L;
+            const float shade = rows ? rowShade : L;
             const float t = std::clamp(shade * 1.25f, 0.f, 1.f);
             const float k = std::clamp(0.35f + t, 0.f, 1.3f), hi = std::clamp(t - 0.8f, 0.f, 1.f) * 0.8f;
             const float nr = std::clamp(c.r * k + hi, 0.f, 1.f), ng = std::clamp(c.g * k + hi, 0.f, 1.f), nb = std::clamp(c.b * k + hi, 0.f, 1.f);
-            const float nearEdge = dist[size_t(y) * w + x] <= 4 ? 1.f : 0.f;
+            const float nearEdge = std::clamp((5.5f - float(dist[size_t(y) * w + x])) / 2.f, 0.f, 1.f);          // (armplayBigRacesRankSmoothStripes: eased over 2 px, not a step)
             const float rim = nearEdge * std::clamp((L - 0.75f) / 0.08f, 0.f, 1.f) * std::clamp((0.35f - sat) / 0.15f, 0.f, 1.f);
             const float wgt = std::clamp((L - 0.12f) / 0.08f, 0.f, 1.f) * (1.f - rim);
             p[0] = uint8_t(std::lround((r * (1 - wgt) + nr * wgt) * 255));

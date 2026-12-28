@@ -254,3 +254,4 @@ armplayBigRacesPhoneLinkFix
 armplayBigRacesRankFullColour
 armplayBigRacesRepackCache
 armplayBigRacesThreadedGx
+armplayBigRacesRankSmoothStripes
