@@ -65,7 +65,14 @@ inline std::string PathStringWithoutTrailingSeparators(std::filesystem::path pat
 }
 
 inline std::filesystem::path ManagedNandRootPath() {
+#if defined(__ANDROID__)
+    // (ArmPlay big races, armplayBigRacesOwnSave, 2026-12-27) on the phone this engine is ArmPlay's "100 racers" mod, beside the plain
+    // recompiled game in the same app folder: its Wii storage (save, Miis) is its own, NAND-100, so the plain game's save (which ArmPlay
+    // shares with Dolphin) is never written by it. ArmPlay copies the plain game's save in once, before the first start
+    return RuntimeConfigFile::ApplicationDataDirectory() / "NAND-100";
+#else
     return RuntimeConfigFile::ApplicationDataDirectory() / "NAND";
+#endif
 }
 
 inline std::optional<std::filesystem::path> BootstrapPayloadPath() {

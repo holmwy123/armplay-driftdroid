@@ -246,3 +246,5 @@ armplayLinkFinishWatch
 linkFinishTogether
 linkIntroTogether
 armplayFewFastCores
+armplayBigRacesOwnSave
+armplayBigRacesPhoneSkins

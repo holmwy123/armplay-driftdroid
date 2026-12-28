@@ -6,7 +6,7 @@ name: Android toolkit
 
 on:
   push:
-    branches: [usa]
+    branches: [usa, big-races]   # (ArmPlay 2026-12-27: big-races publishes its own translator and sources, named -big)
     paths:
       - 'translator/**'
       - 'runtime/**'
@@ -18,10 +18,15 @@ on:
 permissions:
   contents: write   # the toolkit-dev release below (toolkit only, never game code)
 
+# (ArmPlay 2026-12-27) the 100 racers engine (big-races) for ArmPlay's "100 racers" mod: the same toolkit release, its parts named -big;
+# the compiler is the same for both, so only usa makes it
+env:
+  PART_SUFFIX: ${{ github.ref_name == 'big-races' && '-big' || '' }}
+
 # ArmPlay (2026-12-26): two pushes a few seconds apart ran at once and both replaced the release's files; one failed halfway and the
 # release had an older commit's engine sources ("the toolkit online is older than this ArmPlay"). One run at a time, the newest wins
 concurrency:
-  group: android-toolkit-release
+  group: android-toolkit-release-${{ github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -91,11 +96,12 @@ jobs:
             gh release create toolkit-dev -R "$GITHUB_REPOSITORY" --prerelease --target usa \
               --title "Android toolkit (development)" \
               --notes "Parts ArmPlay uses to recompile a Wii game on the phone. No game code."
-          cp out/translator/Translator.Cli translator-android-arm64
-          gh release upload toolkit-dev translator-android-arm64 -R "$GITHUB_REPOSITORY" --clobber
+          cp out/translator/Translator.Cli translator-android-arm64$PART_SUFFIX
+          gh release upload toolkit-dev translator-android-arm64$PART_SUFFIX -R "$GITHUB_REPOSITORY" --clobber
 
   compiler-android:
     name: Compiler and build tools for the phone (Termux clang/lld/cmake/ninja in an NDK r27c layout)
+    if: github.ref_name != 'big-races'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -274,8 +280,8 @@ jobs:
           ls -la pack/src/runtime/tools/android-pgo.profdata runtime/tools/symbol_order.txt
           rm -f /tmp/ddb.zip
           du -sh pack/src pack/src/deps/* | sort -h | tail -15
-          tar -C pack -czf wii-engine-sources.tar.gz src
-          ls -la wii-engine-sources.tar.gz
+          tar -C pack -czf wii-engine-sources$PART_SUFFIX.tar.gz src
+          ls -la wii-engine-sources$PART_SUFFIX.tar.gz
 
       - name: Publish to the toolkit-dev release
         env:
@@ -285,4 +291,4 @@ jobs:
             gh release create toolkit-dev -R "$GITHUB_REPOSITORY" --prerelease --target usa \
               --title "Android toolkit (development)" \
               --notes "Parts ArmPlay uses to recompile a Wii game on the phone. No game code."
-          gh release upload toolkit-dev wii-engine-sources.tar.gz -R "$GITHUB_REPOSITORY" --clobber
+          gh release upload toolkit-dev wii-engine-sources$PART_SUFFIX.tar.gz -R "$GITHUB_REPOSITORY" --clobber

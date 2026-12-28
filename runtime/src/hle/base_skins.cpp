@@ -145,6 +145,12 @@ fs::path SourceFolder(int source) {
     if (configured && !configured->empty()) {
         return CharacterFolder(RuntimeConfigFile::ResolveRelativeToConfig(*configured));
     }
+#if defined(__ANDROID__)
+    // (armplayBigRacesPhoneSkins, 2026-12-27) on the phone: the converted skins ArmPlay puts in the app's folder (Skins100/Character),
+    // never Retro Rewind's own download (its skins aren't converted: other skeletons, no low-detail models)
+    if (source == kRetroRewind) return CharacterFolder(RuntimeConfigFile::ApplicationDataDirectory() / "Skins100");
+    return {};
+#endif
     const auto exe = RuntimeConfigFile::ExecutableDirectory();
     if (!exe) return {};
     // The installer's stage next to this one, or one named after it ("play-rr-cx-094").
