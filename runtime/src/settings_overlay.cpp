@@ -2948,6 +2948,10 @@ void InitializeRuntimeSettings() noexcept {
     AuroraSetVertexRepackMode(VertexRepackModeForChoice(g_vertexRepackChoice));
 #endif
     AuroraSetThreadedGx(g_threadedGx);
+    {   // (armplayBigRacesDrawRuns) runs of draws repacked and pushed as one; [video] draw_runs = false turns it off
+        extern "C" void AuroraSetDrawRuns(bool enabled);
+        AuroraSetDrawRuns(RuntimeConfigFile::Get().videoDrawRuns.value_or(true));
+    }
     aurora_set_overlap_frame_encode(RuntimeConfigFile::OverlapFrameEncode(true));
     ThermalQuality::SetEnabled(g_thermalAutoQuality);
 #if defined(__ANDROID__)

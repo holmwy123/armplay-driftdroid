@@ -15,6 +15,7 @@
 #include <tracy/Tracy.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -1950,7 +1951,7 @@ static u32 calculate_last_vtx_size(GXVtxFmt fmt) {
   return vtxSize;
 }
 
-static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount,
+static bool handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount,
                                  gfx::Range vertRange, uint16_t usedPnMtxMask,
                                  HashType matrixTopologySignature,
                                  HashType geometrySignature, bool interpolationIdentityActive);
@@ -2313,6 +2314,90 @@ bool submit_draw_in_stream(GXPrimitive prim, GXVtxFmt fmt, const uint8_t* vertic
   return true;
 }
 
+// (ArmPlay armplayBigRacesDrawRuns, 2026-12-27) a run of draw commands straight after each other in the stream (nothing between them,
+// so no state changes: the same vertex format, the same everything) is repacked and pushed as one, then added to one draw: the
+// same triangles in the same order, as the merge below makes them one at a time. At 100 racers the phone had ~77,000 repacked draws
+// a frame of ~6 vertices each, and setting each one up (layout check, repack, two pushes) was most of the GX worker. Only where
+// the per-primitive path would merge them anyway: no lines or points, no frame interpolation identities. AuroraSetDrawRuns(false)
+// ([video] draw_runs = false) turns it off
+std::atomic<bool> g_drawRuns{true};
+static bool handle_draw_run(u8 cmd, GXVtxFmt fmt, GXPrimitive prim, u16 vtxCount, u32 vtxSize, const u8* data, u32& pos, u32 size,
+                            bool bigEndian) {
+  (void)cmd;
+  if (!g_drawRuns.load(std::memory_order_relaxed) || s_lastDrawRecordedInterpolation || frame_interpolation_identity_needed()) return false;
+  if (prim == GX_LINES || prim == GX_LINESTRIP || prim == GX_POINTS) return false;
+  struct Seg { GXPrimitive prim; u16 count; u32 at; };
+  thread_local std::vector<Seg> segs;
+  segs.clear();
+  segs.push_back({prim, vtxCount, pos});
+  u32 total = vtxCount;
+  u32 p = pos + vtxCount * vtxSize;
+  while (p + 3 <= size && segs.size() < 8192) {
+    const u8 c = data[p];
+    if (!is_draw_cmd(c) || static_cast<GXVtxFmt>(c & CP_VAT_MASK) != fmt) break;
+    const GXPrimitive pr = primitive_from_draw_cmd(c);
+    if (pr == GX_LINES || pr == GX_LINESTRIP || pr == GX_POINTS) break;
+    const u16 n = read_u16(data + p + 1, bigEndian);
+    if (!has_complete_primitive(pr, n)) break;
+    const u32 bytes = u32(n) * vtxSize;
+    if (p + 3 + bytes > size || total + n > 65535u) break;
+    segs.push_back({pr, n, p + 3});
+    total += n;
+    p += 3 + bytes;
+  }
+  if (segs.size() < 2) return false;
+  // the run's source vertices back to back: each vertex is whole on its own (its direct values and its array indices)
+  thread_local std::vector<u8> src;
+  src.resize(size_t(total) * vtxSize);
+  size_t at = 0;
+  for (const Seg& sg : segs) {
+    std::memcpy(src.data() + at, data + sg.at, size_t(sg.count) * vtxSize);
+    at += size_t(sg.count) * vtxSize;
+  }
+  const auto& packed = vertex_repack::repack(fmt, src.data(), static_cast<u16>(total), vtxSize);
+  if (!repacked_verts_fit(packed.size())) UNLIKELY return false;
+  const gfx::Range vertRange = gfx::push_verts_aligned(packed.data(), packed.size(), 4);
+  // the primitives' indices, each offset to where its vertices begin in the draw
+  auto pushIndices = [&](DrawData* draw, size_t from, u32 base) {
+    u32 first = base;
+    for (size_t i = 0; i < segs.size(); ++i) {
+      if (i >= from) {
+        const auto& t = cached_index_template(segs[i].prim, segs[i].count);
+        const gfx::Range idxRange = gfx::push_indices(offset_index_template(t, static_cast<u16>(first)));
+        CHECK(draw->idxRange.offset + draw->idxRange.size == idxRange.offset, "Non-consecutive index ranges ({} < {})",
+              draw->idxRange.offset + draw->idxRange.size, idxRange.offset);
+        draw->idxRange.size += idxRange.size;
+        draw->indexCount += t.indexCount;
+      }
+      first += segs[i].count;
+    }
+  };
+  DrawData* lastDraw = g_gxState.stateDirty ? nullptr : gfx::get_last_draw_command<DrawData>();
+  if (lastDraw != nullptr && !lastDraw->expandedPrimitive && lastDraw->instanceCount == 1 &&
+      uint64_t{lastDraw->vtxCount} + total <= 65536u) LIKELY {
+    CHECK(lastDraw->vertRange.offset + lastDraw->vertRange.size == vertRange.offset, "Non-consecutive vertex ranges ({} < {})",
+          lastDraw->vertRange.offset + lastDraw->vertRange.size, vertRange.offset);
+    lastDraw->vertRange.size += vertRange.size;
+    const u32 base = lastDraw->vtxCount;
+    pushIndices(lastDraw, 0, base);
+    lastDraw->vtxCount += total;
+    gfx::g_mergedDrawCallCount += segs.size();
+  } else {
+    // a new draw for the first primitive (as the path below makes it), then the rest added to it
+    if (handle_draw_unmerged(segs[0].prim, fmt, segs[0].count, vertRange, 0, 0, 0, false)) {
+      DrawData* draw = gfx::get_last_draw_command<DrawData>();
+      if (draw != nullptr) {
+        pushIndices(draw, 1, 0);
+        draw->vtxCount = total;
+        gfx::g_mergedDrawCallCount += segs.size() - 1;
+      }
+    }
+    // (not drawn, culled away: nor would the rest be, one by one)
+  }
+  pos = p;
+  return true;
+}
+
 static bool handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool bigEndian) {
   ZoneScoped;
   GXVtxFmt fmt = static_cast<GXVtxFmt>(cmd & CP_VAT_MASK);
@@ -2347,6 +2432,7 @@ static bool handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool bigEndi
   const uint8_t* vertices = data + pos;
   gfx::Range vertRange;
   if (vertex_repack::applies(prim)) UNLIKELY {
+    if (handle_draw_run(cmd, fmt, prim, vtxCount, vtxSize, data, pos, size, bigEndian)) return true;
     const auto& packed = vertex_repack::repack(fmt, vertices, vtxCount, vtxSize);
     if (!repacked_verts_fit(packed.size())) UNLIKELY {
       pos += totalVtxBytes;
@@ -2406,7 +2492,7 @@ static bool handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool bigEndi
   return true;
 }
 
-static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount,
+static bool handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount,
                                  gfx::Range vertRange, uint16_t usedPnMtxMask,
                                  HashType matrixTopologySignature,
                                  HashType geometrySignature, bool interpolationIdentityActive) {
@@ -2415,7 +2501,7 @@ static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount,
   if (g_gxState.cullMode == GX_CULL_ALL && prim != GX_LINES && prim != GX_LINESTRIP && prim != GX_POINTS)
       UNLIKELY {
     // Leave stateDirty alone: the next draw re-resolving its pipeline is the safe direction, and nothing about this draw reached the GPU.
-    return;
+    return false;
   }
   // Callers hold the renderer GPU mutex for the whole drain (process() and submit_raw_draw); taking it again per draw only cost a recursive re-entry.
   const auto& indexTemplate = cached_index_template(prim, vtxCount);
@@ -2441,7 +2527,7 @@ static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount,
 
   const auto& pipelineState = resolve_pipeline_state(prim, fmt);
   if (pipelineState.debugSkip) UNLIKELY {
-    return;
+    return false;
   }
   const auto& info = pipelineState.shaderInfo;
 
@@ -2503,6 +2589,7 @@ static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount,
       .dstAlpha = pipelineState.dstAlpha,
   });
   g_gxState.stateDirty = false;
+  return true;
 }
 
 std::string read_string(const u8* data, u32& pos, u32 size, bool bigEndian) {
@@ -2678,3 +2765,6 @@ bool handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
 }
 
 } // namespace aurora::gx::fifo
+
+// (armplayBigRacesDrawRuns) [video] draw_runs
+extern "C" void AuroraSetDrawRuns(bool enabled) { aurora::gx::fifo::g_drawRuns.store(enabled, std::memory_order_relaxed); }
