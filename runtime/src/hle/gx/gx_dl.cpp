@@ -1444,8 +1444,22 @@ static bool ApplyAuroraArraysForDisplayList(const std::array<uint32_t, GX_VA_MAX
             ok = false;
             continue;
         }
-        const uint32_t span = (count > 0) ? (static_cast<uint32_t>((count - 1u) * arr.stride) + elemSize) : 0u;
+        uint32_t span = (count > 0) ? (static_cast<uint32_t>((count - 1u) * arr.stride) + elemSize) : 0u;
         const bool needsPack = arr.stride > 0xffu;
+        // (ArmPlay armplayFetchSpan, 2026-12-28) the GPU fetch (Adreno 8xx: fetch variant 1) clamps its reads to the array as bound,
+        // in whole 32-bit words, so the bound array is the reached bytes rounded up to a word, and with several vertex formats in the
+        // list the largest element any of them reads; only where guest memory holds that much (else the exact span, as before).
+        // Some Retro Rewind skins drew nothing with the GPU fetch and right with the CPU repack, which reads past the bound size
+        if (span > 0 && !needsPack) {
+            uint32_t widest = elemSize;
+            if (vtxfmtMixed) {
+                for (uint32_t f = 0; f < GX_MAX_VTXFMT; ++f) {
+                    widest = std::max(widest, GetIndexedAttrElementSizeBytes(gxAttr, g_hleGxState.vtxAttrFmt[f][attr]));
+                }
+            }
+            const uint32_t roomy = ((static_cast<uint32_t>((count - 1u) * arr.stride) + widest) + 3u) & ~3u;
+            if (roomy > span && Memory::Contains(arr.base, roomy)) span = roomy;
+        }
         if (!Memory::Contains(arr.base, span)) {
             ok = false;
             continue;

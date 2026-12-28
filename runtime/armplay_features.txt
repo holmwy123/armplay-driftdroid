@@ -215,3 +215,4 @@ linkIntroTogether
 armplayFewFastCores
 armplayFetchVariant
 armplayTricksOnlyDriving
+armplayFetchSpan
