@@ -23,6 +23,10 @@ void set_requested_mode(int mode) noexcept;
 bool enabled() noexcept;
 bool all_draws() noexcept;
 
+// (armplayBigRacesFetchVariant) the shader fetch variant for every pipeline, process-constant from the first draw: the configured one, or
+// when automatic (-1) 1 on Adreno 8xx with the automatic repack modes, which then turn the CPU repack off; 0 elsewhere.
+int fetch_variant() noexcept;
+
 // Whether the current GX state and primitive take the repacked path.
 inline bool applies(GXPrimitive prim) noexcept {
   return prim != GX_LINES && prim != GX_LINESTRIP && prim != GX_POINTS && enabled() &&

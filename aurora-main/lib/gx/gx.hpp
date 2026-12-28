@@ -492,7 +492,7 @@ void resolve_sampled_textures(const ShaderInfo& info) noexcept;
 
 // Set from the producer, read while building pipeline configs; see AuroraSetConstantMatrixIndexing.
 inline std::atomic_bool g_constantMatrixIndexing{false};
-inline std::atomic<int> g_fetchVariant{0};          // (armplayBigRacesFetchVariant)
+inline std::atomic<int> g_fetchVariant{-1};         // (armplayBigRacesFetchVariant) -1 automatic, see vertex_repack::fetch_variant
 
 inline float clear_depth_value() {
   // g_gxState.clearDepth is in GX's own distance terms (0 = near, larger = farther), independent of

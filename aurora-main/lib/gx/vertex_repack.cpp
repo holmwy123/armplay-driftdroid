@@ -124,7 +124,11 @@ int active_mode() noexcept {
     const bool automatic = requested == AURORA_VERTEX_REPACK_AUTO_CHARACTERS || requested == AURORA_VERTEX_REPACK_AUTO_ALL;
     int result = AURORA_VERTEX_REPACK_OFF;
     if (automatic) {
-      if (adreno >= 800 && adreno < 1000) {
+      if (adreno >= 800 && adreno < 1000 && g_fetchVariant.load(std::memory_order_relaxed) < 0) {
+        // (armplayBigRacesFetchVariant, 2026-12-27) the shader's byte loads written the branchless way (fetch variant 1) draw right on
+        // the Adreno 8xx phone (Xiaomi 17 Pro Max) with no CPU repack at all: 25-27 -> 59-60 fps at 100 racers with the pack in view
+        result = AURORA_VERTEX_REPACK_OFF;
+      } else if (adreno >= 800 && adreno < 1000) {
         result = requested == AURORA_VERTEX_REPACK_AUTO_ALL ? AURORA_VERTEX_REPACK_ALL : AURORA_VERTEX_REPACK_CHARACTERS;
       } else if (adreno == 750) {
         result = AURORA_VERTEX_REPACK_CHARACTERS;
@@ -140,6 +144,20 @@ int active_mode() noexcept {
   return mode;
 }
 } // namespace
+
+int fetch_variant() noexcept {
+  static const int variant = [] {
+    const int configured = g_fetchVariant.load(std::memory_order_relaxed);
+    if (configured >= 0) return configured & 7;
+    const int requested = g_requestedMode.load(std::memory_order_relaxed);
+    const int adreno = webgpu::g_adapterAdrenoModel;
+    const bool automatic = requested == AURORA_VERTEX_REPACK_AUTO_CHARACTERS || requested == AURORA_VERTEX_REPACK_AUTO_ALL;
+    const int v = automatic && adreno >= 800 && adreno < 1000 ? 1 : 0;
+    Log.info("shader fetch variant {} (automatic, adreno={})", v, adreno);
+    return v;
+  }();
+  return variant;
+}
 
 void set_requested_mode(int mode) noexcept { g_requestedMode.store(mode, std::memory_order_relaxed); }
 

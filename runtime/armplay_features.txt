@@ -259,3 +259,4 @@ armplayBigRacesDrawRuns
 armplayBigRacesRepackOps
 armplayBigRacesRepackKeepTypes
 armplayBigRacesFetchVariant
+armplayBigRacesFetchVariantAuto

@@ -2953,7 +2953,7 @@ void InitializeRuntimeSettings() noexcept {
     {   // (armplayBigRacesDrawRuns) runs of draws repacked and pushed as one; [video] draw_runs = false turns it off
         AuroraSetDrawRuns(RuntimeConfigFile::Get().videoDrawRuns.value_or(false));
         AuroraSetRepackKeepTypes(RuntimeConfigFile::Get().videoRepackKeepTypes.value_or(true));
-        AuroraSetFetchVariant(static_cast<int>(RuntimeConfigFile::Get().videoFetchVariant.value_or(0)));          // (armplayBigRacesFetchVariant)          // (on by default: right on the Adreno 8xx phone, 2026-12-27)
+        AuroraSetFetchVariant(static_cast<int>(RuntimeConfigFile::Get().videoFetchVariant ? int(*RuntimeConfigFile::Get().videoFetchVariant) : -1));  // (armplayBigRacesFetchVariant) unset: automatic
     }
     aurora_set_overlap_frame_encode(RuntimeConfigFile::OverlapFrameEncode(true));
     ThermalQuality::SetEnabled(g_thermalAutoQuality);
