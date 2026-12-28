@@ -233,8 +233,15 @@ inline constexpr uint64_t VertexBufferSize = 3145728;    // 3mb
 // indexed GX stream they replace.
 inline constexpr uint64_t VertexBufferSize = 16777216;   // 16mb
 #endif
+// (ArmPlay armplayBigRacesBiggerBuffers, 2026-12-28) 100 racers in 124 Retro Rewind looks: each look's vertex arrays are their own
+// storage upload, and a frame overran the 8 MB storage buffer (abort in push_storage after a race on the phone). Not on the Switch
+#if defined(__SWITCH__)
 inline constexpr uint64_t IndexBufferSize = 2097152;     // 2mb
 inline constexpr uint64_t StorageBufferSize = 8388608;   // 8mb
+#else
+inline constexpr uint64_t IndexBufferSize = 8388608;     // 8mb
+inline constexpr uint64_t StorageBufferSize = 33554432;  // 32mb
+#endif
 inline constexpr uint64_t TextureUploadSize = 25165824;  // 24mb
 
 extern AuroraStats g_stats;

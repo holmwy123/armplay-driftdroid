@@ -266,3 +266,4 @@ armplayBigRacesPhoneExecAddress
 armplayBigRacesFetchSpan
 armplayTricksOnlyDriving
 armplayFetchSpan
+armplayBigRacesBiggerBuffers
