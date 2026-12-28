@@ -859,13 +859,16 @@ void PaceToRetraceBoundary(Clock::time_point deadline) {
 // producer to the VI retrace boundary, and pre-warms the next frame. Paced from GXCopyDisp; unpaced for
 // the retrace-context black/boot present path in AdvanceRetrace.
 extern "C" void ArmPlayStuckWatch_Frame() noexcept;  // armplay_stuck.cpp (armplayStuckTrace)
+// (armplayPerfLog / armplayBigRacesPhonePerf) armplay_perf.cpp and kart_loops.cpp, declared at file scope (C++ linkage)
+bool ArmPlayPerfOn();
+extern std::atomic<uint64_t> g_armplayPerfCalcNs, g_armplayPerfDrawNs, g_armplayPerfKartNs;
+int ArmPlayKartThreads();
 void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
     ZoneScopedN("VI_HLE_PresentFrame");
     ArmPlayStuckWatch_Frame();
     // armplayPerfLog (ARMPLAY_PERF_LOG=1, any platform): every 5 s the frames shown, the slowest gap between two and how many racers,
     // to the log, for comparing speed (100 racers, skins on or off) on the PC before the phones
     {
-        extern bool ArmPlayPerfOn();  // armplay_perf.cpp (armplayBigRacesPhonePerf: on by default on a phone)
         if (ArmPlayPerfOn()) {
             using Clock = std::chrono::steady_clock;
             static Clock::time_point start = Clock::now(), last = Clock::now();
@@ -878,8 +881,6 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
             const double span = std::chrono::duration<double>(now - start).count();
             if (span >= 5.0) {
                 const uint32_t rd = Memory::Read32(MKW_GADDR(809BD728));
-                extern std::atomic<uint64_t> g_armplayPerfCalcNs, g_armplayPerfDrawNs, g_armplayPerfKartNs;  // armplay_perf.cpp
-                extern int ArmPlayKartThreads();  // kart_loops.cpp
                 const double calcMs = g_armplayPerfCalcNs.exchange(0) / 1e6 / frames, drawMs = g_armplayPerfDrawNs.exchange(0) / 1e6 / frames;
                 const double kartMs = g_armplayPerfKartNs.exchange(0) / 1e6 / frames;
                 char line[400];

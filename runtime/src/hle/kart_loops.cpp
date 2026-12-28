@@ -785,11 +785,13 @@ REGISTER_NATIVE_WRAPPER_AS(0x80591924, KartLoops_InitLights_80591924, "KartLoops
 // (armplayBigRacesKartThreads) Kart::Manager::Update: MKW100 wraps it in far_cpu.cpp (not ported), which first decides the far CPU
 // racers' sound and clipping; here only the loops.
 void FarCpuSound_Frame(uint32_t mgr);  // far_cpu_sound.cpp (armplayBigRacesFarSound)
+// (armplayBigRacesPhonePerf) armplay_perf.cpp; declared out here: inside the extern "C" function below they took C linkage and
+// didn't link (the phone's build, 2026-12-27)
+bool ArmPlayPerfOn();
+extern std::atomic<uint64_t> g_armplayPerfKartNs;
 extern "C" void BigRaces_KartManagerUpdate_8058ffe8(CpuContext* ctx) {
     FarCpuSound_Frame(ctx->gpr[3]);
     // (armplayBigRacesPhonePerf) the karts' update timed for the speed log
-    extern bool ArmPlayPerfOn();
-    extern std::atomic<uint64_t> g_armplayPerfKartNs;
     const auto t0 = ArmPlayPerfOn() ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     if (!KartLoops_Update(ctx)) MKW_GUEST_NEXT(8058FFE8)(ctx);
     if (ArmPlayPerfOn()) g_armplayPerfKartNs += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
