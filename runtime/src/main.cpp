@@ -2418,6 +2418,13 @@ namespace {
 cpu_set_t g_armplayFast;
 int g_armplayFastState = 0;
 std::vector<int> g_armplayFastTids;
+// (armplayFewFastCores, 2026-12-26: the BLU B1660V, 2 fast cores of 8, ran about 45 fps: the game thread (19-22 ms of work a frame)
+// waited 2-9 ms a frame for a fast core, because the graphics helpers (FrameWorker, Presenter) were pinned to the same 2 cores. On a
+// phone with 2 or fewer fast cores only the game thread goes to them; the helpers go to the other cores. Phones with more fast cores
+// are unchanged)
+cpu_set_t g_armplaySlow;
+bool g_armplayFewFast = false;
+std::vector<int> g_armplaySlowTids;
 } // namespace
 /** (armplayThermalGuard) the threads put on the fastest cores go back to every core (too hot); returns how many */
 extern "C" int ArmPlayLetGoFastCores() noexcept {
@@ -2437,6 +2444,12 @@ extern "C" int ArmPlayKeepFastCoresQuick() noexcept {
         CPU_ZERO(&now);
         if (sched_getaffinity(tid, sizeof(now), &now) != 0 || CPU_EQUAL(&now, &g_armplayFast)) continue;
         if (sched_setaffinity(tid, sizeof(g_armplayFast), &g_armplayFast) == 0) ++moved;
+    }
+    for (const int tid : g_armplaySlowTids) {          // (armplayFewFastCores) the helpers stay off the few fast cores
+        cpu_set_t now;
+        CPU_ZERO(&now);
+        if (sched_getaffinity(tid, sizeof(now), &now) != 0 || CPU_EQUAL(&now, &g_armplaySlow)) continue;
+        if (sched_setaffinity(tid, sizeof(g_armplaySlow), &g_armplaySlow) == 0) ++moved;
     }
     return moved;
 }
@@ -2466,6 +2479,11 @@ extern "C" int ArmPlayKeepFastCores() noexcept {
             }
         }
         state = (best > slowest && CPU_COUNT(&fast) > 0) ? 1 : -1;
+        // (armplayFewFastCores) the cores left over, for the helpers, when the fast ones are 2 or fewer
+        CPU_ZERO(&g_armplaySlow);
+        for (const auto& [cpu, freq] : freqs) if (!CPU_ISSET(cpu, &fast)) CPU_SET(cpu, &g_armplaySlow);
+        g_armplayFewFast = state > 0 && CPU_COUNT(&fast) <= 2 && CPU_COUNT(&g_armplaySlow) >= 2;
+        if (g_armplayFewFast) __android_log_print(ANDROID_LOG_INFO, "DriftDroidPerfHint", "only %d fast cores: the game thread alone on them, the graphics helpers on the other %d (armplayFewFastCores)", CPU_COUNT(&fast), CPU_COUNT(&g_armplaySlow));
     }
     if (state < 0) {
         return 0;
@@ -2477,6 +2495,7 @@ extern "C" int ArmPlayKeepFastCores() noexcept {
     int moved = 0;
     static int logged = 0;
     g_armplayFastTids.clear();
+    g_armplaySlowTids.clear();
     while (dirent* entry = readdir(dir)) {
         const int tid = std::atoi(entry->d_name);
         if (tid <= 0) {
@@ -2493,7 +2512,16 @@ extern "C" int ArmPlayKeepFastCores() noexcept {
         }
         name[std::strcspn(name, "\n")] = 0;
         if (std::strncmp(name, "SDLThread", 9) != 0 && std::strncmp(name, "FrameWorker", 11) != 0 &&
-            std::strncmp(name, "Presenter", 9) != 0) {
+            std::strncmp(name, "Presenter", 9) != 0 && std::strncmp(name, "GxWorker", 8) != 0) {
+            continue;
+        }
+        if (std::strncmp(name, "GxWorker", 8) == 0 && !g_armplayFewFast) continue;          // (as before: GxWorker only moved off, armplayFewFastCores)
+        if (g_armplayFewFast && std::strncmp(name, "SDLThread", 9) != 0) {          // (armplayFewFastCores) a helper: to the other cores
+            g_armplaySlowTids.push_back(tid);
+            cpu_set_t was;
+            CPU_ZERO(&was);
+            if (sched_getaffinity(tid, sizeof(was), &was) == 0 && CPU_EQUAL(&was, &g_armplaySlow)) continue;
+            if (sched_setaffinity(tid, sizeof(g_armplaySlow), &g_armplaySlow) == 0) ++moved;
             continue;
         }
         g_armplayFastTids.push_back(tid);

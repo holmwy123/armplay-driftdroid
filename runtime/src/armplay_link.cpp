@@ -158,7 +158,9 @@ void DumpWords(const char* what, uint32_t addr, uint32_t bytes) {
 constexpr uint32_t kMagic = 0x314B4C41;  // "ALK1"
 enum Type : uint8_t { HELLO = 1, INPUT = 2, SCEN = 3, SCEN_ACK = 4, READY = 5, GO = 6, GO_ACK = 7, HASH = 8, BYE = 9, PARTS = 10, INTRO_SKIP = 11,
                      SEAT = 12,
-                     DROP = 13 };          // (linkDropOut: the host tells the guests a phone is out of the race from a frame: seat, frame + 1)          // (linkMultiPhone: the host gives a guest its seat: token, seat)
+                     DROP = 13,
+                     INTRO_READY = 14,          // (linkIntroTogether: a guest's course intro is loaded and held at its first frame)
+                     INTRO_GO = 15 };          // (linkIntroTogether: the host: every phone's intro starts now)          // (linkDropOut: the host tells the guests a phone is out of the race from a frame: seat, frame + 1)          // (linkMultiPhone: the host gives a guest its seat: token, seat)
 constexpr int kMaxPhones = 12;             // seats 0 (the host) .. 11
 constexpr int kMaxRacePhones = 4;          // humans in one race (this phone's 4 controller channels)
 constexpr uint8_t kNoSeat = 0xFF;          // a guest not given a seat yet
@@ -283,8 +285,11 @@ struct State {
     // the guest plays the same intro; a press on the guest goes to the host, which presses A in its own intro; the host's race then
     // brings the guest along as before
     bool introPending = false;          // host: an intro's settings sent, not yet acked
+    bool nextIntroToSend = false;       // host: the next race's course intro is on: its settings go to the guests (linkNextRaceIntro)
     bool inHostIntro = false;           // guest: playing the host's intro
     uint32_t introEpoch = 0;            // guest: the epoch that brought it
+    uint32_t introReady[kMaxPhones] = {};  // (linkIntroTogether) host: the intro (epoch + 1) each guest is held in, ready
+    uint32_t introGo = 0;               // (linkIntroTogether) guest: the intro (epoch + 1) the host started
     Clock::time_point skipUntil{};      // host: press A in the intro until then
     // (linkIntroSeeds, 00:31: the guest's race, started straight from the intro, was built before the host's race settings came, with
     // its own race seeds (+0xB74): the computer racers drove differently from the start. The host now picks the race's seeds when it
@@ -485,6 +490,12 @@ void Receive(const uint8_t* data, size_t len, const sockaddr_in& from) {
             if (sf == 0) Log("THE OTHER PHONE: %.*s", static_cast<int>(body), reinterpret_cast<const char*>(p));
             else Log("THE OTHER PHONE (seat %d): %.*s", sf + 1, static_cast<int>(body), reinterpret_cast<const char*>(p));
         }
+        break;
+    case INTRO_READY:          // (linkIntroTogether) a guest's intro is loaded and waits
+        if (g.host) g.introReady[sf] = h.epoch + 1;
+        break;
+    case INTRO_GO:          // (linkIntroTogether) from the host: start the intro
+        if (!g.host && sf == 0) g.introGo = h.epoch + 1;
         break;
     case INTRO_SKIP:          // (another phone's intro was skipped or ended: this one's is skipped too, and the host tells the rest)
         g.skipUntil = Clock::now() + std::chrono::milliseconds(200);
@@ -1462,6 +1473,33 @@ void RunSyncedFrame() {
     for (auto& s : g.framePads) { s = PADStatus{}; s.err = PAD_ERR_NO_CONTROLLER; }
     for (int pl = 0; pl < g.players && pl < kMaxRacePhones && pl < static_cast<int>(PAD_CHANMAX); ++pl) Unpack(inputs[pl], g.framePads[pl]);
 
+    {   // (armplayLinkFinishWatch, linkFinishWatch, 2026-12-26 20:13: the host crossed the line, its race went on, and at that moment its copy of the guests'
+        // karts left the others' (OUT OF STEP at the next check, the guests' players in other places). Every phone logs each human
+        // player's finish and the race's stage as they change, and what the controllers give shortly after, to see what the finish
+        // changes on the finisher's phone)
+        static uint32_t lastFlags[kMaxRacePhones] = {};
+        static uint32_t lastStage = 0xFFFFFFFF, dumpAt = 0, raceEpoch = 0;
+        if (raceEpoch != g.epoch) { raceEpoch = g.epoch; for (auto& f : lastFlags) f = 0; lastStage = 0xFFFFFFFF; dumpAt = 0; }
+        uint32_t race = 0, list = 0;
+        if (Memory::TryRead32(kRaceManagerPtr, race) && race != 0 && Memory::TryRead32(race + kRacePlayers, list) && list != 0) {
+            for (int pl = 0; pl < g.players && pl < kMaxRacePhones; ++pl) {
+                uint32_t p = 0, flags = 0;
+                if (!Memory::TryRead32(list + 4u * pl, p) || p == 0 || !Memory::TryRead32(p + 0x38, flags)) continue;
+                if (flags != lastFlags[pl]) {
+                    LogShared("finish watch: player %d's race flags %08x -> %08x at frame %u", pl + 1, lastFlags[pl], flags, g.frame);
+                    lastFlags[pl] = flags;
+                    if (dumpAt == 0) dumpAt = g.frame + 30;
+                }
+            }
+            uint32_t stage = 0;
+            if (Memory::TryRead32(race + 0x28, stage) && stage != lastStage) {
+                LogShared("finish watch: race stage %u -> %u at frame %u", lastStage, stage, g.frame);
+                lastStage = stage;
+            }
+        }
+        if (dumpAt != 0 && g.frame == dumpAt) { DumpInput("30 frames after a finish"); LogKartPositions("30 frames after a finish"); }
+        if (dumpAt != 0 && g.frame == dumpAt + 90) { DumpInput("2 s after a finish"); LogKartPositions("2 s after a finish"); }
+    }
     if (g.frame == 120) DumpInput("frame 120");
     if (g.frame == 300 || g.frame == 900) LogKartFlags(g.frame == 300 ? "frame 300" : "frame 900");
     // the in-step check, every second: both phones hash the race at the same frame
@@ -1573,10 +1611,40 @@ int CourseRoute(float* xyz, int maxPoints) {
     return got;
 }
 bool Synced() { return g.active && g.phase == Phase::Synced; }
+int Humans() { return Synced() ? std::min(g.players, kMaxRacePhones) : 0; }
 void SetLocalReader(LocalReader reader) { g.reader = reader; }
+
+// (linkIntroTogether, 2026-12-26, user: the course intro's flyover and its sound ran at different times on each phone, then the race was
+// in step, "it does not feel like the same game") Each phone's course intro is held at its first frame once it is loaded: the guests
+// tell the host, the host waits for every guest in the race (10 s at most) and says go, and every phone starts the flyover then, so
+// the pictures and the music run together (within the network's delay, a few ms). Once per intro.
+void HoldIntroTogether() {
+    if (g.phase != Phase::Idle) return;
+    const uint32_t section = CurrentSection();
+    if (section < 0x19 || section > 0x1D) return;
+    if (g.host ? g.mask == 1u : !g.inHostIntro) return;          // (no guests in the race / not the host's intro)
+    if (g.host && g.nextIntroToSend) return;          // (the next race's intro: held once its settings have gone to the guests, a frame later)
+    const uint32_t key = (g.host ? g.epoch : g.introEpoch) + 1;
+    static uint32_t heldFor = 0;
+    if (heldFor == key) return;
+    heldFor = key;
+    const auto start = Clock::now();
+    if (g.host) {
+        const bool all = WaitFor([&] { return AllGuests([&](int s) { return g.introReady[s] == key; }); }, 10000, nullptr, 0);
+        for (int i = 0; i < 3; ++i) Send(INTRO_GO, key - 1);
+        std::this_thread::sleep_for(std::chrono::milliseconds(4));          // (about the network's delay: the guests start with the host)
+        LogShared("course intro: %s; started on every phone together after %lld ms", all ? "every phone ready" : "NOT every phone ready in 10 s",
+                  static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count()));
+    } else {
+        const bool go = WaitFor([&] { return g.introGo == key; }, 12000, [] { Send(INTRO_READY, g.introEpoch); }, 100);
+        LogShared("course intro: %s after %lld ms", go ? "the host said go" : "NO go from the host in 12 s, starting anyway",
+                  static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count()));
+    }
+}
 
 void OnInputFrame(CpuContext* ctx) {
     if (!Active()) return;
+    HoldIntroTogether();
     const auto now = Clock::now();
     if (now - g.lastHello > std::chrono::seconds(1)) {
         g.lastHello = now;
@@ -1813,6 +1881,10 @@ void OnInputFrame(CpuContext* ctx) {
                 for (int i = 0; i < 3; ++i) Send(BYE, g.epoch);
                 EndRace("the next race's intro");
                 if (!g.host) g.syncDyn = 0;
+                // (armplayLinkNextRaceIntro, linkNextRaceIntro, 2026-12-26 20:13, user: "when I continue the next race, none of them play the next race's video":
+                // only the host went through the intro; the guests went straight from the results to the race. The host now sends the
+                // intro as at a cup's first race, so every phone plays it)
+                if (g.host) g.nextIntroToSend = true;
                 return;
             }
             if (Memory::TryRead32(kRaceManagerPtr, race) && race != 0 && Memory::TryRead32(race + kRaceDynamicRandom, dyn) && dyn != 0 && dyn != g.syncDyn) {
@@ -1850,6 +1922,16 @@ void OnInputFrame(CpuContext* ctx) {
                 if (Memory::Read8(menu + 5) == 1 && Memory::Read8(menu + 6) == 1 && mode >= 0 && mode <= 1) HostGuestsIntoPlayers(ctx, cfg, menu, "course intro chosen");
                 static auto introSentAt = Clock::time_point{};
                 if (!g.introPending && now - introSentAt > std::chrono::seconds(5)) { introSentAt = now; SendIntro(cfg, next); }
+            }
+            if (g.nextIntroToSend) {          // (linkNextRaceIntro) the next race's intro, once it is on
+                const uint32_t current = CurrentSection();
+                if (current >= 0x19 && current <= 0x1D && Memory::TryRead32(kRaceConfigPtr, cfg) && cfg != 0) {
+                    g.nextIntroToSend = false;
+                    LogShared("the next race's course intro goes to the other phones too (section %02x)", current);
+                    SendIntro(cfg, current);
+                } else if (InRaceSectionId(current)) {
+                    g.nextIntroToSend = false;          // (skipped already: the race itself meets as usual)
+                }
             }
             if (g.introPending) {          // (resent until the guest has it)
                 static auto lastIntro = Clock::time_point{};

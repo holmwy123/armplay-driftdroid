@@ -241,3 +241,8 @@ armplayBigRacesShuffledRoster
 armplayBigRacesHudSort
 armplayBigRacesSkinLod
 armplayBigRacesFarSound
+armplayLinkNextRaceIntro
+armplayLinkFinishWatch
+linkFinishTogether
+linkIntroTogether
+armplayFewFastCores

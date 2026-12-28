@@ -15,6 +15,7 @@ bool Active();   // ArmPlay asked for a link (this phone is the host or the gues
 bool IsHost();
 int Me();        // this phone's player in the race (its channel): 0 the host, 1.. the guests (linkMultiPhone)
 bool Synced();   // a race is running in step right now
+int Humans();    // (linkFinishTogether) the human players in the linked race (players 1..n), 0 when no link race
 
 // The local phone's own controllers, read the normal way (pad.cpp registers it): chan 0 is this phone's player.
 using LocalReader = void (*)(PADStatus* statuses);
