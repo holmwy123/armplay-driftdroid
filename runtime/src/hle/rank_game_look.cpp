@@ -146,7 +146,7 @@ std::vector<uint8_t> StepsTo(const std::vector<uint8_t>& mask, int w, int h, int
 // round it (4 px) and its dark 3D side (the outline moved down 8 px and right 3 px). Where the game drew the next character over a
 // piece's outline or side (the "th" over the 0 of 10th), that part is drawn again in the game's black and grey, so every digit is
 // whole wherever it is put (user 2026-12-27: corners were cut off). The suffix letters keep only their own outline and side.
-std::vector<Image> Pieces(const Image& im) {
+std::vector<Image> Pieces(const Image& im, bool shapeOnly = false) {
     const int w = im.w, h = im.h;
     const size_t n = size_t(w) * h;
     std::vector<int> label(n, 0);
@@ -220,7 +220,7 @@ std::vector<Image> Pieces(const Image& im) {
         full.w = w; full.h = h;
         full.px.assign(n * 4, 0);
         for (size_t i = 0; i < n; ++i) {
-            if (owner[i] == keep[k] && (!letter || shape[k][i])) {
+            if (owner[i] == keep[k] && (!(letter || shapeOnly) || shape[k][i])) {
                 std::copy_n(&im.px[i * 4], 4, &full.px[i * 4]);
             } else if (shape[k][i] && visible(i)) {          // covered by another character in the game's picture: drawn again
                 const bool black = toOutside[i] <= 2 || toFace[k][i] <= 4;
@@ -476,8 +476,37 @@ bool LoadLocked() {
     g_glyph['0'] = pieces[10][1];
     // (armplayBigRacesRank2From12th, user 2026-12-28: "the 2 just looks off" in 250th) the 2 from 12th, striped like the other digits
     // and whole there (it is drawn over the 1); silver 2nd's 2 has the shine and lost its lower right corner to the "n" in the cut
-    g_glyph['2'] = pieces[12].size() == 4 ? pieces[12][1] : pieces[2][0];
-    RT_LOGF("rank-look", "the 2 from %s\n", pieces[12].size() == 4 ? "12th" : "2nd");
+    // In 12th the 1 and the 2 touch, so they cut as one piece: the 1's face (11th's first 1, found where it matches best) is taken out
+    // of the picture and the rest cut again, each piece only its own shape (no outline left over from the 1)
+    bool two12 = false;
+    if (Image twelve; picture(12, twelve)) {
+        const Image& one = pieces[11][0];
+        auto bright = [](const Image& im, int x, int y) { const uint8_t* p = im.at(x, y); return std::max({p[0], p[1], p[2]}) > 110 && p[3] > 30; };
+        int best = INT32_MIN, bx = 0, by = 0;
+        for (int dy = -6; dy <= 6; ++dy) for (int dx = 0; dx + one.w <= twelve.w && dx <= 80; ++dx) {
+            int score = 0;
+            for (int y = 0; y < one.h; ++y) {
+                const int ty = y + dy;
+                if (ty < 0 || ty >= twelve.h) continue;
+                for (int x = 0; x < one.w; ++x) if (bright(one, x, y)) score += bright(twelve, x + dx, ty) ? 1 : -1;
+            }
+            if (score > best) { best = score; bx = dx; by = dy; }
+        }
+        for (int y = 0; y < one.h; ++y) for (int x = 0; x < one.w; ++x) {
+            const int ty = y + by, tx = x + bx;
+            if (ty >= 0 && ty < twelve.h && bright(one, x, y) && bright(twelve, tx, ty)) twelve.at(tx, ty)[3] = 0;
+        }
+        std::vector<Image> cut = Pieces(twelve, true);
+        if (cut.size() == 3) { g_glyph['2'] = cut[0]; two12 = true; }
+        RT_LOGF("rank-look", "12th without its 1 (at %d,%d, match %d): %zu pieces\n", bx, by, best, cut.size());
+        if (const char* dump = std::getenv("ARMPLAY_RANK_DUMP"); dump && two12) {
+            char name[256];
+            std::snprintf(name, sizeof(name), "%s/two12_%dx%d.rgba", dump, cut[0].w, cut[0].h);
+            if (FILE* f = std::fopen(name, "wb")) { std::fwrite(cut[0].px.data(), 1, cut[0].px.size(), f); std::fclose(f); }
+        }
+    }
+    if (!two12) g_glyph['2'] = pieces[2][0];
+    RT_LOGF("rank-look", "the 2 from %s\n", two12 ? "12th" : "2nd");
     g_glyph['3'] = pieces[3][0];
     for (int n = 4; n <= 9; ++n) g_glyph[char('0' + n)] = pieces[n][0];
     g_glyph['t'] = pieces[4][1];
