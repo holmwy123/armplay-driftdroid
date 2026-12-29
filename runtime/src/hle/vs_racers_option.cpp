@@ -485,16 +485,10 @@ struct MirrorLockScope {
     }
     ~MirrorLockScope() { if (word) Memory::Write32(word, saved); }
 };
-// Off on the phone until it has been seen working on the PC; ARMPLAY_CLASS_RACERS=1 / =0 turns it on or off anywhere.
+// On everywhere (seen working on the PC 2026-12-28: 3 class buttons, the row under them, its arrows step the count and the Grand
+// Prix gets it); ARMPLAY_CLASS_RACERS=0 turns it off.
 bool ClassRacersOn() {
-    static const bool on = [] {
-        if (const char* v = std::getenv("ARMPLAY_CLASS_RACERS")) return v[0] == '1';
-#if defined(__ANDROID__)
-        return false;
-#else
-        return true;
-#endif
-    }();
+    static const bool on = [] { const char* v = std::getenv("ARMPLAY_CLASS_RACERS"); return !v || v[0] != '0'; }();
     return on;
 }
 struct ClassRow { uint32_t page = 0, row = 0, text = 0, option = ~0u, info = 0; };
