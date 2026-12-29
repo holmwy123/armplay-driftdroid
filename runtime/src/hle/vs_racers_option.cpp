@@ -20,6 +20,7 @@
 #include "abi_bridge.h"
 #include <algorithm>
 #include <vector>
+#include <cmath>
 #include "guest_abi/array_overflow.h"
 #include "guest_abi/player_slots.h"
 #include "guest_function_imports.h"
@@ -507,6 +508,25 @@ bool ClassRacersOn() {
     return on;
 }
 struct ClassRow { uint32_t page = 0, row = 0, text = 0, option = ~0u, info = 0; };
+// (user 2026-12-29, phone: the row still as wide as before, the arrows still far from the box, though its log showed every change made)
+// The row is placed by its 4:3 record, but on a 16:9 screen (the phone) the game places its controls again later from the 16:9 records
+// (the PC window plays the 4:3 menus, so the two agree there): where each control of the row was put is kept and put back each frame
+struct HeldPlace { uint32_t control; float x, y; };
+std::vector<HeldPlace> gClassPlaces;
+void HoldPlace(uint32_t c) { if (c != 0) gClassPlaces.push_back({c, Memory::ReadFloat32(c + 4), Memory::ReadFloat32(c + 8)}); }
+// a control's place: 4 records of 0x18 (x at +0, y at +4); the first is where the layout put it, the others follow it (animations)
+void KeepPlaces() {
+    for (const HeldPlace& h : gClassPlaces) {
+        const float dx = h.x - Memory::ReadFloat32(h.control + 4), dy = h.y - Memory::ReadFloat32(h.control + 8);
+        if (std::fabs(dx) < 0.01f && std::fabs(dy) < 0.01f) continue;
+        for (uint32_t k = 0; k < 4; ++k) {
+            Memory::WriteFloat32(h.control + 4 + k * 0x18, Memory::ReadFloat32(h.control + 4 + k * 0x18) + dx);
+            Memory::WriteFloat32(h.control + 8 + k * 0x18, Memory::ReadFloat32(h.control + 8 + k * 0x18) + dy);
+        }
+        static int said = 0;
+        if (said < 8) { ++said; RT_LOGF("vs-racers", "class row: control %08X placed again, moved %+.0f,%+.0f back\n", h.control, dx, dy); }
+    }
+}
 // nw4r::lyt::Pane: children list at +0x10 (count, then the node at +0x14), a child's link at +0x4, translate +0x2C, size +0x4C,
 // flags +0xBB (bit 0 visible), name +0xBC. A LayoutUIControl's Layout at +0xA8, its root pane at +0xBC.
 std::string PaneName(uint32_t pane) {
@@ -645,6 +665,15 @@ extern "C" void GpClassSelect_CreateControl_8083f7b0(CpuContext* ctx) {
                 });
             }
         }
+        {   // the places to keep: the row, its children (arrows, value), the value's children (the two numbers)
+            gClassPlaces.clear();
+            HoldPlace(row);
+            const uint32_t children = Memory::Read32(row + 0x68), cn = Memory::Read32(row + 0x78);
+            for (uint32_t i = 0; children != 0 && i < cn && i < 8; ++i) HoldPlace(Memory::Read32(children + i * 4));
+            bool textChild = false;
+            for (uint32_t i = 0; children != 0 && i < cn && i < 8; ++i) textChild = textChild || Memory::Read32(children + i * 4) == gClassRow.text;
+            if (!textChild) HoldPlace(gClassRow.text);
+        }
         if (std::getenv("ARMPLAY_CLASS_LOG_PANES")) {   // (test) every pane of the row and its child controls
             LogPanes("row", row);
             const uint32_t children = Memory::Read32(row + 0x68), cn = Memory::Read32(row + 0x78);
@@ -668,6 +697,7 @@ extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
     MKW_GUEST_NEXT(8083F914)(ctx);
     if (gClassRow.page != page || gClassRow.row == 0) return;
     g_classRowFrames.fetch_add(1, std::memory_order_relaxed);
+    KeepPlaces();
     {   // (user 2026-12-29, phone video: on a change the number slid out past the right arrow and the next slid in from past it; the
         // VS rows' slide is longer than this narrower box) the value's two number controls (children of the value text) slide by their
         // own positions: while one is away from where it rests it isn't drawn, so the number changes in place. ARMPLAY_CLASS_SLIDE=1:
