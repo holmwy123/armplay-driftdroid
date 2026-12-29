@@ -14,6 +14,8 @@
 #include "runtime_log.h"
 
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -448,6 +450,23 @@ bool LoadLocked() {
         Image im;
         if (!picture(n, im)) { RT_LOGF("rank-look", "%s: no picture for place %d: the drawn icons stay\n", used.c_str(), n); return false; }
         pieces[n] = Pieces(im);
+    }
+    if (const char* dump = std::getenv("ARMPLAY_RANK_DUMP")) {   // (test) each place's pieces as raw RGBA, "<w>x<h>" in the name
+        for (int n = 1; n <= 12; ++n) {
+            RT_LOGF("rank-look", "place %d: %zu pieces\n", n, pieces[n].size());
+            for (size_t i = 0; i < pieces[n].size(); ++i) {
+                const Image& p = pieces[n][i];
+                char name[256];
+                std::snprintf(name, sizeof(name), "%s/piece%02d_%zu_%dx%d.rgba", dump, n, i, p.w, p.h);
+                if (FILE* f = std::fopen(name, "wb")) { std::fwrite(p.px.data(), 1, p.px.size(), f); std::fclose(f); }
+            }
+            Image whole;
+            if (picture(n, whole)) {
+                char name[256];
+                std::snprintf(name, sizeof(name), "%s/place%02d_%dx%d.rgba", dump, n, whole.w, whole.h);
+                if (FILE* f = std::fopen(name, "wb")) { std::fwrite(whole.px.data(), 1, whole.px.size(), f); std::fclose(f); }
+            }
+        }
     }
     // the cuts as the game's pictures have them: a digit (two for 10th-12th, which overlap in 12th), then the suffix's two letters
     const bool ok = pieces[1].size() == 3 && pieces[2].size() == 3 && pieces[3].size() == 3 && pieces[4].size() == 3 && pieces[10].size() == 4 && pieces[11].size() == 4;
