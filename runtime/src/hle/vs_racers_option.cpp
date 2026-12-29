@@ -558,17 +558,21 @@ extern "C" void GpClassSelect_CreateControl_8083f7b0(CpuContext* ctx) {
             ForEachPane(root, 0, [&](uint32_t pane, int depth) {
                 if (depth != 3) return;
                 const float x = rf(pane + 0x2C), w = rf(pane + 0x4C);
-                if (w > refW) { refW = w; refLeft = x - w / 2; }
+                if (w > refW) { refW = w; refLeft = x - w * ((Memory::Read8(pane + 0xBA) % 3) * 0.5f); }
             });
             const float share = refW > 0 ? std::clamp((barEnd - refLeft) / refW, 0.0f, 1.0f) : 1.0f;
             if (share < 1.0f) ForEachPane(root, 0, [&](uint32_t pane, int depth) {
                 if (depth != 3) return;   // RootPane > pause_w_fade_n > pause_w_null > the bar's panes
                 const float x = rf(pane + 0x2C), w = rf(pane + 0x4C);
                 if (!(w >= refW * 0.4f)) return;   // the bar's layers only (800 and 400 wide), not the label's text panes (120)
-                const float left = x - w / 2, nw = w * share;
+                // the pane's origin is its base position (+0xBA, horizontal = %3: left, centre, right): black_base is left-based, and
+                // moving it as if centred pushed it off the left side (PC)
+                const uint8_t base = Memory::Read8(pane + 0xBA);
+                const float h = (base % 3) * 0.5f;
+                const float left = x - w * h, nw = w * share;
                 wf(pane + 0x4C, nw);
-                wf(pane + 0x2C, left + nw / 2);
-                RT_LOGF("vs-racers", "class row: %s %.0f wide cut to %.0f\n", PaneName(pane).c_str(), w, nw);
+                wf(pane + 0x2C, left + nw * h);
+                RT_LOGF("vs-racers", "class row: %s %.0f wide (base %u) cut to %.0f\n", PaneName(pane).c_str(), w, unsigned(base), nw);
             });
             // the value box's own shading (fukashi_00, 400 wide round the box) also ran off to the right: the same cut, in the value
             // control's units (ARMPLAY_CLASS_VALUE_END, right of its centre)
