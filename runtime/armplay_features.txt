@@ -270,3 +270,5 @@ armplayBigRacesBiggerBuffers
 armplayBigRacesFarBoxSound
 armplayBigRacesSharedDispatchMemo
 armplayBigRacesPersistentArrays
+armplayBigRacesRacerSteps
+armplayBigRacesRacersFromFile

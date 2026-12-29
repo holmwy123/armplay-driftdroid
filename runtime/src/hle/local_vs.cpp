@@ -31,6 +31,9 @@
 #include <SDL3/SDL_cpuinfo.h>
 #include <imgui.h>
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <string>
 #include <cfloat>
 #include <numeric>
 #include <random>
@@ -395,6 +398,59 @@ void SetDesiredCount(int count) {
     local_vs_detail::desiredCount = count;
     if (DesiredCount() > 0xFF) WideBytes::Enable(true);
     RuntimeConfigFile::WriteSetting("local_vs", "players", std::to_string(count));
+}
+static std::vector<int> RacerSteps() {
+    static constexpr int kSteps[] = {12, 16, 20, 24, 30, 36, 50, 75, 100, 150, 200, 255};
+    std::vector<int> v;
+    const int max = MaxRacers();
+    for (int n : kSteps) if (n <= max) v.push_back(n);
+    if (v.empty()) v.push_back(max);
+    const int now = std::clamp(local_vs_detail::desiredCount.load(), 1, max);
+    if (std::find(v.begin(), v.end(), now) == v.end()) { v.push_back(now); std::sort(v.begin(), v.end()); }
+    return v;
+}
+int RacerStepCount() { return int(RacerSteps().size()); }
+int RacerStepValue(int option) {
+    const auto v = RacerSteps();
+    return v[size_t(std::clamp(option, 0, int(v.size()) - 1))];
+}
+int RacerStepIndex(int count) {
+    const auto v = RacerSteps();
+    for (size_t i = 0; i < v.size(); ++i) if (v[i] >= count) return int(i);
+    return int(v.size()) - 1;
+}
+void RefreshDesiredCountFromFile() {
+    static std::filesystem::file_time_type seen{};
+    std::error_code ec;
+    const auto path = RuntimeConfigFile::ResolveConfigPath();
+    const auto at = std::filesystem::last_write_time(path, ec);
+    if (ec || at == seen) return;
+    seen = at;
+    std::ifstream in(path);
+    std::string line, section;
+    int found = -1;
+    while (std::getline(in, line)) {
+        const auto hash = line.find('#');
+        if (hash != std::string::npos) line.resize(hash);
+        const auto first = line.find_first_not_of(" \t\r");
+        if (first == std::string::npos) continue;
+        line = line.substr(first);
+        if (line[0] == '[') { section = line.substr(1, line.find(']') == std::string::npos ? std::string::npos : line.find(']') - 1); continue; }
+        if (section != "local_vs") continue;
+        const auto eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        std::string key = line.substr(0, eq);
+        key.erase(key.find_last_not_of(" \t") + 1);
+        if (key != "players") continue;
+        try { found = std::stoi(line.substr(eq + 1)); } catch (...) { found = -1; }
+    }
+    if (found < 1) return;
+    found = std::clamp(found, 1, MaxSetting());
+    if (found != local_vs_detail::desiredCount.load()) {
+        local_vs_detail::desiredCount = found;
+        if (DesiredCount() > 0xFF) WideBytes::Enable(true);
+        RT_LOGF("local-vs", "racers from Config.toml: %d\n", found);
+    }
 }
 void KoKeep(const std::vector<uint32_t>& kept) {
     using namespace local_vs_detail;
@@ -924,6 +980,7 @@ void PrepareRace(uint32_t rd) {
     }
     const bool first = !restart && (Memory::Read8(menu+0xB6C)==0 || seriesCount==0);
     if (first) {
+        LocalVs::RefreshDesiredCountFromFile();  // (armplayBigRacesRacersFromFile) the app's picker, Grand Prix included
         seriesCount=uint32_t(LocalVs::DesiredCount());
         // Every local player races: with fewer racers than players the slots past the count were
         // emptied below (4 players with Racers on 2 raced as 2 players). The section's count too:

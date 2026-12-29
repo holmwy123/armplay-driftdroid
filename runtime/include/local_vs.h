@@ -54,6 +54,14 @@ uint32_t SectionLocalPlayers();
 // [local_vs] speedometer (F10): the race HUD speedometer (hud_speedometer.cpp; ImGui in mod products).
 bool SpeedometerEnabled();
 void SetDesiredCount(int count);
+// (armplayBigRacesRacerSteps, 2026-12-28) the counts the in-game Racers rows step through: 12, 16, 20, 24, 30, 36, 50, 75, 100, 150, 200,
+// 255 up to MaxRacers (and the setting's own count where it is none of them); one at a time from 100 down to 20 was a nightmare (user)
+int RacerStepCount();
+int RacerStepValue(int option);
+int RacerStepIndex(int count);
+// (armplayBigRacesRacersFromFile) [local_vs] players read again from Config.toml when it changed since (the app's picker writes it
+// while the game runs): at the start of each Grand Prix or VS set, so Grand Prix gets a changed count too
+void RefreshDesiredCountFromFile();
 // Retro Rewind KO past 12 (rr_ko_modes.cpp): the series goes on with these racers of the last race,
 // in this order (the menu scenario was compacted the same way).
 void KoKeep(const std::vector<uint32_t>& kept);

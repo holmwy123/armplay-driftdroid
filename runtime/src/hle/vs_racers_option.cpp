@@ -163,9 +163,10 @@ uint32_t BuildRow(CpuContext* ctx, uint32_t page, const RacersPage& kind) {
     ctx->gpr[6] = Memory::Read32(kind.variants + kind.variantOffset); ctx->cr &= ~(1u << (31 - 6));
     Call(ctx, kSprintf);
 
-    const uint32_t count = uint32_t(LocalVs::MaxRacers());
+    // (armplayBigRacesRacerSteps) the row steps through LocalVs's counts, not every number up to the most
+    const uint32_t count = uint32_t(LocalVs::RacerStepCount());
     *ctx = base;
-    ctx->gpr[3] = row; ctx->gpr[4] = count; ctx->gpr[5] = uint32_t(LocalVs::DesiredCount() - 1);
+    ctx->gpr[3] = row; ctx->gpr[4] = count; ctx->gpr[5] = uint32_t(LocalVs::RacerStepIndex(LocalVs::DesiredCount()));
     ctx->gpr[6] = strings + at.control; ctx->gpr[7] = strings + at.base; ctx->gpr[8] = variant;
     ctx->gpr[9] = strings + at.buttonR; ctx->gpr[10] = strings + at.right;
     Memory::Write32(sp + 8, strings + at.buttonL); Memory::Write32(sp + 12, strings + at.left);
@@ -200,9 +201,10 @@ void SetRowValue(CpuContext* ctx, uint32_t textControl, uint32_t option) {
     ctx->gpr[1] = sp;
     const uint32_t info = sp + 0x10;
     ctx->gpr[3] = info; Call(ctx, kTextInfoInit);
-    Memory::Write32(info, option + 1);
+    const int racers = LocalVs::RacerStepValue(int(option));  // (armplayBigRacesRacerSteps)
+    Memory::Write32(info, uint32_t(racers));
     // The race count's value message reads "Races: N"; this row says "Racers: N" (a runtime label).
-    const uint32_t value = CustomMessages::LabelBmg(kRacersValueSlot, "Racers: " + std::to_string(option + 1), kValueBmg);
+    const uint32_t value = CustomMessages::LabelBmg(kRacersValueSlot, "Racers: " + std::to_string(racers), kValueBmg);
     ctx->gpr[1] = sp; ctx->gpr[3] = textControl; ctx->gpr[4] = value ? value : kValueBmg; ctx->gpr[5] = info;
     Call(ctx, kSetMessage);
     *ctx = entry;
@@ -283,7 +285,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x80853028, VsSettings_CreateExternalControl_80853028
 // the license; the new row's option is the racer count minus one.
 extern "C" void VsSettings_OnUpDownChange_80853998(CpuContext* ctx) {
     if (IsRow(ctx->gpr[3], ctx->gpr[4])) {
-        LocalVs::SetDesiredCount(int(ctx->gpr[6]) + 1);
+        LocalVs::SetDesiredCount(LocalVs::RacerStepValue(int(ctx->gpr[6])));  // (armplayBigRacesRacerSteps)
         return;
     }
     MKW_GUEST_NEXT(80853998)(ctx);
@@ -417,7 +419,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x8083BF50, BattleSettings_CreateExternalControl_8083
 
 extern "C" void BattleSettings_OnUpDownChange_8083c848(CpuContext* ctx) {
     if (IsRow(ctx->gpr[3], ctx->gpr[4])) {
-        LocalVs::SetDesiredCount(int(ctx->gpr[6]) + 1);
+        LocalVs::SetDesiredCount(LocalVs::RacerStepValue(int(ctx->gpr[6])));  // (armplayBigRacesRacerSteps)
         return;
     }
     MKW_GUEST_NEXT(8083C848)(ctx);
