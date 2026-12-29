@@ -18,6 +18,7 @@
 
 #include "guest_abi/guest_region.h"          // (armplayBigRacesRegions: MKW100's PAL addresses, translated)
 #include "abi_bridge.h"
+#include <algorithm>
 #include "guest_abi/array_overflow.h"
 #include "guest_abi/player_slots.h"
 #include "guest_function_imports.h"
@@ -548,18 +549,26 @@ extern "C" void GpClassSelect_CreateControl_8083f7b0(CpuContext* ctx) {
             // rows) ran off the right side here (user): every pane under pause_w_null is cut to end at the right arrow, its left
             // edge kept. ARMPLAY_CLASS_BAR_END (units right of pause_w_null) changes where (tests)
             static const float barEnd = [] { const char* v = std::getenv("ARMPLAY_CLASS_BAR_END"); return v ? float(std::atof(v)) : 580.0f; }();   // (616 ran off the right side, 505 stopped before the arrows; 580 ends just past the right arrow, PC)
+            // the panes have different scales (their left edges meet on screen, their right ends did not: a ragged right end, user),
+            // so each keeps the same share of its width: the share that ends the widest one (shadow, the reference) at barEnd
             const uint32_t root = Memory::Read32(row + 0xA8 + 0x14);
+            auto rf = [](uint32_t a) { const uint32_t v = Memory::Read32(a); float f; std::memcpy(&f, &v, 4); return f; };
+            auto wf = [](uint32_t a, float f) { uint32_t v; std::memcpy(&v, &f, 4); Memory::Write32(a, v); };
+            float refLeft = 0, refW = 0;
             ForEachPane(root, 0, [&](uint32_t pane, int depth) {
-                if (depth != 3) return;   // RootPane > pause_w_fade_n > pause_w_null > the bar's panes
-                auto rf = [](uint32_t a) { const uint32_t v = Memory::Read32(a); float f; std::memcpy(&f, &v, 4); return f; };
-                auto wf = [](uint32_t a, float f) { uint32_t v; std::memcpy(&v, &f, 4); Memory::Write32(a, v); };
+                if (depth != 3) return;
                 const float x = rf(pane + 0x2C), w = rf(pane + 0x4C);
-                const float left = x - w / 2, right = x + w / 2;
-                if (!(right > barEnd) || !(w > 0)) return;
-                const float nw = std::max(0.0f, barEnd - left);
+                if (w > refW) { refW = w; refLeft = x - w / 2; }
+            });
+            const float share = refW > 0 ? std::clamp((barEnd - refLeft) / refW, 0.0f, 1.0f) : 1.0f;
+            if (share < 1.0f) ForEachPane(root, 0, [&](uint32_t pane, int depth) {
+                if (depth != 3) return;   // RootPane > pause_w_fade_n > pause_w_null > the bar's panes
+                const float x = rf(pane + 0x2C), w = rf(pane + 0x4C);
+                if (!(w > 0)) return;
+                const float left = x - w / 2, nw = w * share;
                 wf(pane + 0x4C, nw);
                 wf(pane + 0x2C, left + nw / 2);
-                RT_LOGF("vs-racers", "class row: %s cut to %.0f wide\n", PaneName(pane).c_str(), nw);
+                RT_LOGF("vs-racers", "class row: %s %.0f wide cut to %.0f\n", PaneName(pane).c_str(), w, nw);
             });
             // the value box's own shading (fukashi_00, 400 wide round the box) also ran off to the right: the same cut, in the value
             // control's units (ARMPLAY_CLASS_VALUE_END, right of its centre)
