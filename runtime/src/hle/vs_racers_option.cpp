@@ -195,12 +195,14 @@ uint32_t BuildRow(CpuContext* ctx, uint32_t page, const RacersPage& kind, bool h
     return row;
 }
 
-void SetRowValue(CpuContext* ctx, uint32_t textControl, uint32_t option) {
+// infoAt: where the Text::Info goes (0: the stack, as in the VS page's own handler, whose message is done before it returns;
+// the class page's row, set outside a handler, keeps its own: armplayBigRacesClassRacers)
+void SetRowValue(CpuContext* ctx, uint32_t textControl, uint32_t option, uint32_t infoAt = 0) {
     const CpuContext entry = *ctx;
     const uint32_t sp = entry.gpr[1] - 0x100;
     Memory::Write32(sp, entry.gpr[1]);
     ctx->gpr[1] = sp;
-    const uint32_t info = sp + 0x10;
+    const uint32_t info = infoAt ? infoAt : sp + 0x10;
     ctx->gpr[3] = info; Call(ctx, kTextInfoInit);
     const int racers = LocalVs::RacerStepValue(int(option));  // (armplayBigRacesRacerSteps)
     Memory::Write32(info, uint32_t(racers));
@@ -477,7 +479,7 @@ bool ClassRacersOn() {
     }();
     return on;
 }
-struct ClassRow { uint32_t page = 0, row = 0, text = 0, option = ~0u; };
+struct ClassRow { uint32_t page = 0, row = 0, text = 0, option = ~0u, info = 0; };
 ClassRow gClassRow;   // game thread only
 
 extern "C" void GpClassSelect_Ctor_80626950(CpuContext* ctx) {
@@ -498,6 +500,10 @@ extern "C" void GpClassSelect_CreateControl_8083f7b0(CpuContext* ctx) {
     if (row != 0) {
         gClassRow.page = page; gClassRow.row = row;
         gClassRow.text = Memory::Read32(row + 0x214) - kTextInner;
+        // the label's Text::Info, kept: the message is set after the row's frame is gone (the stack one was read later: crash)
+        const CpuContext keep = *ctx;
+        ctx->gpr[3] = 0x200; gClassRow.info = Call(ctx, kOperatorNew);
+        *ctx = keep; ctx->gpr[3] = row;
         RT_LOGF("vs-racers", "class page %08X: racers row %08X (text %08X)\n", page, row, gClassRow.text);
     }
     ctx->gpr[3] = row;
@@ -513,7 +519,7 @@ extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
     const bool first = gClassRow.option == ~0u;
     gClassRow.option = option;
     if (!first) LocalVs::SetDesiredCount(LocalVs::RacerStepValue(int(option)));
-    SetRowValue(ctx, gClassRow.text + kTextInner, option);
+    if (gClassRow.info != 0) SetRowValue(ctx, gClassRow.text + kTextInner, option, gClassRow.info);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8083F914, GpClassSelect_AfterControlUpdate_8083f914, "GpClassSelect_AfterControlUpdate_8083f914");
 
