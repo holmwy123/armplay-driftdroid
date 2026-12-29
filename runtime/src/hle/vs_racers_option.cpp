@@ -217,9 +217,10 @@ void SetRowValue(CpuContext* ctx, uint32_t textControl, uint32_t option, uint32_
     // The race count's value message reads "Races: N"; this row says "Racers: N" (a runtime label).
     // (the class page's row: just the number. Its label already says Racers, and unselected the box showed "Racers: 10" for 100,
     // its last digit cut off, PC)
-    const bool classRow = textControl == gClassRowText;
+    const bool classRow = gClassRowText != 0 && textControl - gClassRowText < kTextSize;
     const uint32_t value = CustomMessages::LabelBmg(classRow ? 31u : kRacersValueSlot,
                                                     (classRow ? std::string() : std::string("Racers: ")) + std::to_string(racers), kValueBmg);
+    if (classRow) { static bool once = false; if (!once) { once = true; RT_LOGF("vs-racers", "class row value: just the number (%d)\n", racers); } }
     ctx->gpr[1] = sp; ctx->gpr[3] = textControl; ctx->gpr[4] = value ? value : kValueBmg; ctx->gpr[5] = info;
     Call(ctx, kSetMessage);
     *ctx = entry;
