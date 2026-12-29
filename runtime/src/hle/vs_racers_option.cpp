@@ -683,13 +683,14 @@ extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
                 for (uint32_t i = 0; children != 0 && i < n && i < 8; ++i) {
                     const uint32_t c = Memory::Read32(children + i * 4);
                     if (c != 0) held.push_back({c, Memory::ReadFloat32(c + 4), false});
+                    if (c != 0) RT_LOGF("vs-racers", "class row value: number control %u at %.1f\n", i, Memory::ReadFloat32(c + 4));
                 }
                 RT_LOGF("vs-racers", "class row value: %zu number controls\n", held.size());
             }
             for (Held& h : held) {
                 const uint32_t root = Memory::Read32(h.control + 0xA8 + 0x14);
                 if (!Memory::IsObjectRam(root)) continue;
-                const bool away = std::fabs(Memory::ReadFloat32(h.control + 4) - h.x0) > 1.0f;
+                const bool away = std::fabs(Memory::ReadFloat32(h.control + 4)) > 1.0f;   // (they rest at the value's middle, 0)
                 const uint8_t flag = Memory::Read8(root + 0xBB);
                 if (away && (flag & 1)) { Memory::Write8(root + 0xBB, flag & ~1); h.hidden = true; }
                 else if (!away && h.hidden) { Memory::Write8(root + 0xBB, flag | 1); h.hidden = false; }
