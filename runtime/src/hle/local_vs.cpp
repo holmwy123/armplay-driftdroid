@@ -410,7 +410,7 @@ constexpr int kRacerLimit = int(PlayerSlots::kMaxPlayers);
 int RacerLimit() { return std::min(MaxSetting(), kRacerLimit); }
 static int RacerLimitEarly() { return RacerLimit(); }
 static std::vector<int> RacerSteps() {
-    static constexpr int kSteps[] = {12, 16, 20, 24, 30, 36, 50, 75, 100, 150, 200, 255, 500, 1000};
+    static constexpr int kSteps[] = {12, 16, 20, 24, 30, 36, 50, 75, 100, 150, 200, 250, 500, 1000};
     std::vector<int> v;
     const int max = RacerLimit();
     for (int n : kSteps) if (n <= max) v.push_back(n);
