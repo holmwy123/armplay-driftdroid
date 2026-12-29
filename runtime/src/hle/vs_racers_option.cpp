@@ -604,6 +604,19 @@ extern "C" void GpClassSelect_CreateControl_8083f7b0(CpuContext* ctx) {
                         unsigned(base), nw, Memory::Read32(pane + 0xD8), Memory::Read32(pane + 0xDC), Memory::Read32(pane + 0xE0), Memory::Read32(pane + 0xE4));
             });
         }
+        {   // (user: the arrows a bit closer to the number box) each arrow moves toward the value text by ARMPLAY_CLASS_ARROW_IN units
+            static const float in = [] { const char* v = std::getenv("ARMPLAY_CLASS_ARROW_IN"); return v ? float(std::atof(v)) : 18.0f; }();
+            const uint32_t children = Memory::Read32(row + 0x68), cn = Memory::Read32(row + 0x78);
+            const float tx = Memory::ReadFloat32(gClassRow.text + 4);
+            for (uint32_t i = 0; children != 0 && i < cn && i < 8; ++i) {
+                const uint32_t c = Memory::Read32(children + i * 4);
+                if (c == 0 || c == gClassRow.text) continue;
+                const float cx = Memory::ReadFloat32(c + 4);
+                const float dx = cx < tx ? in : -in;
+                for (uint32_t k = 0; k < 4; ++k) Memory::WriteFloat32(c + 4 + k * 0x18, Memory::ReadFloat32(c + 4 + k * 0x18) + dx);
+                RT_LOGF("vs-racers", "class row: arrow %u at %.0f (value at %.0f) moved %+.0f\n", i, cx, tx, dx);
+            }
+        }
         if (std::getenv("ARMPLAY_CLASS_LOG_PANES")) {   // (test) every pane of the row and its child controls
             LogPanes("row", row);
             const uint32_t children = Memory::Read32(row + 0x68), cn = Memory::Read32(row + 0x78);
