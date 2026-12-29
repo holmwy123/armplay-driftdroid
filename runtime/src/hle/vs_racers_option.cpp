@@ -28,6 +28,7 @@
 #include "runtime_log.h"
 
 #include <array>
+#include <cstdlib>
 #include <cstdint>
 #include <string>
 
@@ -464,19 +465,32 @@ struct MirrorLockScope {
     }
     ~MirrorLockScope() { if (word) Memory::Write32(word, saved); }
 };
+// Off on the phone until it has been seen working on the PC; ARMPLAY_CLASS_RACERS=1 / =0 turns it on or off anywhere.
+bool ClassRacersOn() {
+    static const bool on = [] {
+        if (const char* v = std::getenv("ARMPLAY_CLASS_RACERS")) return v[0] == '1';
+#if defined(__ANDROID__)
+        return false;
+#else
+        return true;
+#endif
+    }();
+    return on;
+}
 struct ClassRow { uint32_t page = 0, row = 0, text = 0, option = ~0u; };
 ClassRow gClassRow;   // game thread only
 
 extern "C" void GpClassSelect_Ctor_80626950(CpuContext* ctx) {
     const uint32_t page = ctx->gpr[3];
     MKW_GUEST_NEXT(80626950)(ctx);
+    if (!ClassRacersOn()) return;
     Memory::Write32(page + kVsControlCount, 2);   // the title, and the Racers row
     if (gClassRow.page == page) gClassRow = {};
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80626950, GpClassSelect_Ctor_80626950, "GpClassSelect_Ctor_80626950");
 
 extern "C" void GpClassSelect_CreateControl_8083f7b0(CpuContext* ctx) {
-    if (ctx->gpr[4] != 1) { MKW_GUEST_NEXT(8083F7B0)(ctx); return; }
+    if (ctx->gpr[4] != 1 || !ClassRacersOn()) { MKW_GUEST_NEXT(8083F7B0)(ctx); return; }
     const uint32_t page = ctx->gpr[3];
     const uint32_t row = BuildRow(ctx, page, kVsPage, false, kClassRowShiftY);
     ForgetPage(page);   // (its own record: the VS handlers never see it)
@@ -505,12 +519,14 @@ REGISTER_NATIVE_WRAPPER_AS(0x8083F914, GpClassSelect_AfterControlUpdate_8083f914
 
 // The class page's Mirror button (200cc here) is the Racers row now: built as if Mirror were locked.
 extern "C" void GpClassSelect_OnInit_8083f4a8(CpuContext* ctx) {
+    if (!ClassRacersOn()) { MirrorUnlockScope unlock; MKW_GUEST_NEXT(8083F4A8)(ctx); return; }
     MirrorLockScope lock;
     MKW_GUEST_NEXT(8083F4A8)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8083F4A8, GpClassSelect_OnInit_8083f4a8, "GpClassSelect_OnInit_8083f4a8");
 
 extern "C" void GpClassSelect_CreateExternalControl_8083f580(CpuContext* ctx) {
+    if (!ClassRacersOn()) { MirrorUnlockScope unlock; MKW_GUEST_NEXT(8083F580)(ctx); return; }
     MirrorLockScope lock;
     MKW_GUEST_NEXT(8083F580)(ctx);
 }
