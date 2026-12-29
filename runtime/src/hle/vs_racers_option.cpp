@@ -28,6 +28,7 @@
 #include "runtime_log.h"
 
 #include <array>
+#include <cstdio>
 #include <atomic>
 #include <cstdlib>
 #include <cstdint>
@@ -455,7 +456,17 @@ REGISTER_NATIVE_WRAPPER_AS(0x8083C838, BattleSettings_OnUpDownSelect_8083c838, "
 // VS page's are its own members); AfterControlUpdate reads its option (+0x204) every frame instead and sets the count and the
 // label. 200cc stays on the VS rules page's class row.
 constexpr uint32_t kUpDownOption = 0x204;
-constexpr float kClassRowShiftY = 0.0f;   // measured on the PC: the row's place in the VS layout (the race count's)
+// Where things go (layout units, up positive), measured on the PC: the 3 class buttons move up and the row sits under them
+// (in the VS layout's place the row lay right on 150cc). ARMPLAY_CLASS_LAYOUT="b0,b1,b2,row" overrides them (tests).
+struct ClassLayout { float button[3]; float row; };
+const ClassLayout& ClassLayoutNow() {
+    static const ClassLayout l = [] {
+        ClassLayout v{{22.0f, 38.0f, 53.0f}, -26.0f};
+        if (const char* e = std::getenv("ARMPLAY_CLASS_LAYOUT")) std::sscanf(e, "%f,%f,%f,%f", &v.button[0], &v.button[1], &v.button[2], &v.row);
+        return v;
+    }();
+    return l;
+}
 struct MirrorLockScope {
     uint32_t word = 0, saved = 0;
     MirrorLockScope() {
@@ -495,7 +506,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x80626950, GpClassSelect_Ctor_80626950, "GpClassSele
 extern "C" void GpClassSelect_CreateControl_8083f7b0(CpuContext* ctx) {
     if (ctx->gpr[4] != 1 || !ClassRacersOn()) { MKW_GUEST_NEXT(8083F7B0)(ctx); return; }
     const uint32_t page = ctx->gpr[3];
-    const uint32_t row = BuildRow(ctx, page, kVsPage, false, kClassRowShiftY);
+    const uint32_t row = BuildRow(ctx, page, kVsPage, false, ClassLayoutNow().row);
     ForgetPage(page);   // (its own record: the VS handlers never see it)
     gClassRow = {};
     if (row != 0) {
@@ -541,7 +552,9 @@ REGISTER_NATIVE_WRAPPER_AS(0x8083F4A8, GpClassSelect_OnInit_8083f4a8, "GpClassSe
 
 extern "C" void GpClassSelect_CreateExternalControl_8083f580(CpuContext* ctx) {
     if (!ClassRacersOn()) { MirrorUnlockScope unlock; MKW_GUEST_NEXT(8083F580)(ctx); return; }
+    const uint32_t index = ctx->gpr[4];
     MirrorLockScope lock;
     MKW_GUEST_NEXT(8083F580)(ctx);
+    if (index < 3 && ctx->gpr[3] != 0) ShiftTree(ctx->gpr[3], ClassLayoutNow().button[index]);   // (room for the row under them)
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8083F580, GpClassSelect_CreateExternalControl_8083f580, "GpClassSelect_CreateExternalControl_8083f580");
