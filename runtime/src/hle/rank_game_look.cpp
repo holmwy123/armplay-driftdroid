@@ -455,7 +455,10 @@ bool LoadLocked() {
     if (!ok) { RT_LOGF("rank-look", "the pictures did not cut as expected: the drawn icons stay\n"); return false; }
     g_glyph['1'] = pieces[11][0];
     g_glyph['0'] = pieces[10][1];
-    g_glyph['2'] = pieces[2][0];
+    // (armplayBigRacesRank2From12th, user 2026-12-28: "the 2 just looks off" in 250th) the 2 from 12th, striped like the other digits
+    // and whole there (it is drawn over the 1); silver 2nd's 2 has the shine and lost its lower right corner to the "n" in the cut
+    g_glyph['2'] = pieces[12].size() == 4 ? pieces[12][1] : pieces[2][0];
+    RT_LOGF("rank-look", "the 2 from %s\n", pieces[12].size() == 4 ? "12th" : "2nd");
     g_glyph['3'] = pieces[3][0];
     for (int n = 4; n <= 9; ++n) g_glyph[char('0' + n)] = pieces[n][0];
     g_glyph['t'] = pieces[4][1];
