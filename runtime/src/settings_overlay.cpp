@@ -10,6 +10,7 @@
 #include "music_player.h"
 #include "thermal_quality.h"
 #include "runtime_config.h"
+#include "local_vs.h"
 #include "wii_remote_input.h"
 #include "i18n.h"
 #include "runtime_log.h"
@@ -2140,7 +2141,7 @@ void ScrollCurrentWindowByTouchDrag() {
     }
 }
 
-enum class DrawerPage { Display, Controls, Sound, Music, Advanced };
+enum class DrawerPage { Racers, Display, Controls, Sound, Music, Advanced };
 
 struct DrawerTab {
     DrawerPage page;
@@ -2148,6 +2149,7 @@ struct DrawerTab {
 };
 
 constexpr DrawerTab kDrawerTabs[] = {
+    {DrawerPage::Racers, "Racers"},          // (armplayBigRacesRacersTab: Extra Players' racer count, Grand Prix included)
     {DrawerPage::Display, "Display"},
     {DrawerPage::Controls, "Controls"},
     {DrawerPage::Sound, "Sound"},
@@ -2173,8 +2175,31 @@ void HintBadge(const char* key) {
                   ImGui::GetColorU32(ui::kPanel), key);
 }
 
+// (ArmPlay big races, armplayBigRacesRacersTab, 2026-12-28) how many racers, in the in-game menu: the same setting as the VS rules
+// page's Racers row and the app's picker, in big steps; it applies from the next Grand Prix or VS set (a race underway keeps its own)
+void DrawRacersSettings() {
+    ui::Section("Racers");
+    const int n = LocalVs::RacerStepCount();
+    static std::vector<std::string> labels;
+    static std::vector<const char*> items;
+    labels.clear(); items.clear();
+    for (int i = 0; i < n; ++i) {
+        const int v = LocalVs::RacerStepValue(i);
+        labels.push_back(std::to_string(v) + (v == 12 ? " (the usual)" : v > 100 ? " (very heavy on a phone)" : ""));
+    }
+    for (const auto& l : labels) items.push_back(l.c_str());
+    int index = LocalVs::RacerStepIndex(LocalVs::DesiredCount());
+    if (ui::Combo("Racers", &index, items.data(), n)) LocalVs::SetDesiredCount(LocalVs::RacerStepValue(index));
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 380.0f);
+    ImGui::TextDisabled("From the next Grand Prix or VS set: a race already underway keeps its racers. Fewer racers run cooler and smoother.");
+    ImGui::PopTextWrapPos();
+}
+
 void DrawerPageContent(DrawerPage page) {
     switch (page) {
+    case DrawerPage::Racers:
+        DrawRacersSettings();
+        break;
     case DrawerPage::Display:
         DrawLanguageSetting();
         DrawResolutionSettings();
