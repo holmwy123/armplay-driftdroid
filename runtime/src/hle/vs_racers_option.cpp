@@ -691,6 +691,29 @@ extern "C" void GpClassSelect_CreateControl_8083f7b0(CpuContext* ctx) {
                 });
             }
         }
+        {   // (user 2026-12-29, phone: the row wider than the class buttons) the phone plays the 16:9 menus: the game draws each control
+            // squeezed to 608/832 of its width about its own place and the picture is stretched back out to the screen, so sizes come
+            // out right but places are 832/608 further out than written (drawing log: the arrows and the box drawn at the places
+            // written, -49 / 67 / 183, each squeezed to 0.73; the row's bar squeezed about its pause_w_null at -264, so 71 units left of
+            // the PC's). On the 16:9 menus: the arrows' and the box's places are written 608/832 as far out, and the row's panes
+            // (pause_w_null) moved right so the bar's squeeze is about the middle. ARMPLAY_CLASS_WIDE_K (1: off), _WIDE_DX for tests
+            const uint32_t sm = Memory::Read32(MKW_GADDR(80386000));
+            static const float k = [] { const char* v = std::getenv("ARMPLAY_CLASS_WIDE_K"); return v ? float(std::atof(v)) : 832.0f / 608.0f; }();
+            static const float dx = [] { const char* v = std::getenv("ARMPLAY_CLASS_WIDE_DX"); return v ? float(std::atof(v)) : 108.0f; }();
+            if (sm != 0 && Memory::Read32(sm + 0x58) == 1 && k > 1.001f) {
+                const uint32_t ch = Memory::Read32(row + 0x68), n = Memory::Read32(row + 0x78);
+                for (uint32_t i = 0; ch != 0 && i < n && i < 8; ++i) {
+                    const uint32_t c = Memory::Read32(ch + i * 4);
+                    if (c == 0) continue;
+                    for (uint32_t r = 0; r < 2; ++r) Memory::WriteFloat32(c + 4 + r * 0x18, Memory::ReadFloat32(c + 4 + r * 0x18) / k);
+                }
+                int moved = 0;
+                ForEachPane(Memory::Read32(row + 0xA8 + 0x14), 0, [&](uint32_t pane, int depth) {
+                    if (depth == 2 && PaneName(pane) == "pause_w_null") { Memory::WriteFloat32(pane + 0x2C, Memory::ReadFloat32(pane + 0x2C) + dx); ++moved; }
+                });
+                RT_LOGF("vs-racers", "class row: 16:9 menus: arrows and box 1/%.3f as far out, the bar moved %+.0f (%d)\n", k, dx, moved);
+            }
+        }
         {   // (diagnostics: where the row's panes are drawn, dynamic_aspect.cpp) every pane of the row and its controls, once each
             g_armplayWatchCount = 0;
             std::function<void(uint32_t, const char*, int)> watch = [&](uint32_t c, const char* what, int depth) {
