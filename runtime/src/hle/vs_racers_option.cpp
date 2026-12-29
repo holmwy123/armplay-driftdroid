@@ -553,20 +553,15 @@ extern "C" void GpClassSelect_CreateControl_8083f7b0(CpuContext* ctx) {
             // the row's bar (shadow, black_base_00, fuchi_pattern, color_down_00, color_down: 800 wide, for the VS page's full-width
             // rows) ran off the right side here (user): every pane under pause_w_null is cut to end at the right arrow, its left
             // edge kept. ARMPLAY_CLASS_BAR_END (units right of pause_w_null) changes where (tests)
-            static const float barEnd = [] { const char* v = std::getenv("ARMPLAY_CLASS_BAR_END"); return v ? float(std::atof(v)) : 600.0f; }();   // (solid to its end: 620 ended 30 px nearer the right side than the left end is from the left; with the share cut: as far from the right side of the screen as the left end is from the left, user)
-            // the panes have different scales (their left edges meet on screen, their right ends did not: a ragged right end, user),
-            // so each keeps the same share of its width: the share that ends the widest one (shadow, the reference) at barEnd
+            static const float barEnd = [] { const char* v = std::getenv("ARMPLAY_CLASS_BAR_END"); return v ? float(std::atof(v)) : 600.0f; }();   // (as far from the right side of the screen as its left end is from the left, user; PC)
+            // (a ragged right end, user: the left-based panes, black_base and black_base_00, were moved as if centred. Each pane now keeps
+            // its own base position, +0xBA)
             const uint32_t root = Memory::Read32(row + 0xA8 + 0x14);
             auto rf = [](uint32_t a) { const uint32_t v = Memory::Read32(a); float f; std::memcpy(&f, &v, 4); return f; };
             auto wf = [](uint32_t a, float f) { uint32_t v; std::memcpy(&v, &f, 4); Memory::Write32(a, v); };
-            float refLeft = 0, refW = 0;
+            float refW = 0;
+            ForEachPane(root, 0, [&](uint32_t pane, int depth) { if (depth == 3) refW = std::max(refW, rf(pane + 0x4C)); });
             ForEachPane(root, 0, [&](uint32_t pane, int depth) {
-                if (depth != 3) return;
-                const float x = rf(pane + 0x2C), w = rf(pane + 0x4C);
-                if (w > refW) { refW = w; refLeft = x - w * ((Memory::Read8(pane + 0xBA) % 3) * 0.5f); }
-            });
-            const float share = refW > 0 ? std::clamp((barEnd - refLeft) / refW, 0.0f, 1.0f) : 1.0f;
-            if (share < 1.0f) ForEachPane(root, 0, [&](uint32_t pane, int depth) {
                 if (depth != 3) return;   // RootPane > pause_w_fade_n > pause_w_null > the bar's panes
                 const float x = rf(pane + 0x2C), w = rf(pane + 0x4C);
                 if (!(w >= refW * 0.4f)) return;   // the bar's layers only (800 and 400 wide), not the label's text panes (120)
@@ -574,7 +569,11 @@ extern "C" void GpClassSelect_CreateControl_8083f7b0(CpuContext* ctx) {
                 // moving it as if centred pushed it off the left side (PC)
                 const uint8_t base = Memory::Read8(pane + 0xBA);
                 const float h = (base % 3) * 0.5f;
-                const float left = x - w * h, nw = w * share;
+                // (each to end at barEnd, its left kept. The share cut overshot black_base_00, the bar's right half, which starts at 388:
+                // cut by the same share it ended past the others, off to the right side, PC)
+                const float left = x - w * h;
+                if (!(left + w > barEnd)) return;
+                const float nw = std::max(0.0f, barEnd - left);
                 wf(pane + 0x4C, nw);
                 wf(pane + 0x2C, left + nw * h);
                 RT_LOGF("vs-racers", "class row: %s %.0f wide (base %u) cut to %.0f\n", PaneName(pane).c_str(), w, unsigned(base), nw);
