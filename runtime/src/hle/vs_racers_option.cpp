@@ -183,6 +183,12 @@ uint32_t BuildRow(CpuContext* ctx, uint32_t page, const RacersPage& kind, bool h
     Memory::Write32(sp + 24, 0); Memory::Write32(sp + 28, 0);
     Memory::Write32(sp + 32, 1); Memory::Write32(sp + 36, 1);
     WriteLabel();
+    // (the class page's row, user 2026-12-29 on the phone: wider than the class buttons, the arrows far from the box) the VS page's
+    // rows have a wider 16:9 placement; a phone (2:1) plays the 16:9 menus, the PC window (1.6:1) the 4:3 ones, so the row looked
+    // right on the PC only. The class row always takes the 4:3 placement (SystemManager's aspect field, read by LoadVariant)
+    const uint32_t sysMgr = Memory::Read32(MKW_GADDR(80386000));
+    const uint32_t aspectSaved = (!handlers && sysMgr != 0) ? Memory::Read32(sysMgr + 0x58) : 0;
+    if (!handlers && sysMgr != 0) Memory::Write32(sysMgr + 0x58, 0);
     gLoadingRow = true;
     Call(ctx, kUpDownLoad);
     gLoadingRow = false;
@@ -195,6 +201,7 @@ uint32_t BuildRow(CpuContext* ctx, uint32_t page, const RacersPage& kind, bool h
     ctx->gpr[3] = text; ctx->gpr[4] = strings + at.textControl; ctx->gpr[5] = strings + at.value;
     ctx->gpr[6] = strings + at.valueName; ctx->gpr[7] = strings + at.text; ctx->gpr[8] = strings + at.textName;
     Call(ctx, kTextLoad);
+    if (!handlers && sysMgr != 0) Memory::Write32(sysMgr + 0x58, aspectSaved);
     if (handlers) Memory::Write32(text + kTextHandlerField, Memory::Read32(page + kind.textHandler));
 
     ShiftTree(row, shiftY);
@@ -553,7 +560,11 @@ extern "C" void GpClassSelect_CreateControl_8083f7b0(CpuContext* ctx) {
             // the row's bar (shadow, black_base_00, fuchi_pattern, color_down_00, color_down: 800 wide, for the VS page's full-width
             // rows) ran off the right side here (user): every pane under pause_w_null is cut to end at the right arrow, its left
             // edge kept. ARMPLAY_CLASS_BAR_END (units right of pause_w_null) changes where (tests)
-            static const float barEnd = [] { const char* v = std::getenv("ARMPLAY_CLASS_BAR_END"); return v ? float(std::atof(v)) : 600.0f; }();   // (as far from the right side of the screen as its left end is from the left, user; PC)
+            // (2026-12-29: the bar spans the class buttons, 226 layout units each side of the middle: 41 to 543 right of
+            // pause_w_null, measured on the PC; ARMPLAY_CLASS_BAR_START / _END for tests)
+            static const float barStart = [] { const char* v = std::getenv("ARMPLAY_CLASS_BAR_START"); return v ? float(std::atof(v)) : 41.0f; }();
+            static const float barEnd = [] { const char* v = std::getenv("ARMPLAY_CLASS_BAR_END"); return v ? float(std::atof(v)) : 543.0f; }();
+            static const float labelShift = [] { const char* v = std::getenv("ARMPLAY_CLASS_LABEL_SHIFT"); return v ? float(std::atof(v)) : 56.0f; }();
             // (a ragged right end, user: the left-based panes, black_base and black_base_00, were moved as if centred. Each pane now keeps
             // its own base position, +0xBA)
             const uint32_t root = Memory::Read32(row + 0xA8 + 0x14);
@@ -564,7 +575,10 @@ extern "C" void GpClassSelect_CreateControl_8083f7b0(CpuContext* ctx) {
             ForEachPane(root, 0, [&](uint32_t pane, int depth) {
                 if (depth != 3) return;   // RootPane > pause_w_fade_n > pause_w_null > the bar's panes
                 const float x = rf(pane + 0x2C), w = rf(pane + 0x4C);
-                if (!(w >= refW * 0.4f)) return;   // the bar's layers only (800 and 400 wide), not the label's text panes (120)
+                if (!(w >= refW * 0.4f)) {   // the label's text panes (120 wide): moved in with the bar's left end
+                    wf(pane + 0x2C, x + labelShift);
+                    return;
+                }
                 // the pane's origin is its base position (+0xBA, horizontal = %3: left, centre, right): black_base is left-based, and
                 // moving it as if centred pushed it off the left side (PC)
                 const uint8_t base = Memory::Read8(pane + 0xBA);
@@ -572,10 +586,12 @@ extern "C" void GpClassSelect_CreateControl_8083f7b0(CpuContext* ctx) {
                 // (each to end at barEnd, its left kept. The share cut overshot black_base_00, the bar's right half, which starts at 388:
                 // cut by the same share it ended past the others, off to the right side, PC)
                 const float left = x - w * h;
-                if (!(left + w > barEnd)) return;
-                const float nw = std::max(0.0f, barEnd - left);
+                // (and from barStart: the bar as wide as the class buttons, user 2026-12-29)
+                const float nl = std::max(left, barStart), nr = std::min(left + w, barEnd);
+                if (nl == left && nr == left + w) return;
+                const float nw = std::max(0.0f, nr - nl);
                 wf(pane + 0x4C, nw);
-                wf(pane + 0x2C, left + nw * h);
+                wf(pane + 0x2C, nl + nw * h);
                 RT_LOGF("vs-racers", "class row: %s %.0f wide (base %u) cut to %.0f\n", PaneName(pane).c_str(), w, unsigned(base), nw);
                 // (user: the right end should look like the left) the VS rows' bar fades out to the right (its picture panes' corner
                 // colours: top-left, top-right, bottom-left, bottom-right at +0xD8 in nw4r's Picture), so cut short its right end was a
@@ -605,14 +621,16 @@ extern "C" void GpClassSelect_CreateControl_8083f7b0(CpuContext* ctx) {
             });
         }
         {   // (user: the arrows a bit closer to the number box) each arrow moves toward the value text by ARMPLAY_CLASS_ARROW_IN units
-            static const float in = [] { const char* v = std::getenv("ARMPLAY_CLASS_ARROW_IN"); return v ? float(std::atof(v)) : 18.0f; }();
+            // (2026-12-29: each arrow's middle this far from the value box's middle: the box is about 91 units each side of it and an
+            // arrow 19, so 116 leaves about 6 between them)
+            static const float apart = [] { const char* v = std::getenv("ARMPLAY_CLASS_ARROW_APART"); return v ? float(std::atof(v)) : 116.0f; }();
             const uint32_t children = Memory::Read32(row + 0x68), cn = Memory::Read32(row + 0x78);
             const float tx = Memory::ReadFloat32(gClassRow.text + 4);
             for (uint32_t i = 0; children != 0 && i < cn && i < 8; ++i) {
                 const uint32_t c = Memory::Read32(children + i * 4);
                 if (c == 0 || c == gClassRow.text) continue;
                 const float cx = Memory::ReadFloat32(c + 4);
-                const float dx = cx < tx ? in : -in;
+                const float dx = (cx < tx ? tx - apart : tx + apart) - cx;
                 for (uint32_t k = 0; k < 4; ++k) Memory::WriteFloat32(c + 4 + k * 0x18, Memory::ReadFloat32(c + 4 + k * 0x18) + dx);
                 RT_LOGF("vs-racers", "class row: arrow %u at %.0f (value at %.0f) moved %+.0f\n", i, cx, tx, dx);
             }
