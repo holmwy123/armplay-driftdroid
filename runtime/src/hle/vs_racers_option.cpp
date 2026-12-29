@@ -521,7 +521,8 @@ extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
     if (!first) LocalVs::SetDesiredCount(LocalVs::RacerStepValue(int(option)));
     static const bool label = [] { const char* v = std::getenv("ARMPLAY_CLASS_RACERS_LABEL"); return !v || v[0] != '0'; }();
     RT_LOGF("vs-racers", "class row option %u (label %d)\n", option, int(label));
-    if (label && gClassRow.info != 0) SetRowValue(ctx, gClassRow.text + kTextInner, option, gClassRow.info);
+    // the label itself (text +0x174 is its interface for the UpDown, not a LayoutUIControl: SetMessage there crashed)
+    if (label && gClassRow.info != 0) SetRowValue(ctx, gClassRow.text, option, gClassRow.info);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8083F914, GpClassSelect_AfterControlUpdate_8083f914, "GpClassSelect_AfterControlUpdate_8083f914");
 
