@@ -19,6 +19,7 @@
 #include "guest_abi/guest_region.h"          // (armplayBigRacesRegions: MKW100's PAL addresses, translated)
 #include "abi_bridge.h"
 #include <algorithm>
+#include <vector>
 #include "guest_abi/array_overflow.h"
 #include "guest_abi/player_slots.h"
 #include "guest_function_imports.h"
@@ -667,6 +668,26 @@ extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
     MKW_GUEST_NEXT(8083F914)(ctx);
     if (gClassRow.page != page || gClassRow.row == 0) return;
     g_classRowFrames.fetch_add(1, std::memory_order_relaxed);
+    {   // (user 2026-12-29, phone video: on a change the number slid out past the right arrow and in again; the VS rows' slide is
+        // longer than this narrower box) the number's panes (text_null and what's under it) are held where they started, so it
+        // changes in place. ARMPLAY_CLASS_SLIDE=1: the game's slide
+        static const bool slide = [] { const char* v = std::getenv("ARMPLAY_CLASS_SLIDE"); return v && v[0] == '1'; }();
+        static uint32_t pinnedFor = 0;
+        static std::vector<std::pair<uint32_t, uint32_t>> pinned;   // (pane, its x as loaded)
+        if (!slide) {
+            if (pinnedFor != gClassRow.text) {
+                pinnedFor = gClassRow.text; pinned.clear();
+                bool under = false; int nullDepth = 0;
+                ForEachPane(Memory::Read32(gClassRow.text + 0xA8 + 0x14), 0, [&](uint32_t pane, int depth) {
+                    if (under && depth <= nullDepth) under = false;
+                    if (!under && PaneName(pane) == "text_null") { under = true; nullDepth = depth; }
+                    if (under) pinned.emplace_back(pane, Memory::Read32(pane + 0x2C));
+                });
+                RT_LOGF("vs-racers", "class row value: %zu panes held in place\n", pinned.size());
+            }
+            for (const auto& [pane, x] : pinned) Memory::Write32(pane + 0x2C, x);
+        }
+    }
     const uint32_t option = Memory::Read32(gClassRow.row + kUpDownOption);
     if (option == gClassRow.option) return;
     const bool first = gClassRow.option == ~0u;
