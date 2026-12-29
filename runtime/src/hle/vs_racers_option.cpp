@@ -561,6 +561,21 @@ extern "C" void GpClassSelect_CreateControl_8083f7b0(CpuContext* ctx) {
                 wf(pane + 0x2C, left + nw / 2);
                 RT_LOGF("vs-racers", "class row: %s cut to %.0f wide\n", PaneName(pane).c_str(), nw);
             });
+            // the value box's own shading (fukashi_00, 400 wide round the box) also ran off to the right: the same cut, in the value
+            // control's units (ARMPLAY_CLASS_VALUE_END, right of its centre)
+            static const float valueEnd = [] { const char* v = std::getenv("ARMPLAY_CLASS_VALUE_END"); return v ? float(std::atof(v)) : 210.0f; }();
+            ForEachPane(Memory::Read32(gClassRow.text + 0xA8 + 0x14), 0, [&](uint32_t pane, int depth) {
+                if (depth != 3) return;
+                auto rf = [](uint32_t a) { const uint32_t v = Memory::Read32(a); float f; std::memcpy(&f, &v, 4); return f; };
+                auto wf = [](uint32_t a, float f) { uint32_t v; std::memcpy(&v, &f, 4); Memory::Write32(a, v); };
+                const float x = rf(pane + 0x2C), w = rf(pane + 0x4C);
+                const float left = x - w / 2, right = x + w / 2;
+                if (!(right > valueEnd) || !(w > 0)) return;
+                const float nw = std::max(0.0f, valueEnd - left);
+                wf(pane + 0x4C, nw);
+                wf(pane + 0x2C, left + nw / 2);
+                RT_LOGF("vs-racers", "class row value: %s cut to %.0f wide\n", PaneName(pane).c_str(), nw);
+            });
         }
         // the label's Text::Info, kept: the message is set after the row's frame is gone (the stack one was read later: crash)
         const CpuContext keep = *ctx;
