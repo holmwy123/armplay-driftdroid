@@ -494,7 +494,7 @@ bool ClassRacersOn() {
 }
 struct ClassRow { uint32_t page = 0, row = 0, text = 0, option = ~0u, info = 0; };
 // nw4r::lyt::Pane: children list at +0x10 (count, then the node at +0x14), a child's link at +0x4, translate +0x2C, size +0x4C,
-// flags +0xBB (bit 0 visible), name +0xBC. A LayoutUIControl's Layout at +0xA8, its root pane at +0xB8.
+// flags +0xBB (bit 0 visible), name +0xBC. A LayoutUIControl's Layout at +0xA8, its root pane at +0xBC.
 std::string PaneName(uint32_t pane) {
     std::string n;
     for (uint32_t i = 0; i < 16; ++i) { const char c = char(Memory::Read8(pane + 0xBC + i)); if (!c) break; n += c; }
@@ -508,7 +508,7 @@ template <typename F> void ForEachPane(uint32_t pane, int depth, F&& f) {
     for (int guard = 0; n != end && Memory::IsObjectRam(n) && guard < 256; ++guard) { ForEachPane(n - 4, depth + 1, f); n = Memory::Read32(n); }
 }
 void LogPanes(const char* what, uint32_t control) {
-    const uint32_t root = Memory::Read32(control + 0xB8);
+    const uint32_t root = Memory::Read32(control + 0xA8 + 0x14);   // (Layout::GetPaneByName reads the root there)
     ForEachPane(root, 0, [&](uint32_t pane, int depth) {
         float t[3], sz[2];
         for (int i = 0; i < 3; ++i) { const uint32_t v = Memory::Read32(pane + 0x2C + i * 4); std::memcpy(&t[i], &v, 4); }
