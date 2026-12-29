@@ -229,6 +229,7 @@ void ApplyArmPlayTricks(PADStatus* statuses) {
 // ARMPLAY_TEST_AUTOPILOT=<number> replaces player 1's controller: in the menus A is tapped every half second (the first choice of
 // every menu: a license, Single Player, Grand Prix, a cup, the next race), in a race A is held and the stick weaves (its pattern
 // from the number, so each copy drives differently), with an item now and then
+extern "C" uint32_t ArmPlayClassRowFrames();  // vs_racers_option.cpp (test)
 static void ArmPlayTestAutopilot(PADStatus* statuses)
 {
     static const int seed = [] { const char* v = std::getenv("ARMPLAY_TEST_AUTOPILOT"); return v ? std::atoi(v) : -1; }();
@@ -322,8 +323,27 @@ static void ArmPlayTestAutopilot(PADStatus* statuses)
         p.stickX = static_cast<s8>(std::clamp(x * 110.0, -110.0, 110.0));
         if ((tick + static_cast<uint32_t>(seed) * 97u) % 400u < 8u) p.button |= PAD_TRIGGER_L;          // (an item)
         if (tick % 600u == 7u) ArmLink::Note("autopilot gives: buttons %04x stick %d (steering %s, me %d)", p.button, p.stickX, steered ? "on the route" : "weaving", ArmLink::Me());
-    } else if (tick % 30u < 4u) {
-        p.button = PAD_BUTTON_A;
+    } else {
+        // (test, armplayBigRacesClassRacers: ARMPLAY_TEST_AUTOPILOT_CLASS=1) on the class page's Racers row: 4 s still, down 3 times,
+        // right 3 times, up once (2 s apart), then on with A as before
+        static const bool classTest = [] { const char* v = std::getenv("ARMPLAY_TEST_AUTOPILOT_CLASS"); return v && v[0] == '1'; }();
+        static uint32_t classSeen = 0, classAt = 0;
+        const uint32_t frames = ArmPlayClassRowFrames();
+        if (classTest && frames != classSeen) {
+            if (classAt == 0) { classAt = tick; std::fprintf(stderr, "[armplay] autopilot: class page with the Racers row\n"); }
+            classSeen = frames;
+            const uint32_t t = tick - classAt;
+            if (t < 1500u) {
+                const bool press = t >= 240u && (t - 240u) % 120u < 6u;
+                const uint32_t step = t >= 240u ? (t - 240u) / 120u : 99u;
+                if (press && step < 3u) p.button = PAD_BUTTON_DOWN;
+                else if (press && step < 6u) p.button = PAD_BUTTON_RIGHT;
+                else if (press && step == 6u) p.button = PAD_BUTTON_UP;          // (back to a class button: A on the row does nothing)
+                if (press && (t - 240u) % 120u == 0u && step < 7u) std::fprintf(stderr, "[armplay] autopilot: class page %s\n", step < 3u ? "down" : step < 6u ? "right" : "up");
+                return;
+            }
+        }
+        if (tick % 30u < 4u) p.button = PAD_BUTTON_A;
     }
 }
 

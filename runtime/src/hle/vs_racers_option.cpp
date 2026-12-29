@@ -28,6 +28,7 @@
 #include "runtime_log.h"
 
 #include <array>
+#include <atomic>
 #include <cstdlib>
 #include <cstdint>
 #include <string>
@@ -510,10 +511,14 @@ extern "C" void GpClassSelect_CreateControl_8083f7b0(CpuContext* ctx) {
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8083F7B0, GpClassSelect_CreateControl_8083f7b0, "GpClassSelect_CreateControl_8083f7b0");
 
+// (test) the class page with its row is on screen: for the autopilot (pad.cpp ARMPLAY_TEST_AUTOPILOT_CLASS)
+std::atomic<uint32_t> g_classRowFrames{0};
+extern "C" uint32_t ArmPlayClassRowFrames() { return g_classRowFrames.load(std::memory_order_relaxed); }
 extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
     const uint32_t page = ctx->gpr[3];
     MKW_GUEST_NEXT(8083F914)(ctx);
     if (gClassRow.page != page || gClassRow.row == 0) return;
+    g_classRowFrames.fetch_add(1, std::memory_order_relaxed);
     const uint32_t option = Memory::Read32(gClassRow.row + kUpDownOption);
     if (option == gClassRow.option) return;
     const bool first = gClassRow.option == ~0u;
