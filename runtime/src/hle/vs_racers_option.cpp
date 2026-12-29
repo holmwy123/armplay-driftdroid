@@ -564,7 +564,7 @@ extern "C" void GpClassSelect_CreateControl_8083f7b0(CpuContext* ctx) {
             if (share < 1.0f) ForEachPane(root, 0, [&](uint32_t pane, int depth) {
                 if (depth != 3) return;   // RootPane > pause_w_fade_n > pause_w_null > the bar's panes
                 const float x = rf(pane + 0x2C), w = rf(pane + 0x4C);
-                if (!(w > 0)) return;
+                if (!(w >= refW * 0.4f)) return;   // the bar's layers only (800 and 400 wide), not the label's text panes (120)
                 const float left = x - w / 2, nw = w * share;
                 wf(pane + 0x4C, nw);
                 wf(pane + 0x2C, left + nw / 2);
