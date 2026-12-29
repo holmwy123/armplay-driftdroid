@@ -28,6 +28,7 @@
 #include "runtime_log.h"
 
 #include <array>
+#include <cstring>
 #include <cstdio>
 #include <atomic>
 #include <cstdlib>
@@ -492,6 +493,30 @@ bool ClassRacersOn() {
     return on;
 }
 struct ClassRow { uint32_t page = 0, row = 0, text = 0, option = ~0u, info = 0; };
+// nw4r::lyt::Pane: children list at +0x10 (count, then the node at +0x14), a child's link at +0x4, translate +0x2C, size +0x4C,
+// flags +0xBB (bit 0 visible), name +0xBC. A LayoutUIControl's Layout at +0xA8, its root pane at +0xB8.
+std::string PaneName(uint32_t pane) {
+    std::string n;
+    for (uint32_t i = 0; i < 16; ++i) { const char c = char(Memory::Read8(pane + 0xBC + i)); if (!c) break; n += c; }
+    return n;
+}
+template <typename F> void ForEachPane(uint32_t pane, int depth, F&& f) {
+    if (!Memory::IsObjectRam(pane) || depth > 12) return;
+    f(pane, depth);
+    const uint32_t end = pane + 0x14;
+    uint32_t n = Memory::Read32(end);
+    for (int guard = 0; n != end && Memory::IsObjectRam(n) && guard < 256; ++guard) { ForEachPane(n - 4, depth + 1, f); n = Memory::Read32(n); }
+}
+void LogPanes(const char* what, uint32_t control) {
+    const uint32_t root = Memory::Read32(control + 0xB8);
+    ForEachPane(root, 0, [&](uint32_t pane, int depth) {
+        float t[3], sz[2];
+        for (int i = 0; i < 3; ++i) { const uint32_t v = Memory::Read32(pane + 0x2C + i * 4); std::memcpy(&t[i], &v, 4); }
+        for (int i = 0; i < 2; ++i) { const uint32_t v = Memory::Read32(pane + 0x4C + i * 4); std::memcpy(&sz[i], &v, 4); }
+        RT_LOGF("vs-racers", "%s pane %*s%s at %.0f,%.0f size %.0fx%.0f visible %d\n", what, depth * 2, "", PaneName(pane).c_str(), t[0], t[1],
+                sz[0], sz[1], int(Memory::Read8(pane + 0xBB) & 1));
+    });
+}
 ClassRow gClassRow;   // game thread only
 
 extern "C" void GpClassSelect_Ctor_80626950(CpuContext* ctx) {
@@ -519,6 +544,10 @@ extern "C" void GpClassSelect_CreateControl_8083f7b0(CpuContext* ctx) {
             for (uint32_t i = 0; children != 0 && i < n && i < 8; ++i) child = child || Memory::Read32(children + i * 4) == gClassRow.text;
             if (!child) ShiftTree(gClassRow.text, ClassLayoutNow().row);
             RT_LOGF("vs-racers", "class row: value text %s\n", child ? "a child of the row" : "moved with the row");
+            LogPanes("row", row);
+            for (uint32_t i = 0; children != 0 && i < n && i < 8; ++i) {
+                char what[16]; std::snprintf(what, sizeof(what), "child%u", i); LogPanes(what, Memory::Read32(children + i * 4));
+            }
         }
         // the label's Text::Info, kept: the message is set after the row's frame is gone (the stack one was read later: crash)
         const CpuContext keep = *ctx;
