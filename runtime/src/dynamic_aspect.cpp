@@ -1466,6 +1466,7 @@ static bool ArmPlayOffFrameNow() {
 uint32_t g_armplayWatchPanes[160];
 const char* g_armplayWatchWhat[160];
 int g_armplayWatchCount = 0;
+int g_armplayWatchDraws[160];
 static void ArmPlayLoadPaneMtx(CpuContext* ctx, bool textBox) {
     const uint32_t pane = ctx->gpr[3];
     const uint32_t drawInfo = ctx->gpr[4];
@@ -1495,6 +1496,7 @@ static void ArmPlayLoadPaneMtx(CpuContext* ctx, bool textBox) {
     if (g_armplayWatchCount > 0) {
         for (int i = 0; i < g_armplayWatchCount && i < 160; ++i) {
             if (g_armplayWatchPanes[i] != pane) continue;
+            if (++g_armplayWatchDraws[i] != 150) break;          // (once settled: the page's slide-in is over by then)
             g_armplayWatchPanes[i] = 0;
             char nm[17] = {0};
             for (int j = 0; j < 16; ++j) nm[j] = static_cast<char>(Memory::Read8(pane + 0xBCu + j));

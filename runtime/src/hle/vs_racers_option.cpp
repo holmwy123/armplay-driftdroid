@@ -516,6 +516,7 @@ struct HeldPlace { uint32_t control; float x, y; };
 extern uint32_t g_armplayWatchPanes[160];
 extern const char* g_armplayWatchWhat[160];
 extern int g_armplayWatchCount;
+extern int g_armplayWatchDraws[160];
 std::vector<HeldPlace> gClassPlaces;
 void HoldPlace(uint32_t c) { if (c != 0) gClassPlaces.push_back({c, Memory::ReadFloat32(c + 4), Memory::ReadFloat32(c + 8)}); }
 // a control's place: 4 records of 0x18 (x at +0, y at +4): 0 and 1 where the layout put it, 2 the slide-in's offset, 3 the sum (PC log)
@@ -695,7 +696,7 @@ extern "C" void GpClassSelect_CreateControl_8083f7b0(CpuContext* ctx) {
             std::function<void(uint32_t, const char*, int)> watch = [&](uint32_t c, const char* what, int depth) {
                 if (c == 0 || depth > 2) return;
                 ForEachPane(Memory::Read32(c + 0xA8 + 0x14), 0, [&](uint32_t pane, int) {
-                    if (g_armplayWatchCount < 160) { g_armplayWatchWhat[g_armplayWatchCount] = what; g_armplayWatchPanes[g_armplayWatchCount++] = pane; }
+                    if (g_armplayWatchCount < 160) { g_armplayWatchWhat[g_armplayWatchCount] = what; g_armplayWatchDraws[g_armplayWatchCount] = 0; g_armplayWatchPanes[g_armplayWatchCount++] = pane; }
                 });
                 const uint32_t ch = Memory::Read32(c + 0x68), n = Memory::Read32(c + 0x78);
                 static const char* names[] = {"child0", "child1", "child2", "child3"};
