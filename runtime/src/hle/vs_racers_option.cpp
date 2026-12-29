@@ -461,7 +461,7 @@ constexpr uint32_t kUpDownOption = 0x204;
 struct ClassLayout { float button[3]; float row; };
 const ClassLayout& ClassLayoutNow() {
     static const ClassLayout l = [] {
-        ClassLayout v{{22.0f, 38.0f, 53.0f}, -26.0f};
+        ClassLayout v{{7.0f, 16.0f, 24.0f}, -16.0f};
         if (const char* e = std::getenv("ARMPLAY_CLASS_LAYOUT")) std::sscanf(e, "%f,%f,%f,%f", &v.button[0], &v.button[1], &v.button[2], &v.row);
         return v;
     }();
@@ -512,6 +512,13 @@ extern "C" void GpClassSelect_CreateControl_8083f7b0(CpuContext* ctx) {
     if (row != 0) {
         gClassRow.page = page; gClassRow.row = row;
         gClassRow.text = Memory::Read32(row + 0x214) - kTextInner;
+        {   // the value's text control moves with the row unless it is one of the row's children (ShiftTree moved those)
+            bool child = false;
+            const uint32_t children = Memory::Read32(row + 0x68), n = Memory::Read32(row + 0x78);
+            for (uint32_t i = 0; children != 0 && i < n && i < 8; ++i) child = child || Memory::Read32(children + i * 4) == gClassRow.text;
+            if (!child) ShiftTree(gClassRow.text, ClassLayoutNow().row);
+            RT_LOGF("vs-racers", "class row: value text %s\n", child ? "a child of the row" : "moved with the row");
+        }
         // the label's Text::Info, kept: the message is set after the row's frame is gone (the stack one was read later: crash)
         const CpuContext keep = *ctx;
         ctx->gpr[3] = 0x200; gClassRow.info = Call(ctx, kOperatorNew);
