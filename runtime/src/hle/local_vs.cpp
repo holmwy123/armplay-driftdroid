@@ -393,16 +393,26 @@ int MaxOnlineRacers() { return std::min(MaxRacers(), 0xFF); }
 int DesiredCount() { return std::min(local_vs_detail::desiredCount.load(), MaxRacers()); }
 // What the setting may hold: past MaxRacers it applies from the next start.
 static int MaxSetting() { return RuntimeProduct::IsRetroRewind() ? MaxRacers() : int(PlayerSlots::kMaxPlayers); }
+static int RacerLimitEarly();
 void SetDesiredCount(int count) {
-    count = std::clamp(count, 1, MaxSetting());
+    count = std::clamp(count, 1, RacerLimitEarly());
     local_vs_detail::desiredCount = count;
     if (DesiredCount() > 0xFF) WideBytes::Enable(true);
     RuntimeConfigFile::WriteSetting("local_vs", "players", std::to_string(count));
 }
+// (armplayBigRacesRacerLimit, 2026-12-28) on a phone the setting stops at 1000 (user: 100, then 500 and 1000 for whoever wants to try;
+// 1000 is about 1 fps even on a fast phone). Past 255 the game needs a new start (MaxRacers): those steps say so where shown
+#if defined(__ANDROID__)
+constexpr int kRacerLimit = 1000;
+#else
+constexpr int kRacerLimit = int(PlayerSlots::kMaxPlayers);
+#endif
+int RacerLimit() { return std::min(MaxSetting(), kRacerLimit); }
+static int RacerLimitEarly() { return RacerLimit(); }
 static std::vector<int> RacerSteps() {
-    static constexpr int kSteps[] = {12, 16, 20, 24, 30, 36, 50, 75, 100, 150, 200, 255};
+    static constexpr int kSteps[] = {12, 16, 20, 24, 30, 36, 50, 75, 100, 150, 200, 255, 500, 1000};
     std::vector<int> v;
-    const int max = MaxRacers();
+    const int max = RacerLimit();
     for (int n : kSteps) if (n <= max) v.push_back(n);
     if (v.empty()) v.push_back(max);
     const int now = std::clamp(local_vs_detail::desiredCount.load(), 1, max);
@@ -445,7 +455,7 @@ void RefreshDesiredCountFromFile() {
         try { found = std::stoi(line.substr(eq + 1)); } catch (...) { found = -1; }
     }
     if (found < 1) return;
-    found = std::clamp(found, 1, MaxSetting());
+    found = std::clamp(found, 1, RacerLimit());
     if (found != local_vs_detail::desiredCount.load()) {
         local_vs_detail::desiredCount = found;
         if (DesiredCount() > 0xFF) WideBytes::Enable(true);

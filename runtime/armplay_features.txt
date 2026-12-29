@@ -273,3 +273,4 @@ armplayBigRacesPersistentArrays
 armplayBigRacesRacerSteps
 armplayBigRacesRacersFromFile
 armplayBigRacesRacersTab
+armplayBigRacesRacerLimit

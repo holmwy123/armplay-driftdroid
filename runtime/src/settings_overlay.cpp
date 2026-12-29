@@ -2185,7 +2185,7 @@ void DrawRacersSettings() {
     labels.clear(); items.clear();
     for (int i = 0; i < n; ++i) {
         const int v = LocalVs::RacerStepValue(i);
-        labels.push_back(std::to_string(v) + (v == 12 ? " (the usual)" : v > 100 ? " (very heavy on a phone)" : ""));
+        labels.push_back(std::to_string(v) + (v == 12 ? " (the usual)" : v > LocalVs::MaxRacers() ? " (restart the game first)" : v > 100 ? " (very heavy on a phone)" : ""));
     }
     for (const auto& l : labels) items.push_back(l.c_str());
     int index = LocalVs::RacerStepIndex(LocalVs::DesiredCount());

@@ -57,6 +57,7 @@ void SetDesiredCount(int count);
 // (armplayBigRacesRacerSteps, 2026-12-28) the counts the in-game Racers rows step through: 12, 16, 20, 24, 30, 36, 50, 75, 100, 150, 200,
 // 255 up to MaxRacers (and the setting's own count where it is none of them); one at a time from 100 down to 20 was a nightmare (user)
 int RacerStepCount();
+int RacerLimit();   // (armplayBigRacesRacerLimit) the most the setting takes: 1000 on a phone
 int RacerStepValue(int option);
 int RacerStepIndex(int count);
 // (armplayBigRacesRacersFromFile) [local_vs] players read again from Config.toml when it changed since (the app's picker writes it
