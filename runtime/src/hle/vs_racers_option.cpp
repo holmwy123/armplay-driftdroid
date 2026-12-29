@@ -547,7 +547,7 @@ extern "C" void GpClassSelect_CreateControl_8083f7b0(CpuContext* ctx) {
             // the row's bar (shadow, black_base_00, fuchi_pattern, color_down_00, color_down: 800 wide, for the VS page's full-width
             // rows) ran off the right side here (user): every pane under pause_w_null is cut to end at the right arrow, its left
             // edge kept. ARMPLAY_CLASS_BAR_END (units right of pause_w_null) changes where (tests)
-            static const float barEnd = [] { const char* v = std::getenv("ARMPLAY_CLASS_BAR_END"); return v ? float(std::atof(v)) : 616.0f; }();   // (514 stopped short of the right arrow)
+            static const float barEnd = [] { const char* v = std::getenv("ARMPLAY_CLASS_BAR_END"); return v ? float(std::atof(v)) : 505.0f; }();   // (616 still ran off the right side; 505 tested clean on the PC)
             const uint32_t root = Memory::Read32(row + 0xA8 + 0x14);
             ForEachPane(root, 0, [&](uint32_t pane, int depth) {
                 if (depth != 3) return;   // RootPane > pause_w_fade_n > pause_w_null > the bar's panes
