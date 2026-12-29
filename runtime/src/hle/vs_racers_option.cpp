@@ -594,12 +594,15 @@ extern "C" void GpClassSelect_CreateControl_8083f7b0(CpuContext* ctx) {
                 auto rf = [](uint32_t a) { const uint32_t v = Memory::Read32(a); float f; std::memcpy(&f, &v, 4); return f; };
                 auto wf = [](uint32_t a, float f) { uint32_t v; std::memcpy(&v, &f, 4); Memory::Write32(a, v); };
                 const float x = rf(pane + 0x2C), w = rf(pane + 0x4C);
-                const float left = x - w / 2, right = x + w / 2;
+                const uint8_t base = Memory::Read8(pane + 0xBA);
+                const float h = (base % 3) * 0.5f;          // (its base position, as the bar's: left, centre, right)
+                const float left = x - w * h, right = left + w;
                 if (!(right > valueEnd) || !(w > 0)) return;
                 const float nw = std::max(0.0f, valueEnd - left);
                 wf(pane + 0x4C, nw);
-                wf(pane + 0x2C, left + nw / 2);
-                RT_LOGF("vs-racers", "class row value: %s cut to %.0f wide\n", PaneName(pane).c_str(), nw);
+                wf(pane + 0x2C, left + nw * h);
+                RT_LOGF("vs-racers", "class row value: %s at %.0f, %.0f wide (base %u) cut to %.0f, corners %08X %08X %08X %08X\n", PaneName(pane).c_str(), x, w,
+                        unsigned(base), nw, Memory::Read32(pane + 0xD8), Memory::Read32(pane + 0xDC), Memory::Read32(pane + 0xE0), Memory::Read32(pane + 0xE4));
             });
         }
         // the label's Text::Info, kept: the message is set after the row's frame is gone (the stack one was read later: crash)
