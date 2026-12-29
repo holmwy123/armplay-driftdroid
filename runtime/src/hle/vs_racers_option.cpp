@@ -578,6 +578,13 @@ extern "C" void GpClassSelect_CreateControl_8083f7b0(CpuContext* ctx) {
                 wf(pane + 0x4C, nw);
                 wf(pane + 0x2C, left + nw * h);
                 RT_LOGF("vs-racers", "class row: %s %.0f wide (base %u) cut to %.0f\n", PaneName(pane).c_str(), w, unsigned(base), nw);
+                // (user: the right end should look like the left) the VS rows' bar fades out to the right (its picture panes' corner
+                // colours: top-left, top-right, bottom-left, bottom-right at +0xD8 in nw4r's Picture), so cut short its right end was a
+                // see-through fade where the left is solid: the right corners take the left ones' colours. ARMPLAY_CLASS_SOLID=0: as before
+                static const bool solid = [] { const char* v = std::getenv("ARMPLAY_CLASS_SOLID"); return !v || v[0] != '0'; }();
+                const uint32_t c0 = Memory::Read32(pane + 0xD8), c1 = Memory::Read32(pane + 0xDC), c2 = Memory::Read32(pane + 0xE0), c3 = Memory::Read32(pane + 0xE4);
+                RT_LOGF("vs-racers", "class row: %s corners %08X %08X %08X %08X\n", PaneName(pane).c_str(), c0, c1, c2, c3);
+                if (solid && PaneName(pane).rfind("text", 0) != 0) { Memory::Write32(pane + 0xDC, c0); Memory::Write32(pane + 0xE4, c2); }
             });
             // the value box's own shading (fukashi_00, 400 wide round the box) also ran off to the right: the same cut, in the value
             // control's units (ARMPLAY_CLASS_VALUE_END, right of its centre)
