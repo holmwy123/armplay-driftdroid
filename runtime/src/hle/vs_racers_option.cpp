@@ -107,7 +107,11 @@ void RememberRow(uint32_t page, uint32_t row, uint32_t text) {
 }
 bool IsRow(uint32_t page, uint32_t control) { const RacersRow* r = RowOf(page); return r && control == r->row; }
 // The handler gets the value's inner TextControl (text +0x17C), so match the whole object.
-bool IsRowText(uint32_t page, uint32_t control) { const RacersRow* r = RowOf(page); return r && control - r->text < kTextSize; }
+uint32_t gClassRowText = 0;   // (armplayBigRacesClassRacers) the class page row's value text: the VS handler it borrows sets it here
+bool IsRowText(uint32_t page, uint32_t control) {
+    if (gClassRowText != 0 && control - gClassRowText < kTextSize) return true;
+    const RacersRow* r = RowOf(page); return r && control - r->text < kTextSize;
+}
 
 void WriteLabel() {
     for (uint32_t i = 0; i < sizeof kLabel; ++i) Memory::Write16(kLabelText + i * 2, uint8_t(kLabel[i]));
@@ -217,8 +221,10 @@ void SetRowValue(CpuContext* ctx, uint32_t textControl, uint32_t option, uint32_
 
 } // namespace
 
+uint32_t gVsPage = 0;   // (armplayBigRacesClassRacers) the VS rules page last built: its text handler shows the class row's value too
 extern "C" void VsSettings_Ctor_806284c8(CpuContext* ctx) {
     const uint32_t page = ctx->gpr[3];
+    gVsPage = page;
     MKW_GUEST_NEXT(806284C8)(ctx);
     Memory::Write32(page + kVsControlCount, kVsPage.rowId + 1);
     ForgetPage(page);
@@ -511,6 +517,7 @@ extern "C" void GpClassSelect_CreateControl_8083f7b0(CpuContext* ctx) {
     gClassRow = {};
     if (row != 0) {
         gClassRow.page = page; gClassRow.row = row;
+        gClassRowText = Memory::Read32(row + 0x214) - kTextInner;
         gClassRow.text = Memory::Read32(row + 0x214) - kTextInner;
         {   // the value's text control moves with the row unless it is one of the row's children (ShiftTree moved those)
             bool child = false;
@@ -542,6 +549,22 @@ extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
     const bool first = gClassRow.option == ~0u;
     gClassRow.option = option;
     if (!first) LocalVs::SetDesiredCount(LocalVs::RacerStepValue(int(option)));
+    // the value shows through a text handler only: the VS rules page's (built with the section), which the IsRowText check sends
+    // to SetRowValue for this text too; then the row's own change sets the text from now on
+    if (Memory::Read32(gClassRow.text + kTextHandlerField) == 0 && gVsPage != 0) {
+        const uint32_t handler = Memory::Read32(gVsPage + kVsPage.textHandler);
+        if (handler != 0) { Memory::Write32(gClassRow.text + kTextHandlerField, handler); RT_LOGF("vs-racers", "class row: VS text handler %08X\n", handler); }
+    }
+    if (Memory::Read32(gClassRow.text + kTextHandlerField) != 0) {
+        // as the row does on a change: its text's option call (vtable +0x14), which calls the handler with the right control
+        const uint32_t iface = gClassRow.text + kTextInner;
+        const CpuContext keep = *ctx;
+        ctx->gpr[1] = keep.gpr[1] - 0x40; Memory::Write32(ctx->gpr[1], keep.gpr[1]);
+        ctx->gpr[3] = iface; ctx->gpr[4] = option;
+        Call(ctx, Memory::Read32(Memory::Read32(iface) + 0x14));
+        *ctx = keep;
+        return;
+    }
     static const bool label = [] { const char* v = std::getenv("ARMPLAY_CLASS_RACERS_LABEL"); return !v || v[0] != '0'; }();
     RT_LOGF("vs-racers", "class row option %u (label %d)\n", option, int(label));
     // the label itself (text +0x174 is its interface for the UpDown, not a LayoutUIControl: SetMessage there crashed)
