@@ -215,7 +215,11 @@ void SetRowValue(CpuContext* ctx, uint32_t textControl, uint32_t option, uint32_
     const int racers = LocalVs::RacerStepValue(int(option));  // (armplayBigRacesRacerSteps)
     Memory::Write32(info, uint32_t(racers));
     // The race count's value message reads "Races: N"; this row says "Racers: N" (a runtime label).
-    const uint32_t value = CustomMessages::LabelBmg(kRacersValueSlot, "Racers: " + std::to_string(racers), kValueBmg);
+    // (the class page's row: just the number. Its label already says Racers, and unselected the box showed "Racers: 10" for 100,
+    // its last digit cut off, PC)
+    const bool classRow = textControl == gClassRowText;
+    const uint32_t value = CustomMessages::LabelBmg(classRow ? 31u : kRacersValueSlot,
+                                                    (classRow ? std::string() : std::string("Racers: ")) + std::to_string(racers), kValueBmg);
     ctx->gpr[1] = sp; ctx->gpr[3] = textControl; ctx->gpr[4] = value ? value : kValueBmg; ctx->gpr[5] = info;
     Call(ctx, kSetMessage);
     *ctx = entry;
@@ -548,7 +552,7 @@ extern "C" void GpClassSelect_CreateControl_8083f7b0(CpuContext* ctx) {
             // the row's bar (shadow, black_base_00, fuchi_pattern, color_down_00, color_down: 800 wide, for the VS page's full-width
             // rows) ran off the right side here (user): every pane under pause_w_null is cut to end at the right arrow, its left
             // edge kept. ARMPLAY_CLASS_BAR_END (units right of pause_w_null) changes where (tests)
-            static const float barEnd = [] { const char* v = std::getenv("ARMPLAY_CLASS_BAR_END"); return v ? float(std::atof(v)) : 580.0f; }();   // (616 ran off the right side, 505 stopped before the arrows; 580 ends just past the right arrow, PC)
+            static const float barEnd = [] { const char* v = std::getenv("ARMPLAY_CLASS_BAR_END"); return v ? float(std::atof(v)) : 620.0f; }();   // (with the share cut: as far from the right side of the screen as the left end is from the left, user)
             // the panes have different scales (their left edges meet on screen, their right ends did not: a ragged right end, user),
             // so each keeps the same share of its width: the share that ends the widest one (shadow, the reference) at barEnd
             const uint32_t root = Memory::Read32(row + 0xA8 + 0x14);
