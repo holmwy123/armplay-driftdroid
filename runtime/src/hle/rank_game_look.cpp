@@ -497,7 +497,34 @@ bool LoadLocked() {
             if (ty >= 0 && ty < twelve.h && bright(one, x, y) && bright(twelve, tx, ty)) twelve.at(tx, ty)[3] = 0;
         }
         std::vector<Image> cut = Pieces(twelve, true);
-        if (cut.size() == 3) { g_glyph['2'] = cut[0]; two12 = true; }
+        if (cut.size() == 3) {
+            // the 1 is drawn over the 2's left side in 12th: that side comes from 2nd's 2 (the same shape at the same size, whole on its
+            // left; its lower right corner was under the "n"), found where its face matches best, warmed to the 12th's colours so the
+            // tint treats it the same (the silver's white rim would stay white)
+            Image two = cut[0];
+            const Image& silver = pieces[2][0];
+            int sBest = INT32_MIN, sx = 0, sy = 0;
+            for (int dy = -6; dy <= 6; ++dy) for (int dx = -20; dx <= 20; ++dx) {
+                int score = 0;
+                for (int y = 0; y < silver.h; ++y) for (int x = 0; x < silver.w; ++x) {
+                    const int tx = x + dx, ty = y + dy;
+                    if (!bright(silver, x, y) || tx < 0 || ty < 0 || tx >= two.w || ty >= two.h) continue;
+                    score += bright(two, tx, ty) ? 1 : -1;
+                }
+                if (score > sBest) { sBest = score; sx = dx; sy = dy; }
+            }
+            const int seam = two.w * 46 / 100;
+            for (int y = 0; y < two.h; ++y) for (int x = 0; x < seam; ++x) {
+                uint8_t* o = two.at(x, y);
+                const int fx = x - sx, fy = y - sy;
+                if (fx < 0 || fy < 0 || fx >= silver.w || fy >= silver.h) { o[0] = o[1] = o[2] = o[3] = 0; continue; }
+                const uint8_t* p = silver.at(fx, fy);
+                o[0] = p[0]; o[1] = uint8_t(p[1] * 0.85f); o[2] = uint8_t(p[2] * 0.45f); o[3] = p[3];
+            }
+            RT_LOGF("rank-look", "the 2: 12th's, its left from 2nd's (at %d,%d, match %d)\n", sx, sy, sBest);
+            cut[0] = std::move(two);
+            g_glyph['2'] = cut[0]; two12 = true;
+        }
         RT_LOGF("rank-look", "12th without its 1 (at %d,%d, match %d): %zu pieces\n", bx, by, best, cut.size());
         if (const char* dump = std::getenv("ARMPLAY_RANK_DUMP"); dump && two12) {
             char name[256];
