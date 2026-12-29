@@ -513,6 +513,9 @@ struct ClassRow { uint32_t page = 0, row = 0, text = 0, option = ~0u, info = 0; 
 // The row is placed by its 4:3 record, but on a 16:9 screen (the phone) the game places its controls again later from the 16:9 records
 // (the PC window plays the 4:3 menus, so the two agree there): where each control of the row was put is kept and put back each frame
 struct HeldPlace { uint32_t control; float x, y; };
+extern uint32_t g_armplayWatchPanes[160];
+extern const char* g_armplayWatchWhat[160];
+extern int g_armplayWatchCount;
 std::vector<HeldPlace> gClassPlaces;
 void HoldPlace(uint32_t c) { if (c != 0) gClassPlaces.push_back({c, Memory::ReadFloat32(c + 4), Memory::ReadFloat32(c + 8)}); }
 // a control's place: 4 records of 0x18 (x at +0, y at +4): 0 and 1 where the layout put it, 2 the slide-in's offset, 3 the sum (PC log)
@@ -687,29 +690,19 @@ extern "C" void GpClassSelect_CreateControl_8083f7b0(CpuContext* ctx) {
                 });
             }
         }
-        {   // (user 2026-12-29, phone screenshot: on the 16:9 menus every left-right place of the row came out about 1.37 times as far
-            // from the middle as on the PC's 4:3 menus, the sizes the same: the box at +89 units against +67, the arrows at -66 and +244
-            // against -49 and +183, the bar's left end at -316 against -226. 1.37 is 832/608, the 16:9 frame's width over the 4:3 one.
-            // So on the 16:9 menus every place in the row (its controls' and all their panes') is brought in by that much first.
-            // ARMPLAY_CLASS_WIDE_K changes it, 1 turns it off)
-            const uint32_t sm = Memory::Read32(MKW_GADDR(80386000));
-            static const float k = [] { const char* v = std::getenv("ARMPLAY_CLASS_WIDE_K"); return v ? float(std::atof(v)) : 832.0f / 608.0f; }();
-            if (sm != 0 && Memory::Read32(sm + 0x58) == 1 && k > 1.001f) {
-                const float inv = 1.0f / k;
-                int panes = 0, controls = 0;
-                std::function<void(uint32_t, int)> scale = [&](uint32_t c, int depth) {
-                    if (c == 0 || depth > 3) return;
-                    ++controls;
-                    for (uint32_t r = 0; r < 2; ++r) Memory::WriteFloat32(c + 4 + r * 0x18, Memory::ReadFloat32(c + 4 + r * 0x18) * inv);
-                    ForEachPane(Memory::Read32(c + 0xA8 + 0x14), 0, [&](uint32_t pane, int) {
-                        Memory::WriteFloat32(pane + 0x2C, Memory::ReadFloat32(pane + 0x2C) * inv); ++panes;
-                    });
-                    const uint32_t ch = Memory::Read32(c + 0x68), n = Memory::Read32(c + 0x78);
-                    for (uint32_t i = 0; ch != 0 && i < n && i < 8; ++i) scale(Memory::Read32(ch + i * 4), depth + 1);
-                };
-                scale(row, 0);
-                RT_LOGF("vs-racers", "class row: 16:9 menus, %d controls and %d panes brought in by 1/%.3f\n", controls, panes, k);
-            }
+        {   // (diagnostics: where the row's panes are drawn, dynamic_aspect.cpp) every pane of the row and its controls, once each
+            g_armplayWatchCount = 0;
+            std::function<void(uint32_t, const char*, int)> watch = [&](uint32_t c, const char* what, int depth) {
+                if (c == 0 || depth > 2) return;
+                ForEachPane(Memory::Read32(c + 0xA8 + 0x14), 0, [&](uint32_t pane, int) {
+                    if (g_armplayWatchCount < 160) { g_armplayWatchWhat[g_armplayWatchCount] = what; g_armplayWatchPanes[g_armplayWatchCount++] = pane; }
+                });
+                const uint32_t ch = Memory::Read32(c + 0x68), n = Memory::Read32(c + 0x78);
+                static const char* names[] = {"child0", "child1", "child2", "child3"};
+                for (uint32_t i = 0; ch != 0 && i < n && i < 4; ++i) watch(Memory::Read32(ch + i * 4), depth == 0 ? names[i] : "number", depth + 1);
+            };
+            watch(row, "row", 0);
+            RT_LOGF("vs-racers", "class row: watching %d panes' drawing\n", g_armplayWatchCount);
         }
         {   // the places to keep: the row, its children (arrows, value), the value's children (the two numbers)
             gClassPlaces.clear();

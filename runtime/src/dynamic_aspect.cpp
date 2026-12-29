@@ -1463,6 +1463,9 @@ static bool ArmPlayOffFrameNow() {
     const uint32_t first = players >= 0x80000000u ? Memory::Read32(players) : 0;
     return first >= 0x80000000u && (Memory::Read32(first + 0x38u) & 0x2u) != 0;
 }
+uint32_t g_armplayWatchPanes[160];
+const char* g_armplayWatchWhat[160];
+int g_armplayWatchCount = 0;
 static void ArmPlayLoadPaneMtx(CpuContext* ctx, bool textBox) {
     const uint32_t pane = ctx->gpr[3];
     const uint32_t drawInfo = ctx->gpr[4];
@@ -1486,6 +1489,20 @@ static void ArmPlayLoadPaneMtx(CpuContext* ctx, bool textBox) {
         m[0][1] = -m[0][1];
         m[1][1] = -m[1][1];
         m[2][1] = -m[2][1];
+    }
+    // (armplayBigRacesClassRacers diagnostics, 2026-12-29: where the class page's Racers row's panes are really drawn, on the phone's 16:9
+    // menus and the PC's 4:3 ones: each watched pane once, its drawn middle and x scale, its width, and the screen's half width)
+    if (g_armplayWatchCount > 0) {
+        for (int i = 0; i < g_armplayWatchCount && i < 160; ++i) {
+            if (g_armplayWatchPanes[i] != pane) continue;
+            g_armplayWatchPanes[i] = 0;
+            char nm[17] = {0};
+            for (int j = 0; j < 16; ++j) nm[j] = static_cast<char>(Memory::Read8(pane + 0xBCu + j));
+            std::fprintf(stderr, "[class-draw] %s %s x %.1f scale %.3f width %.1f (screen half %.1f, frame half %.1f)\n", g_armplayWatchWhat[i], nm, m[0][3], m[0][0],
+                         Memory::ReadFloat32(pane + 0x4Cu), g_armplayProjScaleX > 1e-6f ? 1.0f / g_armplayProjScaleX : 0.0f,
+                         g_armplayProjScaleX > 1e-6f ? ArmPlayFrameShare() / g_armplayProjScaleX : 0.0f);
+            break;
+        }
     }
     // ArmPlay (TEMP-EDGE2): every piece that shows past the 16:9 frame's sides, whatever the screen, with its root, whether the award
     // screen's flag was set and the projection, into WiiCompiled/armplay_edge2.txt: the award screen's "150cc / 1st-6th" board still
