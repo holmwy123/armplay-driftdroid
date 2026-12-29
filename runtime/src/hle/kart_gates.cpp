@@ -160,8 +160,11 @@ extern "C" void KartGate_SoundOtherKart_8070c8e4(CpuContext* ctx) {
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8070C8E4, KartGate_SoundOtherKart_8070c8e4, "KartGate_SoundOtherKart_8070c8e4");
 
+bool FarCpuSound_ObjectMuted();  // far_cpu_sound.cpp (armplayBigRacesFarBoxSound)
+
 extern "C" void KartGate_SoundObject_808204fc(CpuContext* ctx) {
     KartWorkers::WaitForEarlier();
+    if (FarCpuSound_ObjectMuted()) { ctx->gpr[3] = 0; return; }  // a far CPU's item box: no break sound (nothing reads the result there)
     MKW_GUEST_NEXT(808204FC)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x808204FC, KartGate_SoundObject_808204fc, "KartGate_SoundObject_808204fc");

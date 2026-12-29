@@ -72,3 +72,22 @@ extern "C" void FarCpuSound_KartActorUpdate_807076d0(CpuContext* ctx) {
     MKW_GUEST_NEXT(807076D0)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x807076D0, FarCpuSound_KartActorUpdate_807076d0, "FarCpuSound_KartActorUpdate_807076d0");
+
+// (armplayBigRacesFarBoxSound, 2026-12-28) a far CPU racer breaking an item box breaks it silently: the box's break sound
+// (Object::StartSoundLimited, sound 0xF4, from Objects::Itembox::OnCollision) was heard for all 99 CPUs, as loud as the
+// player's own (user 2026-12-28). The same 12 nearest as above keep theirs; humans always do. local_vs.cpp's item box
+// wrapper sets the flag around the collision, kart_gates.cpp's object sound wrapper reads it (karts may run on several
+// threads, so it is per thread).
+namespace {
+thread_local bool t_muteObjectSound = false;
+}
+bool FarCpuSound_FarKart(uint32_t link) {
+    if (!On() || !Memory::IsObjectRam(link)) return false;
+    const uint32_t accessor = Memory::Read32(link);
+    const uint32_t settings = Memory::IsObjectRam(accessor) ? Memory::Read32(accessor) : 0;
+    if (!Memory::IsObjectRam(settings)) return false;
+    const uint32_t racer = WideBytes::Read(settings + 0x10);
+    return racer < kRacers && !g_soundOn[racer];
+}
+void FarCpuSound_SetObjectMute(bool mute) { t_muteObjectSound = mute; }
+bool FarCpuSound_ObjectMuted() { return t_muteObjectSound; }

@@ -383,6 +383,37 @@ inline thread_local IndirectRawDispatchMemoEntry
     g_indirectRawDispatchMemo[kIndirectDispatchCacheEntries]{};
 #endif
 
+// (ArmPlay big races, armplayBigRacesSharedDispatchMemo, 2026-12-28) Android in this engine (karts on several threads, so no
+// MKW_GUEST_STATE_GLOBAL): the thread_local memos above cost a TLS-descriptor resolver call (the library is dlopen'd) on every
+// bctrl, 3.4% of the game thread at 100 racers. These shared ones need no TLS: an entry is one 64-bit word, stored and loaded
+// whole, so threads sharing a slot can only see a whole entry: 0 (empty), a pointer (even: the record or info, which carries
+// its own address and is compared), or (address << 32) | 1 for "nothing at this address". The records are immutable once
+// lookupPublished_ is set. The sound host thread keeps its own memos as before.
+#if defined(__ANDROID__) && !defined(MKW_GUEST_STATE_GLOBAL)
+#define MKW_SHARED_DISPATCH_MEMO 1
+inline std::atomic<uint64_t> g_sharedResolvedDispatchMemo[kIndirectDispatchCacheEntries]{};
+inline std::atomic<uint64_t> g_sharedRawDispatchMemo[kIndirectDispatchCacheEntries]{};
+template <typename T>
+MKW_PPC_FORCE_INLINE bool MkwSharedMemoProbe(const std::atomic<uint64_t>& slot, uint32_t address, const T*& out) noexcept {
+    const uint64_t v = slot.load(std::memory_order_relaxed);
+    if (v & 1) {
+        if (static_cast<uint32_t>(v >> 32) != address) return false;
+        out = nullptr;
+        return true;
+    }
+    if (v == 0) return false;
+    const T* p = reinterpret_cast<const T*>(static_cast<uintptr_t>(v));
+    if (p->address != address) return false;
+    out = p;
+    return true;
+}
+template <typename T>
+MKW_PPC_FORCE_INLINE void MkwSharedMemoStore(std::atomic<uint64_t>& slot, uint32_t address, const T* p) noexcept {
+    slot.store(p ? static_cast<uint64_t>(reinterpret_cast<uintptr_t>(p)) : ((static_cast<uint64_t>(address) << 32) | 1u),
+               std::memory_order_relaxed);
+}
+#endif
+
 // The sound host thread's own memos (see MkwIsSoundCpu): entries are written field by field, so
 // two threads sharing a table could pair one address with another target.
 inline IndirectResolvedDispatchMemoEntry
@@ -412,6 +443,16 @@ public:
             return FindByAddressPtrSlow(address);
         }
 
+#if defined(MKW_SHARED_DISPATCH_MEMO)
+        if (!MkwIsSoundCpu(cpu)) {
+            auto& slot = g_sharedResolvedDispatchMemo[IndirectDispatchCacheIndex(address)];
+            const TranslatedFunctionInfo* hit;
+            if (MkwSharedMemoProbe(slot, address, hit)) return hit;
+            const auto* info = FindByAddressPtrSlow(address);
+            MkwSharedMemoStore(slot, address, info);
+            return info;
+        }
+#endif
         auto& cached = (MkwIsSoundCpu(cpu) ? g_soundIndirectResolvedDispatchMemo
                                            : g_indirectResolvedDispatchMemo)[
             IndirectDispatchCacheIndex(address)];
@@ -434,6 +475,14 @@ public:
             return nullptr;
         }
 
+#if defined(MKW_SHARED_DISPATCH_MEMO)
+        if (!MkwIsSoundCpu(cpu)) {
+            auto& slot = g_sharedRawDispatchMemo[IndirectDispatchCacheIndex(address)];
+            const RawDispatchRecord* hit;
+            if (MkwSharedMemoProbe(slot, address, hit)) return hit;
+            return FindRawByAddressPtrMissShared(address, slot);
+        }
+#endif
         auto& cached = (MkwIsSoundCpu(cpu) ? g_soundIndirectRawDispatchMemo
                                            : g_indirectRawDispatchMemo)[
             IndirectDispatchCacheIndex(address)];
@@ -463,6 +512,22 @@ private:
         cached = {true, address, record};
         return record;
     }
+
+#if defined(MKW_SHARED_DISPATCH_MEMO)
+    static MKW_PPC_NO_INLINE MKW_PPC_COLD const RawDispatchRecord* FindRawByAddressPtrMissShared(
+        uint32_t address, std::atomic<uint64_t>& slot) {
+        const RawDispatchRecord* record = nullptr;
+        if (const auto* table =
+                g_publishedStaticIndirectDispatchTable.load(std::memory_order_acquire)) {
+            record = FindStaticIndirectDispatchEntry(table, address);
+        }
+        if (record == nullptr) {
+            record = FindRawByAddressPtrSlow(address);
+        }
+        MkwSharedMemoStore(slot, address, record);
+        return record;
+    }
+#endif
 
     static const TranslatedFunctionInfo* FindByAddressPtrSlow(uint32_t address);
     static const RawDispatchRecord* FindRawByAddressPtrSlow(uint32_t address);

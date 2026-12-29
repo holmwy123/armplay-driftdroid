@@ -267,3 +267,5 @@ armplayBigRacesFetchSpan
 armplayTricksOnlyDriving
 armplayFetchSpan
 armplayBigRacesBiggerBuffers
+armplayBigRacesFarBoxSound
+armplayBigRacesSharedDispatchMemo

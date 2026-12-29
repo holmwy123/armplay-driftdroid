@@ -1816,6 +1816,9 @@ extern "C" void LocalVs_Rank_807f4a08(CpuContext* ctx) {
 }
 REGISTER_NATIVE_WRAPPER_AS(0x807F4A08, LocalVs_Rank_807f4a08, "LocalVs_Rank_807f4a08");
 
+bool FarCpuSound_FarKart(uint32_t link);       // far_cpu_sound.cpp (armplayBigRacesFarBoxSound)
+void FarCpuSound_SetObjectMute(bool mute);
+
 // Equivalent to preventing the inactive-state store in Anarion's instant-box
 // patch (PAL 80828EDC). Keep the original collision, roulette and sound behavior.
 // Reference: https://mariokartwii.com/showthread.php?tid=2206 (Unnamed, credits Anarion).
@@ -1828,7 +1831,9 @@ extern "C" void LocalVs_ItemBox_80828cb8(CpuContext* ctx) {
     const bool expanded=rd && local_vs_detail::RaceCount()>12 && (mode<=1 || mode==3) && Memory::Read32(rd+0x20+0xB54)==0;
     const bool instant=expanded && local_vs_detail::instantBoxes.load();
     const uint32_t active=Memory::Read32(self+0xB0);
+    FarCpuSound_SetObjectMute(FarCpuSound_FarKart(ctx->gpr[4]));  // (armplayBigRacesFarBoxSound) r4: the kart's Link, or 0 for an item
     MKW_GUEST_NEXT(80828CB8)(ctx);
+    FarCpuSound_SetObjectMute(false);
     if (instant && active==1) Memory::Write32(self+0xB0,1);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80828CB8, LocalVs_ItemBox_80828cb8, "LocalVs_ItemBox_80828cb8");
