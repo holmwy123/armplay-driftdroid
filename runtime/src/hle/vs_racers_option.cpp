@@ -544,10 +544,23 @@ extern "C" void GpClassSelect_CreateControl_8083f7b0(CpuContext* ctx) {
             for (uint32_t i = 0; children != 0 && i < n && i < 8; ++i) child = child || Memory::Read32(children + i * 4) == gClassRow.text;
             if (!child) ShiftTree(gClassRow.text, ClassLayoutNow().row);
             RT_LOGF("vs-racers", "class row: value text %s\n", child ? "a child of the row" : "moved with the row");
-            LogPanes("row", row);
-            for (uint32_t i = 0; children != 0 && i < n && i < 8; ++i) {
-                char what[16]; std::snprintf(what, sizeof(what), "child%u", i); LogPanes(what, Memory::Read32(children + i * 4));
-            }
+            // the row's bar (shadow, black_base_00, fuchi_pattern, color_down_00, color_down: 800 wide, for the VS page's full-width
+            // rows) ran off the right side here (user): every pane under pause_w_null is cut to end at the right arrow, its left
+            // edge kept. ARMPLAY_CLASS_BAR_END (units right of pause_w_null) changes where (tests)
+            static const float barEnd = [] { const char* v = std::getenv("ARMPLAY_CLASS_BAR_END"); return v ? float(std::atof(v)) : 514.0f; }();
+            const uint32_t root = Memory::Read32(row + 0xA8 + 0x14);
+            ForEachPane(root, 0, [&](uint32_t pane, int depth) {
+                if (depth != 3) return;   // RootPane > pause_w_fade_n > pause_w_null > the bar's panes
+                auto rf = [](uint32_t a) { const uint32_t v = Memory::Read32(a); float f; std::memcpy(&f, &v, 4); return f; };
+                auto wf = [](uint32_t a, float f) { uint32_t v; std::memcpy(&v, &f, 4); Memory::Write32(a, v); };
+                const float x = rf(pane + 0x2C), w = rf(pane + 0x4C);
+                const float left = x - w / 2, right = x + w / 2;
+                if (!(right > barEnd) || !(w > 0)) return;
+                const float nw = std::max(0.0f, barEnd - left);
+                wf(pane + 0x4C, nw);
+                wf(pane + 0x2C, left + nw / 2);
+                RT_LOGF("vs-racers", "class row: %s cut to %.0f wide\n", PaneName(pane).c_str(), nw);
+            });
         }
         // the label's Text::Info, kept: the message is set after the row's frame is gone (the stack one was read later: crash)
         const CpuContext keep = *ctx;
