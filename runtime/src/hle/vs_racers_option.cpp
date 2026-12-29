@@ -605,6 +605,11 @@ extern "C" void GpClassSelect_CreateControl_8083f7b0(CpuContext* ctx) {
                         unsigned(base), nw, Memory::Read32(pane + 0xD8), Memory::Read32(pane + 0xDC), Memory::Read32(pane + 0xE0), Memory::Read32(pane + 0xE4));
             });
         }
+        if (std::getenv("ARMPLAY_CLASS_LOG_PANES")) {   // (test) every pane of the row and its child controls
+            LogPanes("row", row);
+            const uint32_t children = Memory::Read32(row + 0x68), cn = Memory::Read32(row + 0x78);
+            for (uint32_t i = 0; children != 0 && i < cn && i < 8; ++i) LogPanes("row child", Memory::Read32(children + i * 4));
+        }
         // the label's Text::Info, kept: the message is set after the row's frame is gone (the stack one was read later: crash)
         const CpuContext keep = *ctx;
         ctx->gpr[3] = 0x200; gClassRow.info = Call(ctx, kOperatorNew);
