@@ -516,6 +516,27 @@ std::vector<HeldPlace> gClassPlaces;
 void HoldPlace(uint32_t c) { if (c != 0) gClassPlaces.push_back({c, Memory::ReadFloat32(c + 4), Memory::ReadFloat32(c + 8)}); }
 // a control's place: 4 records of 0x18 (x at +0, y at +4); the first is where the layout put it, the others follow it (animations)
 void KeepPlaces() {
+    {   // (for the phone, 2026-12-29: where the row's controls are, now and then: copy 0..3 x of each, and the value's number controls)
+        static uint32_t frames = 0; static int said = 0;
+        if (said < 12 && (frames++ % 90) == 0 && !gClassPlaces.empty()) {
+            ++said;
+            std::string line;
+            char b[96];
+            for (const HeldPlace& h : gClassPlaces) {
+                std::snprintf(b, sizeof b, " [%08X %.0f/%.0f/%.0f/%.0f y%.0f]", h.control, Memory::ReadFloat32(h.control + 4), Memory::ReadFloat32(h.control + 4 + 0x18),
+                              Memory::ReadFloat32(h.control + 4 + 0x30), Memory::ReadFloat32(h.control + 4 + 0x48), Memory::ReadFloat32(h.control + 8));
+                line += b;
+                const uint32_t ch = Memory::Read32(h.control + 0x68), n = Memory::Read32(h.control + 0x78);
+                for (uint32_t i = 0; ch != 0 && i < n && i < 4; ++i) {
+                    const uint32_t c = Memory::Read32(ch + i * 4);
+                    if (c == 0) continue;
+                    std::snprintf(b, sizeof b, " (%08X %.0f/%.0f)", c, Memory::ReadFloat32(c + 4), Memory::ReadFloat32(c + 4 + 0x18));
+                    line += b;
+                }
+            }
+            RT_LOGF("vs-racers", "class row places:%s\n", line.c_str());
+        }
+    }
     for (const HeldPlace& h : gClassPlaces) {
         const float dx = h.x - Memory::ReadFloat32(h.control + 4), dy = h.y - Memory::ReadFloat32(h.control + 8);
         if (std::fabs(dx) < 0.01f && std::fabs(dy) < 0.01f) continue;
