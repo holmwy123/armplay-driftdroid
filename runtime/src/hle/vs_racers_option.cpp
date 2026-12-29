@@ -553,7 +553,7 @@ extern "C" void GpClassSelect_CreateControl_8083f7b0(CpuContext* ctx) {
             // the row's bar (shadow, black_base_00, fuchi_pattern, color_down_00, color_down: 800 wide, for the VS page's full-width
             // rows) ran off the right side here (user): every pane under pause_w_null is cut to end at the right arrow, its left
             // edge kept. ARMPLAY_CLASS_BAR_END (units right of pause_w_null) changes where (tests)
-            static const float barEnd = [] { const char* v = std::getenv("ARMPLAY_CLASS_BAR_END"); return v ? float(std::atof(v)) : 620.0f; }();   // (with the share cut: as far from the right side of the screen as the left end is from the left, user)
+            static const float barEnd = [] { const char* v = std::getenv("ARMPLAY_CLASS_BAR_END"); return v ? float(std::atof(v)) : 600.0f; }();   // (solid to its end: 620 ended 30 px nearer the right side than the left end is from the left; with the share cut: as far from the right side of the screen as the left end is from the left, user)
             // the panes have different scales (their left edges meet on screen, their right ends did not: a ragged right end, user),
             // so each keeps the same share of its width: the share that ends the widest one (shadow, the reference) at barEnd
             const uint32_t root = Memory::Read32(row + 0xA8 + 0x14);
