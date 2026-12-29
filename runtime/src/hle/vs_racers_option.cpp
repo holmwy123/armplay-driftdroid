@@ -633,6 +633,15 @@ extern "C" void GpClassSelect_CreateControl_8083f7b0(CpuContext* ctx) {
                 const float dx = (cx < tx ? tx - apart : tx + apart) - cx;
                 for (uint32_t k = 0; k < 4; ++k) Memory::WriteFloat32(c + 4 + k * 0x18, Memory::ReadFloat32(c + 4 + k * 0x18) + dx);
                 RT_LOGF("vs-racers", "class row: arrow %u at %.0f (value at %.0f) moved %+.0f\n", i, cx, tx, dx);
+                // (user 2026-12-29: the arrow boxes as tall as the number box) the box's frame panes (not the arrow mark itself, chara*,
+                // or its shadow_00) taller by ARMPLAY_CLASS_ARROW_TALL (box 37 px against the number box's 62 on the PC)
+                static const float tall = [] { const char* v = std::getenv("ARMPLAY_CLASS_ARROW_TALL"); return v ? float(std::atof(v)) : 1.68f; }();
+                ForEachPane(Memory::Read32(c + 0xA8 + 0x14), 0, [&](uint32_t pane, int depth) {
+                    if (depth != 3) return;
+                    const std::string name = PaneName(pane);
+                    if (name.rfind("chara", 0) == 0 || name == "shadow_00") return;
+                    Memory::WriteFloat32(pane + 0x50, Memory::ReadFloat32(pane + 0x50) * tall);
+                });
             }
         }
         if (std::getenv("ARMPLAY_CLASS_LOG_PANES")) {   // (test) every pane of the row and its child controls
