@@ -2440,7 +2440,7 @@ static bool handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool bigEndi
     }
     vertRange = gfx::push_verts_aligned(packed.data(), packed.size(), 4);
   } else {
-    vertRange = gfx::push_verts(vertices, totalVtxBytes);
+    vertRange = gfx::push_verts_persistent(vertices, totalVtxBytes);  // (armplayBigRacesPersistentArrays)
   }
   pos += totalVtxBytes;
 
@@ -2453,7 +2453,9 @@ static bool handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool bigEndi
     // index, so index 65535 is usable.
     if (lastDraw != nullptr && prim != GX_LINES && prim != GX_LINESTRIP && prim != GX_POINTS &&
         !lastDraw->expandedPrimitive && lastDraw->instanceCount == 1 &&
-        uint64_t{lastDraw->vtxCount} + vtxCount <= 65536u) LIKELY {
+        uint64_t{lastDraw->vtxCount} + vtxCount <= 65536u &&
+        // (armplayBigRacesPersistentArrays) a kept range and a per-frame one are not back to back: a new draw
+        lastDraw->vertRange.offset + lastDraw->vertRange.size == vertRange.offset) LIKELY {
       const auto& indexTemplate = cached_index_template(prim, vtxCount);
       const auto indices = offset_index_template(indexTemplate, lastDraw->vtxCount);
       const u32 numIndices = indexTemplate.indexCount;
@@ -2519,7 +2521,7 @@ static bool handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount,
     if (array.cachedRange.size > 0) {
       ranges.vaRanges[i - GX_VA_POS] = array.cachedRange;
     } else {
-      const auto range = gfx::push_storage(static_cast<const uint8_t*>(array.data), array.size);
+      const auto range = gfx::push_storage_persistent(static_cast<const uint8_t*>(array.data), array.size);  // (armplayBigRacesPersistentArrays)
       ranges.vaRanges[i - GX_VA_POS] = range;
       array.cachedRange = range;
     }

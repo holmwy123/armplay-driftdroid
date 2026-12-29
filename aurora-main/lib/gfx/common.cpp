@@ -24,6 +24,7 @@
 #include <mutex>
 #include <optional>
 #include <ranges>
+#include <unordered_map>
 
 #include <absl/container/flat_hash_map.h>
 #include <magic_enum.hpp>
@@ -31,6 +32,10 @@
 #include "tracy/Tracy.hpp"
 
 namespace aurora::gfx {
+// (armplayBigRacesPersistentArrays) defined with push_verts_persistent below
+void persist_begin_frames();
+void persist_abort_frames();
+void persist_encode_batch(const wgpu::CommandEncoder& cmd, const wgpu::Buffer& staging);
 static Module Log("aurora::gfx");
 
 using webgpu::g_device;
@@ -836,11 +841,11 @@ void initialize() {
   };
   createBuffer(g_uniformBuffer, wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst, UniformBufferSize,
                "Shared Uniform Buffer");
-  createBuffer(g_vertexBuffer, wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst, VertexBufferSize,
+  createBuffer(g_vertexBuffer, wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst, VertexBufferSize + PersistVertsSize,
                "Shared Vertex Buffer");
   createBuffer(g_indexBuffer, wgpu::BufferUsage::Index | wgpu::BufferUsage::CopyDst, IndexBufferSize,
                "Shared Index Buffer");
-  createBuffer(g_storageBuffer, wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst, StorageBufferSize,
+  createBuffer(g_storageBuffer, wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst, StorageBufferSize + PersistStorageSize,
                "Shared Storage Buffer");
   for (int i = 0; i < g_stagingBuffers.size(); ++i) {
     const auto label = fmt::format("Staging Buffer {}", i);
@@ -1036,6 +1041,8 @@ static bool begin_frame_impl(bool clearEfb) {
   mapBuffer(g_uniforms, UniformBufferSize);
   mapBuffer(g_indices, IndexBufferSize);
   mapBuffer(g_storage, StorageBufferSize);
+  // (armplayBigRacesPersistentArrays) where the kept parts are, and their start-over when one filled last frame
+  persist_begin_frames();
   if constexpr (UseTextureBuffer) {
     mapBuffer(g_textureUpload, TextureUploadSize);
   }
@@ -1075,6 +1082,7 @@ bool begin_frame() { return begin_frame_impl(true); }
 bool resume_frame() { return begin_frame_impl(false); }
 
 void abort_frame() noexcept {
+  persist_abort_frames();   // (armplayBigRacesPersistentArrays) this frame's staged copies never reach the GPU
   efb_ram::cancel();
   efb_ram::abort_async();
   g_verts.release();
@@ -1134,6 +1142,7 @@ static void end_batch_impl(const wgpu::CommandEncoder& cmd, bool advanceFrame) {
   g_stats.lastUniformSize = writeBuffer(g_uniforms, g_uniformBuffer, UniformBufferSize, "Uniform");
   g_stats.lastIndexSize = writeBuffer(g_indices, g_indexBuffer, IndexBufferSize, "Index");
   g_stats.lastStorageSize = writeBuffer(g_storage, g_storageBuffer, StorageBufferSize, "Storage");
+  persist_encode_batch(cmd, g_stagingBuffers[currentStagingBuffer]);   // (armplayBigRacesPersistentArrays)
   if constexpr (UseTextureBuffer) {
     g_stats.lastTextureUploadSize = g_textureUpload.size();
     {
@@ -1547,6 +1556,178 @@ static inline Range map(ByteBuffer& target, size_t length, size_t alignment) {
   return {static_cast<uint32_t>(begin), static_cast<uint32_t>(length + padding)};
 }
 Range push_verts(const uint8_t* data, size_t length) { return push(g_verts, data, length, 0); }
+
+// ---- armplayBigRacesPersistentArrays (see common.hpp) ----
+namespace {
+struct PersistKey {
+  const void* data;
+  size_t size;
+  bool operator==(const PersistKey& o) const noexcept { return data == o.data && size == o.size; }
+};
+struct PersistKeyHash {
+  size_t operator()(const PersistKey& k) const noexcept {
+    return std::hash<const void*>{}(k.data) ^ (std::hash<size_t>{}(k.size) * 0x9E3779B97F4A7C15ull);
+  }
+};
+struct PersistEntry {
+  uint64_t generation = 0;
+  uint32_t offset = 0;
+  uint32_t size = 0;
+  uint32_t changes = 0;   // times the game rewrote it: twice, and it takes the per-frame path from then on
+};
+struct PersistCopy {
+  uint64_t src, dst, size;
+};
+struct PersistCache {
+  uint64_t base = 0;          // the kept part's start in the GPU buffer
+  uint64_t size = 0;
+  uint64_t stagingSection = 0; // this buffer's start in the staging buffer
+  uint64_t cursor = 0;        // next free byte of the kept part
+  bool full = false;
+  // misses staged one after the other, contiguous in the staging buffer and in the kept part: one copy, and the vertex
+  // ranges stay contiguous so consecutive primitives still merge into one draw
+  bool runOpen = false;
+  uint64_t runSrc = 0, runDst = 0, runLen = 0;
+  size_t runStagingEnd = 0;
+  std::vector<PersistCopy> copies;
+  std::unordered_map<PersistKey, PersistEntry, PersistKeyHash> map;
+};
+PersistCache g_persistVerts;
+PersistCache g_persistStorage;
+std::atomic<uint64_t> g_persistHits{0}, g_persistHitBytes{0}, g_persistMisses{0}, g_persistMissBytes{0}, g_persistResets{0};
+
+bool persist_enabled() noexcept {
+  static const bool on = [] {
+    const char* v = std::getenv("AURORA_PERSIST_ARRAYS");
+    return v == nullptr || v[0] != '0';
+  }();
+  return on;
+}
+
+void persist_close_run(PersistCache& c) {
+  if (c.runOpen && c.runLen > 0) {
+    c.copies.push_back({c.runSrc, c.runDst, AURORA_ALIGN(c.runLen, 4)});
+  }
+  c.runOpen = false;
+}
+
+void persist_clear(PersistCache& c) {
+  c.map.clear();
+  c.copies.clear();
+  c.cursor = 0;
+  c.full = false;
+  c.runOpen = false;
+}
+
+// contiguous: vertex streams (ranges back to back, as push_verts gives them); else storage arrays (each aligned on its own)
+Range persist_push(PersistCache& c, ByteBuffer& staging, const uint8_t* data, size_t length, size_t align, bool contiguous) {
+  const auto fallback = [&] { return push(staging, data, length, contiguous ? 0 : align); };
+  if (!persist_enabled() || length < 64 || c.size == 0) {
+    return fallback();
+  }
+  const uint64_t generation = guest_write_generation(data, length);
+  if (generation == kGuestWriteUntracked) {
+    return fallback();
+  }
+  const PersistKey key{data, length};
+  auto it = c.map.find(key);
+  if (it != c.map.end()) {
+    if (it->second.generation == generation) {
+      if (it->second.changes >= 2) return fallback();
+      g_persistHits.fetch_add(1, std::memory_order_relaxed);
+      g_persistHitBytes.fetch_add(length, std::memory_order_relaxed);
+      return {it->second.offset, it->second.size};
+    }
+    if (++it->second.changes >= 2) {   // rewritten every frame or so: not worth keeping
+      it->second.generation = generation;
+      return fallback();
+    }
+  }
+  if (c.full) {
+    return fallback();
+  }
+  const bool extend = contiguous && c.runOpen && staging.size() == c.runStagingEnd;
+  uint64_t dst;
+  if (extend) {
+    dst = c.cursor;
+  } else {
+    persist_close_run(c);
+    dst = AURORA_ALIGN(c.cursor, std::max<uint64_t>(align, 4));
+    const size_t word = std::max<size_t>(align, 4);   // staging and kept part both start the run on a word (storage: its alignment)
+    if (const size_t r = staging.size() % word; r != 0) {
+      staging.append_zeroes(word - r);
+    }
+  }
+  const size_t stored = contiguous ? length : AURORA_ALIGN(length, std::max<size_t>(align, 1));
+  if (dst + AURORA_ALIGN(stored, 4) > c.size) {
+    persist_close_run(c);
+    c.full = true;   // emptied at the next frame (persist_begin_frame): nothing staged this frame is lost
+    return fallback();
+  }
+  const Range r = push(staging, data, length, contiguous ? 0 : align);
+  if (!extend) {
+    c.runOpen = true;
+    c.runSrc = c.stagingSection + r.offset;
+    c.runDst = c.base + dst;
+    c.runLen = 0;
+  }
+  c.runLen += stored;
+  c.runStagingEnd = staging.size();
+  c.cursor = dst + stored;
+  PersistEntry& e = c.map[key];
+  e.generation = generation;
+  e.offset = static_cast<uint32_t>(c.base + dst);
+  e.size = static_cast<uint32_t>(stored);
+  g_persistMisses.fetch_add(1, std::memory_order_relaxed);
+  g_persistMissBytes.fetch_add(length, std::memory_order_relaxed);
+  return {e.offset, e.size};
+}
+
+// The frame's staging buffer is about to go to the GPU: queue the copies into the kept parts (after the per-frame copies,
+// before any draw of this batch).
+void persist_encode(PersistCache& c, const wgpu::CommandEncoder& cmd, const wgpu::Buffer& staging, const wgpu::Buffer& gpu) {
+  persist_close_run(c);
+  for (const auto& copy : c.copies) {
+    cmd.CopyBufferToBuffer(staging, copy.src, gpu, copy.dst, copy.size);
+  }
+  c.copies.clear();
+}
+
+void persist_begin_frame(PersistCache& c) {
+  c.runOpen = false;
+  if (c.full) {   // the previous frame's draws are queued before this frame's copies: the kept part can start over
+    persist_clear(c);
+    g_persistResets.fetch_add(1, std::memory_order_relaxed);
+  }
+}
+} // namespace
+
+void persist_begin_frames() {
+  g_persistVerts.base = VertexBufferSize;
+  g_persistVerts.size = PersistVertsSize;
+  g_persistVerts.stagingSection = 0;
+  g_persistStorage.base = StorageBufferSize;
+  g_persistStorage.size = PersistStorageSize;
+  g_persistStorage.stagingSection = VertexBufferSize + UniformBufferSize + IndexBufferSize;
+  persist_begin_frame(g_persistVerts);
+  persist_begin_frame(g_persistStorage);
+}
+void persist_abort_frames() {
+  persist_clear(g_persistVerts);
+  persist_clear(g_persistStorage);
+}
+void persist_encode_batch(const wgpu::CommandEncoder& cmd, const wgpu::Buffer& staging) {
+  persist_encode(g_persistVerts, cmd, staging, g_vertexBuffer);
+  persist_encode(g_persistStorage, cmd, staging, g_storageBuffer);
+}
+
+Range push_verts_persistent(const uint8_t* data, size_t length) {
+  return persist_push(g_persistVerts, g_verts, data, length, 0, true);
+}
+Range push_storage_persistent(const uint8_t* data, size_t length) {
+  return persist_push(g_persistStorage, g_storage, data, length, g_cachedLimits.minStorageBufferOffsetAlignment, false);
+}
+
 bool verts_fit(size_t length) { return g_verts.size() + length <= VertexBufferSize; }
 Range push_verts_aligned(const uint8_t* data, size_t length, size_t alignment) {
   if (const size_t remainder = g_verts.size() % alignment; remainder != 0) {
@@ -1659,3 +1840,15 @@ void aurora_pop_debug_group() {
 }
 
 const AuroraStats* aurora_get_stats() { return &aurora::gfx::g_stats; }
+
+// (armplayBigRacesPersistentArrays) for the runtime's speed log
+extern "C" void AuroraTakePersistStats(uint64_t* hits, uint64_t* hitBytes, uint64_t* misses, uint64_t* missBytes, uint64_t* resets,
+                                       uint32_t* storageBytes) {
+  using namespace aurora::gfx;
+  *hits = g_persistHits.exchange(0);
+  *hitBytes = g_persistHitBytes.exchange(0);
+  *misses = g_persistMisses.exchange(0);
+  *missBytes = g_persistMissBytes.exchange(0);
+  *resets = g_persistResets.exchange(0);
+  *storageBytes = static_cast<uint32_t>(g_stats.lastStorageSize);
+}

@@ -269,3 +269,4 @@ armplayFetchSpan
 armplayBigRacesBiggerBuffers
 armplayBigRacesFarBoxSound
 armplayBigRacesSharedDispatchMemo
+armplayBigRacesPersistentArrays

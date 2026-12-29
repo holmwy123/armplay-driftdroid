@@ -243,6 +243,14 @@ inline constexpr uint64_t IndexBufferSize = 8388608;     // 8mb
 inline constexpr uint64_t StorageBufferSize = 33554432;  // 32mb
 #endif
 inline constexpr uint64_t TextureUploadSize = 25165824;  // 24mb
+// (ArmPlay armplayBigRacesPersistentArrays) the GPU vertex and storage buffers' parts kept across frames, after the per-frame parts
+#if defined(__SWITCH__)
+inline constexpr uint64_t PersistVertsSize = 0;
+inline constexpr uint64_t PersistStorageSize = 0;
+#else
+inline constexpr uint64_t PersistVertsSize = 16777216;    // 16mb
+inline constexpr uint64_t PersistStorageSize = 33554432;  // 32mb
+#endif
 
 extern AuroraStats g_stats;
 extern uint32_t g_drawCallCount;
@@ -376,6 +384,12 @@ static Range push_uniform(const T& data) {
   return push_uniform(reinterpret_cast<const uint8_t*>(&data), sizeof(T));
 }
 Range push_storage(const uint8_t* data, size_t length);
+// (ArmPlay armplayBigRacesPersistentArrays, 2026-12-28) like push_verts / push_storage, but data in guest RAM that the game has
+// not written since (the guest write generation) is uploaded once into a part of the GPU buffer kept across frames, and later
+// frames point at that copy: the frozen racers' models were copied into the frame's buffers anew every frame (5.5 MB of
+// vertices a frame at 100 racers). Anything untracked, small, or rewritten every frame takes the per-frame path as before.
+Range push_verts_persistent(const uint8_t* data, size_t length);
+Range push_storage_persistent(const uint8_t* data, size_t length);
 template <typename T>
 static Range push_storage(ArrayRef<T> data) {
   return push_storage(reinterpret_cast<const uint8_t*>(data.data()), data.size() * sizeof(T));

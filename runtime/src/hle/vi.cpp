@@ -866,6 +866,8 @@ extern std::atomic<uint64_t> g_armplayPerfCalcNs, g_armplayPerfDrawNs, g_armplay
 int ArmPlayKartThreads();
 int ArmPlayLowDetailRacers();  // kart_lod.cpp
 extern "C" void AuroraTakeRepackCacheStats(uint64_t* hits, uint64_t* misses, uint64_t* hitBytes, uint64_t* missBytes, uint64_t* clears, uint64_t* missDirect);  // aurora vertex_repack.cpp
+extern "C" void AuroraTakePersistStats(uint64_t* hits, uint64_t* hitBytes, uint64_t* misses, uint64_t* missBytes, uint64_t* resets,
+                                       uint32_t* storageBytes);  // aurora gfx/common.cpp (armplayBigRacesPersistentArrays)
 void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
     ZoneScopedN("VI_HLE_PresentFrame");
     ArmPlayStuckWatch_Frame();
@@ -916,6 +918,15 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
                                      double(rmd) / frames, (unsigned long long)rc, st ? st->drawCallCount : 0u, st ? st->mergedDrawCallCount : 0u,
                                      st ? st->lastVertSize / 1024 : 0u, st ? st->lastUniformSize / 1024 : 0u, st ? st->interpolatedFrameCount : 0u,
                                      st ? st->presentedFrameCount : 0u, ArmPlayLowDetailRacers());
+                        {   // (armplayBigRacesPersistentArrays) model data kept on the GPU instead of copied every frame
+                            uint64_t ph = 0, phb = 0, pm = 0, pmb = 0, pr = 0;
+                            uint32_t storage = 0;
+                            AuroraTakePersistStats(&ph, &phb, &pm, &pmb, &pr, &storage);
+                            std::fprintf(f, "  kept on the GPU %.0f/frame (%.1f MB/frame not copied), new %.0f/frame (%.2f MB/frame), restarts %llu; "
+                                            "storage %u KB\n",
+                                         double(ph) / frames, phb / double(frames) / 1e6, double(pm) / frames, pmb / double(frames) / 1e6,
+                                         (unsigned long long)pr, storage / 1024u);
+                        }
                         std::fclose(f);
                     }
                 }
