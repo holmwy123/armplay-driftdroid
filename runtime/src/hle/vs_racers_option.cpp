@@ -514,7 +514,7 @@ struct ClassRow { uint32_t page = 0, row = 0, text = 0, option = ~0u, info = 0; 
 struct HeldPlace { uint32_t control; float x, y; };
 std::vector<HeldPlace> gClassPlaces;
 void HoldPlace(uint32_t c) { if (c != 0) gClassPlaces.push_back({c, Memory::ReadFloat32(c + 4), Memory::ReadFloat32(c + 8)}); }
-// a control's place: 4 records of 0x18 (x at +0, y at +4); the first is where the layout put it, the others follow it (animations)
+// a control's place: 4 records of 0x18 (x at +0, y at +4): 0 and 1 where the layout put it, 2 the slide-in's offset, 3 the sum (PC log)
 void KeepPlaces() {
     {   // (for the phone, 2026-12-29: where the row's controls are, now and then: copy 0..3 x of each, and the value's number controls)
         static uint32_t frames = 0; static int said = 0;
@@ -540,7 +540,7 @@ void KeepPlaces() {
     for (const HeldPlace& h : gClassPlaces) {
         const float dx = h.x - Memory::ReadFloat32(h.control + 4), dy = h.y - Memory::ReadFloat32(h.control + 8);
         if (std::fabs(dx) < 0.01f && std::fabs(dy) < 0.01f) continue;
-        for (uint32_t k = 0; k < 4; ++k) {
+        for (uint32_t k = 0; k < 2; ++k) {   // (records 0 and 1: the place; record 2 is the slide-in's offset, record 3 their sum, each frame)
             Memory::WriteFloat32(h.control + 4 + k * 0x18, Memory::ReadFloat32(h.control + 4 + k * 0x18) + dx);
             Memory::WriteFloat32(h.control + 8 + k * 0x18, Memory::ReadFloat32(h.control + 8 + k * 0x18) + dy);
         }
