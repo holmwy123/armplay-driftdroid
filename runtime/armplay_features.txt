@@ -274,3 +274,4 @@ armplayBigRacesRacerSteps
 armplayBigRacesRacersFromFile
 armplayBigRacesRacersTab
 armplayBigRacesRacerLimit
+armplayBigRacesClassRacers

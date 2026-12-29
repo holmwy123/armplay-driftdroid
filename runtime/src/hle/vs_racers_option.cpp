@@ -135,7 +135,7 @@ void ShiftTree(uint32_t control, float dy) {
     }
 }
 
-uint32_t BuildRow(CpuContext* ctx, uint32_t page, const RacersPage& kind) {
+uint32_t BuildRow(CpuContext* ctx, uint32_t page, const RacersPage& kind, bool handlers = true, float shiftY = -kRowStep) {
     const RacersStrings& at = &kind == &kBattlePage ? kBattleStringsAt : kVsStringsAt;
     const uint32_t strings = kind.strings;
     const CpuContext entry = *ctx;
@@ -177,7 +177,7 @@ uint32_t BuildRow(CpuContext* ctx, uint32_t page, const RacersPage& kind) {
     gLoadingRow = true;
     Call(ctx, kUpDownLoad);
     gLoadingRow = false;
-    for (uint32_t k = 0; k < 3; ++k) {
+    for (uint32_t k = 0; handlers && k < 3; ++k) {
         Memory::Write32(row + kUpDownHandlerFields + k * 4, Memory::Read32(page + kind.upDownHandlers + k * 4));
     }
     Memory::Write32(row + kUpDownId, 1);
@@ -186,9 +186,9 @@ uint32_t BuildRow(CpuContext* ctx, uint32_t page, const RacersPage& kind) {
     ctx->gpr[3] = text; ctx->gpr[4] = strings + at.textControl; ctx->gpr[5] = strings + at.value;
     ctx->gpr[6] = strings + at.valueName; ctx->gpr[7] = strings + at.text; ctx->gpr[8] = strings + at.textName;
     Call(ctx, kTextLoad);
-    Memory::Write32(text + kTextHandlerField, Memory::Read32(page + kind.textHandler));
+    if (handlers) Memory::Write32(text + kTextHandlerField, Memory::Read32(page + kind.textHandler));
 
-    ShiftTree(row, -kRowStep);
+    ShiftTree(row, shiftY);
     RT_LOGF("vs-racers", "racers row built: control %08X, %u options, value %d\n", row, count, LocalVs::DesiredCount());
     *ctx = entry;
     return row;
@@ -443,16 +443,75 @@ extern "C" void BattleSettings_OnUpDownSelect_8083c838(CpuContext* ctx) {
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8083C838, BattleSettings_OnUpDownSelect_8083c838, "BattleSettings_OnUpDownSelect_8083c838");
 
-// The GP class page offers Mirror (200cc here) on the same completion bit, read inline in its
-// OnInit (0x8083F4A8) and CreateExternalControl (0x8083F580).
+// (ArmPlay big races, armplayBigRacesClassRacers, 2026-12-28) the class page (Grand Prix and VS both pick their class there) gets
+// a Racers row in place of its 4th button (Mirror, 200cc here): the user's idea, as Grand Prix has no rules page. The page is
+// built with 3 class buttons (the game's own layout for Mirror not unlocked: the completion bit cleared while OnInit and
+// CreateExternalControl read it) and a second internal control (count at +0x3D8, 1 in the ctor), the VS rules page's Racers row
+// (BuildRow, from the VS page's own layout names, which the class page's archive holds too). The row gets no handlers (the
+// VS page's are its own members); AfterControlUpdate reads its option (+0x204) every frame instead and sets the count and the
+// label. 200cc stays on the VS rules page's class row.
+constexpr uint32_t kUpDownOption = 0x204;
+constexpr float kClassRowShiftY = 0.0f;   // measured on the PC: the row's place in the VS layout (the race count's)
+struct MirrorLockScope {
+    uint32_t word = 0, saved = 0;
+    MirrorLockScope() {
+        const uint32_t sdm = Memory::Read32(kSaveManager);
+        const int16_t license = sdm ? int16_t(Memory::Read16(sdm + 0x36)) : -1;
+        if (license < 0) return;
+        word = sdm + kLicenseBase + uint32_t(license) * kLicenseSize + kMirrorWord;
+        saved = Memory::Read32(word);
+        Memory::Write32(word, saved & ~kMirrorBit);
+    }
+    ~MirrorLockScope() { if (word) Memory::Write32(word, saved); }
+};
+struct ClassRow { uint32_t page = 0, row = 0, text = 0, option = ~0u; };
+ClassRow gClassRow;   // game thread only
+
+extern "C" void GpClassSelect_Ctor_80626950(CpuContext* ctx) {
+    const uint32_t page = ctx->gpr[3];
+    MKW_GUEST_NEXT(80626950)(ctx);
+    Memory::Write32(page + kVsControlCount, 2);   // the title, and the Racers row
+    if (gClassRow.page == page) gClassRow = {};
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80626950, GpClassSelect_Ctor_80626950, "GpClassSelect_Ctor_80626950");
+
+extern "C" void GpClassSelect_CreateControl_8083f7b0(CpuContext* ctx) {
+    if (ctx->gpr[4] != 1) { MKW_GUEST_NEXT(8083F7B0)(ctx); return; }
+    const uint32_t page = ctx->gpr[3];
+    const uint32_t row = BuildRow(ctx, page, kVsPage, false, kClassRowShiftY);
+    ForgetPage(page);   // (its own record: the VS handlers never see it)
+    gClassRow = {};
+    if (row != 0) {
+        gClassRow.page = page; gClassRow.row = row;
+        gClassRow.text = Memory::Read32(row + 0x214) - kTextInner;
+        RT_LOGF("vs-racers", "class page %08X: racers row %08X (text %08X)\n", page, row, gClassRow.text);
+    }
+    ctx->gpr[3] = row;
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8083F7B0, GpClassSelect_CreateControl_8083f7b0, "GpClassSelect_CreateControl_8083f7b0");
+
+extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
+    const uint32_t page = ctx->gpr[3];
+    MKW_GUEST_NEXT(8083F914)(ctx);
+    if (gClassRow.page != page || gClassRow.row == 0) return;
+    const uint32_t option = Memory::Read32(gClassRow.row + kUpDownOption);
+    if (option == gClassRow.option) return;
+    const bool first = gClassRow.option == ~0u;
+    gClassRow.option = option;
+    if (!first) LocalVs::SetDesiredCount(LocalVs::RacerStepValue(int(option)));
+    SetRowValue(ctx, gClassRow.text + kTextInner, option);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8083F914, GpClassSelect_AfterControlUpdate_8083f914, "GpClassSelect_AfterControlUpdate_8083f914");
+
+// The class page's Mirror button (200cc here) is the Racers row now: built as if Mirror were locked.
 extern "C" void GpClassSelect_OnInit_8083f4a8(CpuContext* ctx) {
-    MirrorUnlockScope unlock;
+    MirrorLockScope lock;
     MKW_GUEST_NEXT(8083F4A8)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8083F4A8, GpClassSelect_OnInit_8083f4a8, "GpClassSelect_OnInit_8083f4a8");
 
 extern "C" void GpClassSelect_CreateExternalControl_8083f580(CpuContext* ctx) {
-    MirrorUnlockScope unlock;
+    MirrorLockScope lock;
     MKW_GUEST_NEXT(8083F580)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8083F580, GpClassSelect_CreateExternalControl_8083f580, "GpClassSelect_CreateExternalControl_8083f580");
