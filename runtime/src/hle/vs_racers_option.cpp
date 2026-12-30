@@ -797,7 +797,7 @@ extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
         // own positions: while one is away from where it rests it isn't drawn, so the number changes in place. ARMPLAY_CLASS_SLIDE=1:
         // the game's slide
         static const bool slide = [] { const char* v = std::getenv("ARMPLAY_CLASS_SLIDE"); return v && v[0] == '1'; }();
-        struct Held { uint32_t control; float x0; bool hidden; std::vector<std::pair<uint32_t, float>> panes; int still = 0; float sx = 1.0f, sy = 1.0f; };
+        struct Held { uint32_t control; float x0; bool hidden; std::vector<std::pair<uint32_t, float>> panes; int still = 0; float sx = 1.0f, sy = 1.0f, csx = 1.0f, csy = 1.0f; };
         static uint32_t heldFor = 0;
         static std::vector<Held> held;
         if (!slide) {
@@ -807,7 +807,7 @@ extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
                 for (uint32_t i = 0; children != 0 && i < n && i < 8; ++i) {
                     const uint32_t c = Memory::Read32(children + i * 4);
                     if (c != 0) {
-                        held.push_back({c, Memory::ReadFloat32(c + 4), false, {}, 0, 1.0f, 1.0f});
+                        held.push_back({c, Memory::ReadFloat32(c + 4), false, {}, 0, 1.0f, 1.0f, 1.0f, 1.0f});
                         ForEachPane(Memory::Read32(c + 0xA8 + 0x14), 0, [&](uint32_t pane, int) { held.back().panes.emplace_back(pane, Memory::ReadFloat32(pane + 0x2C)); });
                     }
                     if (c != 0) RT_LOGF("vs-racers", "class row value: number control %u at %.1f\n", i, Memory::ReadFloat32(c + 4));
@@ -851,11 +851,23 @@ extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
                 // (2026-12-29, phone: hidden by its flag the number still showed while sliding: the slide animation sets the flag back
                 // on. So the root pane is also drawn at scale 0 while away, the scale it had put back after)
                 if (away && (flag & 1)) Memory::Write8(root + 0xBB, flag & ~1);
-                if (away && !h.hidden) { h.sx = Memory::ReadFloat32(root + 0x44); h.sy = Memory::ReadFloat32(root + 0x48); h.hidden = true; }
-                if (away) { Memory::WriteFloat32(root + 0x44, 0.0f); Memory::WriteFloat32(root + 0x48, 0.0f); }
+                if (away && !h.hidden) {
+                    h.sx = Memory::ReadFloat32(root + 0x44); h.sy = Memory::ReadFloat32(root + 0x48);
+                    h.csx = Memory::ReadFloat32(h.control + 4 + 0x18 + 0x0C); h.csy = Memory::ReadFloat32(h.control + 4 + 0x18 + 0x10);
+                    if (!(h.csx > 0.01f)) h.csx = 1.0f;
+                    if (!(h.csy > 0.01f)) h.csy = 1.0f;
+                    h.hidden = true;
+                }
+                if (away) {
+                    Memory::WriteFloat32(root + 0x44, 0.0f); Memory::WriteFloat32(root + 0x48, 0.0f);
+                    // and the control's own scale (place records 1 and 3: x y z, scale x y, alpha), which the control sets its layout
+                    // from when it's drawn, after this has run
+                    for (uint32_t r : {1u, 3u}) { Memory::WriteFloat32(h.control + 4 + r * 0x18 + 0x0C, 0.0f); Memory::WriteFloat32(h.control + 4 + r * 0x18 + 0x10, 0.0f); }
+                }
                 else if (h.hidden) {
                     Memory::Write8(root + 0xBB, flag | 1);
                     Memory::WriteFloat32(root + 0x44, h.sx); Memory::WriteFloat32(root + 0x48, h.sy);
+                    for (uint32_t r : {1u, 3u}) { Memory::WriteFloat32(h.control + 4 + r * 0x18 + 0x0C, h.csx); Memory::WriteFloat32(h.control + 4 + r * 0x18 + 0x10, h.csy); }
                     h.hidden = false;
                 }
             }
