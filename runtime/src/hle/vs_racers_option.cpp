@@ -881,12 +881,12 @@ extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
                 lastOption = opt;
                 const int old = gClassShown;
                 // the new number: the one furthest from where the shown one rests (parked, or still sliding out)
-                int far = -1; float fd = -1.0f;
+                int newer = -1; float fd = -1.0f;
                 for (size_t i = 0; i < gClassNums.size(); ++i) if (int(i) != old && gClassNums[i].textNull != 0) {
                     const float d = std::fabs(gClassNums[i].lastX - gClassRest);
-                    if (d > fd) { fd = d; far = int(i); }
+                    if (d > fd) { fd = d; newer = int(i); }
                 }
-                if (far >= 0) gClassShown = far;
+                if (newer >= 0) gClassShown = newer;
                 gClassChanged = true;
                 blankText(old);
                 static int said = 0;
