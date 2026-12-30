@@ -4,6 +4,8 @@
 #include "hle_stubs.h"
 #include "guest_abi/guest_region.h"
 #include "memory.h"
+#include "guest_function_imports.h"
+#include "abi_bridge.h"
 #include "runtime_product.h"
 
 #include <algorithm>
@@ -1469,6 +1471,8 @@ int g_armplayWatchCount = 0;
 int g_armplayWatchDraws[160];
 extern "C" { extern int32_t g_scissorLeft, g_scissorTop, g_scissorWidth, g_scissorHeight; extern float g_viewportState[6]; extern float g_armplayProjOffsetX; void GXSetScissor(uint32_t left, uint32_t top, uint32_t wd, uint32_t ht); }
 uint32_t g_armplayClipBoxPane = 0, g_armplayClipPanes[48];
+static int32_t s_classBoxL = 0, s_classBoxT = 0, s_classBoxR = 0, s_classBoxB = 0;   // (armplayBigRacesClassRacers) the Racers box in EFB pixels
+static bool s_classBoxOk = false;
 int g_armplayClipCount = 0;
 float g_armplayClipBoxX = 0.0f, g_armplayClipBoxHalf = 0.0f;
 uint32_t g_armplayClipStamp = 0;
@@ -1724,8 +1728,8 @@ static void ArmPlayLoadPaneMtx(CpuContext* ctx, bool textBox) {
     // "black_base", drawn before them) on top of the game's own, and the game's scissor is put back at the next other pane
     {
         static bool cut = false;
-        static int32_t boxL = 0, boxT = 0, boxR = 0, boxB = 0;
-        static bool boxOk = false;
+        int32_t& boxL = s_classBoxL; int32_t& boxT = s_classBoxT; int32_t& boxR = s_classBoxR; int32_t& boxB = s_classBoxB;
+        bool& boxOk = s_classBoxOk;
         // (only while the class page runs: it stamps g_armplayClipStamp every frame. 4000 pane draws without a new stamp: it isn't on
         // screen (its panes' memory may be another's by then). Not forgotten: the page is built well before it's shown, and clearing it
         // then meant it was never cut, PC 2026-12-30)
@@ -1793,3 +1797,23 @@ extern "C" void Pane_LoadMtx_HLE_80079770(CpuContext* ctx) { ArmPlayLoadPaneMtx(
 PPC_NATIVE_OVERRIDE_VOID(80079770, Pane_LoadMtx_HLE_80079770, (CpuContext* ctx), (ctx));
 extern "C" void TextBox_LoadMtx_HLE_8007c6b0(CpuContext* ctx) { ArmPlayLoadPaneMtx(ctx, true); }
 PPC_NATIVE_OVERRIDE_VOID(8007C6B0, TextBox_LoadMtx_HLE_8007c6b0, (CpuContext* ctx), (ctx));
+
+// (armplayBigRacesClassRacers, 2026-12-30 PC: no text box ever came through TextBox_LoadMtx above, so the number couldn't be cut there)
+// A text pane's DrawSelf (nw4r TextBox::DrawSelf, its vtable's slot 6: US 8007B7D0, PAL 8007B870, from the class page's vtable log): a
+// Racers number's text is drawn with the GX scissor at its box (on top of the game's own), and the game's scissor is put back after
+extern "C" void TextBox_DrawSelf_8007b870(CpuContext* ctx) {
+    const uint32_t pane = ctx->gpr[3];
+    bool number = false;
+    if (s_classBoxOk && g_armplayClipBoxPane != 0) for (int i = 0; i < g_armplayClipCount; ++i) if (g_armplayClipPanes[i] == pane) { number = true; break; }
+    if (number) {
+        const int32_t l = std::max(s_classBoxL, g_scissorLeft), t = std::max(s_classBoxT, g_scissorTop);
+        const int32_t r = std::min(s_classBoxR, g_scissorLeft + g_scissorWidth), b = std::min(s_classBoxB, g_scissorTop + g_scissorHeight);
+        GXSetScissor(static_cast<uint32_t>(l), static_cast<uint32_t>(t), static_cast<uint32_t>(std::max(1, r - l)), static_cast<uint32_t>(std::max(1, b - t)));
+        static int said = 0;
+        if (said < 6) { ++said; char nm[17] = {0}; for (int j = 0; j < 16; ++j) nm[j] = static_cast<char>(Memory::Read8(pane + 0xBCu + j));
+                        std::fprintf(stderr, "[class-clip] number text %s drawn cut to the box %d..%d x %d..%d\n", nm, l, r, t, b); }
+    }
+    MKW_GUEST_NEXT(8007B870)(ctx);
+    if (number) GXSetScissor(static_cast<uint32_t>(g_scissorLeft), static_cast<uint32_t>(g_scissorTop), static_cast<uint32_t>(g_scissorWidth), static_cast<uint32_t>(g_scissorHeight));
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8007B870, TextBox_DrawSelf_8007b870, "TextBox_DrawSelf_8007b870");
