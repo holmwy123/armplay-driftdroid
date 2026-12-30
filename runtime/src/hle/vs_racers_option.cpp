@@ -705,7 +705,7 @@ extern "C" void GpClassSelect_CreateControl_8083f7b0(CpuContext* ctx) {
             // (pause_w_null) moved right so the bar's squeeze is about the middle. ARMPLAY_CLASS_WIDE_K (1: off), _WIDE_DX for tests
             const uint32_t sm = Memory::Read32(MKW_GADDR(80386000));
             static const float k = [] { const char* v = std::getenv("ARMPLAY_CLASS_WIDE_K"); return v ? float(std::atof(v)) : 832.0f / 608.0f; }();
-            static const float dx = [] { const char* v = std::getenv("ARMPLAY_CLASS_WIDE_DX"); return v ? float(std::atof(v)) : 67.0f; }();   // (108 put the bar 45 too far right on the phone, 144 for 108: 67)
+            static const float dx = [] { const char* v = std::getenv("ARMPLAY_CLASS_WIDE_DX"); return v ? float(std::atof(v)) : 73.0f; }();   // (67: the bar 4 drawn units left of the middle still, phone draw log: 73)   // (108 put the bar 45 too far right on the phone, 144 for 108: 67)
             if (sm != 0 && Memory::Read32(sm + 0x58) == 1 && k > 1.001f) {
                 const uint32_t ch = Memory::Read32(row + 0x68), n = Memory::Read32(row + 0x78);
                 for (uint32_t i = 0; ch != 0 && i < n && i < 8; ++i) {
@@ -797,7 +797,7 @@ extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
         // own positions: while one is away from where it rests it isn't drawn, so the number changes in place. ARMPLAY_CLASS_SLIDE=1:
         // the game's slide
         static const bool slide = [] { const char* v = std::getenv("ARMPLAY_CLASS_SLIDE"); return v && v[0] == '1'; }();
-        struct Held { uint32_t control; float x0; bool hidden; std::vector<std::pair<uint32_t, float>> panes; int still = 0; };
+        struct Held { uint32_t control; float x0; bool hidden; std::vector<std::pair<uint32_t, float>> panes; int still = 0; float sx = 1.0f, sy = 1.0f; };
         static uint32_t heldFor = 0;
         static std::vector<Held> held;
         if (!slide) {
@@ -807,7 +807,7 @@ extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
                 for (uint32_t i = 0; children != 0 && i < n && i < 8; ++i) {
                     const uint32_t c = Memory::Read32(children + i * 4);
                     if (c != 0) {
-                        held.push_back({c, Memory::ReadFloat32(c + 4), false, {}, 0});
+                        held.push_back({c, Memory::ReadFloat32(c + 4), false, {}, 0, 1.0f, 1.0f});
                         ForEachPane(Memory::Read32(c + 0xA8 + 0x14), 0, [&](uint32_t pane, int) { held.back().panes.emplace_back(pane, Memory::ReadFloat32(pane + 0x2C)); });
                     }
                     if (c != 0) RT_LOGF("vs-racers", "class row value: number control %u at %.1f\n", i, Memory::ReadFloat32(c + 4));
@@ -832,7 +832,11 @@ extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
                 bool moved = false;
                 for (auto& [pane, lastX] : h.panes) {
                     const float x = Memory::ReadFloat32(pane + 0x2C);
-                    if (std::fabs(x - lastX) > 0.25f) moved = true;
+                    if (std::fabs(x - lastX) > 0.25f) {
+                        moved = true;
+                        static int said = 0;
+                        if (said < 6) { ++said; RT_LOGF("vs-racers", "class row value: number pane %s moved %.1f -> %.1f\n", PaneName(pane).c_str(), lastX, x); }
+                    }
                     lastX = x;
                 }
                 h.still = moved ? 0 : std::min(h.still + 1, 1000);
@@ -844,8 +848,16 @@ extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
                     for (auto& [c, a] : last) if (c == h.control) { found = true; if (a != away && flips < 40) { ++flips; RT_LOGF("vs-racers", "class row value: number %08X %s\n", h.control, away ? "away" : "back"); } a = away; }
                     if (!found) last.emplace_back(h.control, away);
                 }
-                if (away && (flag & 1)) { Memory::Write8(root + 0xBB, flag & ~1); h.hidden = true; }
-                else if (!away && h.hidden) { Memory::Write8(root + 0xBB, flag | 1); h.hidden = false; }
+                // (2026-12-29, phone: hidden by its flag the number still showed while sliding: the slide animation sets the flag back
+                // on. So the root pane is also drawn at scale 0 while away, the scale it had put back after)
+                if (away && (flag & 1)) Memory::Write8(root + 0xBB, flag & ~1);
+                if (away && !h.hidden) { h.sx = Memory::ReadFloat32(root + 0x44); h.sy = Memory::ReadFloat32(root + 0x48); h.hidden = true; }
+                if (away) { Memory::WriteFloat32(root + 0x44, 0.0f); Memory::WriteFloat32(root + 0x48, 0.0f); }
+                else if (h.hidden) {
+                    Memory::Write8(root + 0xBB, flag | 1);
+                    Memory::WriteFloat32(root + 0x44, h.sx); Memory::WriteFloat32(root + 0x48, h.sy);
+                    h.hidden = false;
+                }
             }
         }
     }
