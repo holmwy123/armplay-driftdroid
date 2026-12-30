@@ -877,6 +877,19 @@ extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
                             gClassNums[i].textNull ? Memory::ReadFloat32(gClassNums[i].textNull + 0x2C) : 0.0f, kids.c_str());
                 }
                 RT_LOGF("vs-racers", "class row value: %zu number controls, shown %d, rest %.1f\n", gClassNums.size(), gClassShown, gClassRest);
+                {   // (diagnostics 2026-12-30: the number's text isn't drawn through TextBox_LoadMtx 8007C6B0: which function is its LoadMtx?
+                    // the slot where a picture's vtable has Pane_LoadMtx, and the text pane's entry there)
+                    uint32_t pic = 0;
+                    ForEachPane(Memory::Read32(gClassRow.text + 0xA8 + 0x14), 0, [&](uint32_t pane, int) { if (pic == 0 && PaneName(pane) == "black_base") pic = pane; });
+                    const uint32_t paneLoad = ::GuestRegion::Translate(0x80079770u);
+                    if (pic != 0 && !gClassNums.empty() && !gClassNums[0].kids.empty()) {
+                        const uint32_t pv = Memory::Read32(pic), tv = Memory::Read32(gClassNums[0].kids[1 % gClassNums[0].kids.size()].first);
+                        for (uint32_t slot = 0; slot < 40; ++slot) {
+                            const uint32_t a = Memory::Read32(pv + slot * 4), b = Memory::Read32(tv + slot * 4);
+                            if (a == paneLoad || a != b) RT_LOGF("vs-racers", "class row value: vtable slot %u: picture %08X, text %08X%s\n", slot, a, b, a == paneLoad ? " (Pane_LoadMtx)" : "");
+                        }
+                    }
+                }
             }
             // each frame: the shown one held where it rests, the others on their own place and blank
             for (size_t i = 0; i < gClassNums.size(); ++i) ClassNumHold(int(i), true);
