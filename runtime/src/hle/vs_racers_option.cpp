@@ -800,7 +800,12 @@ extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
         // "text_null" set back after the game's animation moved it) and drawn; the other isn't drawn. Before the first change nothing
         // is moved: the one nearest 0 is shown and where it rests is learned. ARMPLAY_CLASS_SLIDE=1: the game's slide
         static const bool slide = [] { const char* v = std::getenv("ARMPLAY_CLASS_SLIDE"); return v && v[0] == '1'; }();
-        struct Num { uint32_t control = 0, textNull = 0; bool hidden = false; float sx = 1.0f, sy = 1.0f, csx = 1.0f, csy = 1.0f; };
+        // (2026-12-30 phone video, 210aebc: putting the new number in place didn't hold, the game's slide moves it again before it's
+        // drawn, and for one frame after a change the new one showed at the far side it slides in from: the game turns its flag and
+        // scale back on when it starts the slide. So now: a number is see-through (alpha 0 on all its panes, which the slide doesn't
+        // touch) unless it's the shown one AND its slide pane "text_null" has stopped where the shown one rests. The new one appears
+        // once it has arrived; nothing is drawn while sliding)
+        struct Num { uint32_t control = 0, textNull = 0; bool hidden = false; float lastX = 0.0f; int still = 0; std::vector<std::pair<uint32_t, uint8_t>> alpha; };
         static uint32_t heldFor = 0;
         static std::vector<Num> nums;
         static int shown = -1;
@@ -815,7 +820,11 @@ extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
                     const uint32_t c = Memory::Read32(children + i * 4);
                     if (c == 0) continue;
                     Num m; m.control = c;
-                    ForEachPane(Memory::Read32(c + 0xA8 + 0x14), 0, [&](uint32_t pane, int) { if (m.textNull == 0 && PaneName(pane) == "text_null") m.textNull = pane; });
+                    ForEachPane(Memory::Read32(c + 0xA8 + 0x14), 0, [&](uint32_t pane, int) {
+                        if (m.textNull == 0 && PaneName(pane) == "text_null") m.textNull = pane;
+                        m.alpha.emplace_back(pane, Memory::Read8(pane + 0xB8));
+                    });
+                    if (m.textNull != 0) m.lastX = Memory::ReadFloat32(m.textNull + 0x2C);
                     nums.push_back(m);
                 }
                 float best = 1e9f;
@@ -837,40 +846,30 @@ extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
                     if (d > fd) { fd = d; far = int(i); }
                 }
                 if (far >= 0) shown = far;
-                if (!changed) { changed = true; RT_LOGF("vs-racers", "class row value: first change, rest %.1f\n", restX); }
+                changed = true;
                 static int said = 0;
-                if (said < 20) { ++said; RT_LOGF("vs-racers", "class row value: change to option %u, number %d shown (was %.1f from rest)\n", opt, shown, fd); }
+                if (said < 20) { ++said; RT_LOGF("vs-racers", "class row value: change to option %u, number %d shown (was %.1f from rest %.1f)\n", opt, shown, fd, restX); }
             }
             if (!changed && shown >= 0 && nums[shown].textNull != 0) restX = Memory::ReadFloat32(nums[shown].textNull + 0x2C);
             for (size_t i = 0; i < nums.size(); ++i) {
                 Num& h = nums[i];
-                const uint32_t root = Memory::Read32(h.control + 0xA8 + 0x14);
-                if (!Memory::IsObjectRam(root)) continue;
-                const bool away = int(i) != shown && shown >= 0;
-                if (!away && changed && h.textNull != 0) Memory::WriteFloat32(h.textNull + 0x2C, restX);
-                const uint8_t flag = Memory::Read8(root + 0xBB);
-                if (away && !h.hidden) {
-                    h.sx = Memory::ReadFloat32(root + 0x44); h.sy = Memory::ReadFloat32(root + 0x48);
-                    h.csx = Memory::ReadFloat32(h.control + 4 + 0x18 + 0x0C); h.csy = Memory::ReadFloat32(h.control + 4 + 0x18 + 0x10);
-                    if (!(h.sx > 0.01f)) h.sx = 1.0f;
-                    if (!(h.sy > 0.01f)) h.sy = 1.0f;
-                    if (!(h.csx > 0.01f)) h.csx = 1.0f;
-                    if (!(h.csy > 0.01f)) h.csy = 1.0f;
-                    h.hidden = true;
+                if (h.textNull != 0) {
+                    const float x = Memory::ReadFloat32(h.textNull + 0x2C);
+                    h.still = std::fabs(x - h.lastX) > 0.25f ? 0 : std::min(h.still + 1, 1000);
+                    h.lastX = x;
                 }
-                if (away) {
-                    // (2026-12-29, phone: the flag alone is set back by the slide animation: the root pane and the control's own scale
-                    // (place records 1 and 3) are 0 as well)
-                    if (flag & 1) Memory::Write8(root + 0xBB, flag & ~1);
-                    Memory::WriteFloat32(root + 0x44, 0.0f); Memory::WriteFloat32(root + 0x48, 0.0f);
-                    for (uint32_t r : {1u, 3u}) { Memory::WriteFloat32(h.control + 4 + r * 0x18 + 0x0C, 0.0f); Memory::WriteFloat32(h.control + 4 + r * 0x18 + 0x10, 0.0f); }
+                bool away = shown >= 0 && int(i) != shown;
+                if (!away && changed && h.textNull != 0 && (std::fabs(h.lastX - restX) > 2.0f || h.still < 1)) away = true;
+                for (const auto& [pane, a0] : h.alpha) {
+                    if (!Memory::IsObjectRam(pane)) continue;
+                    if (away) { Memory::Write8(pane + 0xB8, 0); Memory::Write8(pane + 0xB9, 0); }
+                    else if (h.hidden) { Memory::Write8(pane + 0xB8, a0); }
                 }
-                else if (h.hidden) {
-                    Memory::Write8(root + 0xBB, flag | 1);
-                    Memory::WriteFloat32(root + 0x44, h.sx); Memory::WriteFloat32(root + 0x48, h.sy);
-                    for (uint32_t r : {1u, 3u}) { Memory::WriteFloat32(h.control + 4 + r * 0x18 + 0x0C, h.csx); Memory::WriteFloat32(h.control + 4 + r * 0x18 + 0x10, h.csy); }
-                    h.hidden = false;
+                if (away != h.hidden) {
+                    static int flips = 0;
+                    if (flips < 40) { ++flips; RT_LOGF("vs-racers", "class row value: number %zu %s (x %.1f, rest %.1f)\n", i, away ? "hidden" : "shown", h.lastX, restX); }
                 }
+                h.hidden = away;
             }
         }
     }
