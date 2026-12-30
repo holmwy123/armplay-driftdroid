@@ -213,23 +213,36 @@ uint32_t BuildRow(CpuContext* ctx, uint32_t page, const RacersPage& kind, bool h
     return row;
 }
 
-// (armplayBigRacesClassRacers) the class row value's two number controls. (user 2026-12-30, phone video: a number still showed for
-// a frame past the right arrow as it started sliding in: the game sets its flag, scale and alpha back as the slide starts, before
-// anything here can hide it) So a number's TEXT is blank unless it's the shown one and has arrived where it rests: the game's
-// handler (SetRowValue) writes a blank into a number that hasn't arrived and remembers the option; AfterControlUpdate writes the
-// real number once it has arrived, and blanks the old one on a change. Nothing can be drawn while sliding.
-struct ClassNum { uint32_t control = 0, textNull = 0; float lastX = 0.0f; int still = 0; bool pending = false; uint32_t option = 0; bool blank = false; bool seen = false; };   // seen: the game's handler wrote its text (so SetMessage on it is safe)
+// (armplayBigRacesClassRacers) the class row value's two number controls, which the game slides past each other on a change.
+// (user 2026-12-30, phone videos: hiding a sliding number let a frame past the right arrow through; blanking it until it arrived
+// made the number blink out on every press) Now there's no slide to see: the shown number's text is held where it rests by moving
+// its text pane against the slide pane ("text_null", which the game's animation moves; its child panes the animation doesn't
+// touch), and the other number is blank. The switch is made in the game's own handler (SetRowValue), before that frame is drawn:
+// the new number becomes the shown one (held in place) and the old one is blanked.
+struct ClassNum { uint32_t control = 0, textNull = 0; std::vector<std::pair<uint32_t, float>> kids; bool blank = false; bool seen = false; };   // kids: text_null's child panes, their own x; seen: the game's handler wrote its text (SetMessage on it is safe)
 std::vector<ClassNum> gClassNums;
 int gClassShown = -1;
 float gClassRest = 0.0f;
-bool gClassChanged = false;
-bool gClassRealText = false;   // (SetRowValue writes the number, not a blank)
 int ClassNumIndex(uint32_t control) { for (size_t i = 0; i < gClassNums.size(); ++i) if (gClassNums[i].control == control) return int(i); return -1; }
-bool ClassNumArrived(int i) {
-    if (i < 0 || i != gClassShown) return false;
+// the shown number's text where it rests (held = true), or back on its own place
+void ClassNumHold(int i, bool held) {
+    if (i < 0 || size_t(i) >= gClassNums.size()) return;
     const ClassNum& n = gClassNums[size_t(i)];
-    if (!gClassChanged || n.textNull == 0) return true;
-    return std::fabs(Memory::ReadFloat32(n.textNull + 0x2C) - gClassRest) <= 2.0f && n.still >= 1;
+    if (n.textNull == 0) return;
+    const float off = held ? gClassRest - Memory::ReadFloat32(n.textNull + 0x2C) : 0.0f;
+    for (const auto& [pane, x0] : n.kids) if (Memory::IsObjectRam(pane)) Memory::WriteFloat32(pane + 0x2C, x0 + off);
+}
+void ClassNumBlank(CpuContext* ctx, int i) {   // a number's text blank (label slot 32: empty)
+    if (i < 0 || size_t(i) >= gClassNums.size()) return;
+    ClassNum& n = gClassNums[size_t(i)];
+    if (n.blank || !n.seen) return;
+    const CpuContext keep = *ctx;
+    const uint32_t sp = keep.gpr[1] - 0x100;
+    Memory::Write32(sp, keep.gpr[1]);
+    ctx->gpr[1] = sp; ctx->gpr[3] = sp + 0x10; Call(ctx, kTextInfoInit);
+    const uint32_t m = CustomMessages::LabelBmg(32u, std::string(), kValueBmg);
+    if (m != 0) { ctx->gpr[1] = sp; ctx->gpr[3] = n.control; ctx->gpr[4] = m; ctx->gpr[5] = sp + 0x10; Call(ctx, kSetMessage); n.blank = true; }
+    *ctx = keep;
 }
 
 // infoAt: where the Text::Info goes (0: the stack, as in the VS page's own handler, whose message is done before it returns;
@@ -251,16 +264,20 @@ void SetRowValue(CpuContext* ctx, uint32_t textControl, uint32_t option, uint32_
                                                     (classRow ? std::string() : std::string("Racers: ")) + std::to_string(racers), kValueBmg);
     if (classRow) { static bool once = false; if (!once) { once = true; RT_LOGF("vs-racers", "class row value: just the number (%d)\n", racers); } }
     uint32_t message = value ? value : kValueBmg;
-    if (classRow && !gClassRealText) {
+    if (classRow) {
         const int k = ClassNumIndex(textControl);
         static int said = 0;
-        if (said < 30) { ++said; RT_LOGF("vs-racers", "class row value: set %d to %08X (text +%X, number %d of %zu, shown %d, arrived %d)\n", racers, textControl, textControl - gClassRowText, k, gClassNums.size(), gClassShown, int(ClassNumArrived(k))); }
-        if (k >= 0) gClassNums[size_t(k)].seen = true;
-        if (k >= 0 && !ClassNumArrived(k)) {
-            gClassNums[size_t(k)].pending = true; gClassNums[size_t(k)].option = option; gClassNums[size_t(k)].blank = true;
-            message = CustomMessages::LabelBmg(32u, std::string(), kValueBmg);
-            if (message == 0) message = value ? value : kValueBmg;
-        } else if (k >= 0) { gClassNums[size_t(k)].pending = false; gClassNums[size_t(k)].blank = false; }
+        if (said < 30) { ++said; RT_LOGF("vs-racers", "class row value: set %d to %08X (text +%X, number %d of %zu, shown %d)\n", racers, textControl, textControl - gClassRowText, k, gClassNums.size(), gClassShown); }
+        if (k >= 0) {
+            gClassNums[size_t(k)].seen = true; gClassNums[size_t(k)].blank = false;
+            if (gClassShown >= 0 && k != gClassShown) {   // a change: k is the new number
+                const int old = gClassShown;
+                gClassShown = k;
+                ClassNumBlank(ctx, old);
+                ClassNumHold(old, false);
+            }
+            if (k == gClassShown) ClassNumHold(k, true);
+        }
     }
     ctx->gpr[1] = sp; ctx->gpr[3] = textControl; ctx->gpr[4] = message; ctx->gpr[5] = info;
     Call(ctx, kSetMessage);
@@ -837,28 +854,16 @@ extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
         // touch) unless it's the shown one AND its slide pane "text_null" has stopped where the shown one rests. The new one appears
         // once it has arrived; nothing is drawn while sliding)
         static uint32_t heldFor = 0;
-        static uint32_t lastOption = ~0u;
-        auto blankText = [&](int k) {   // a number's text blank (the label slot 32: empty)
-            ClassNum& n = gClassNums[size_t(k)];
-            if (n.blank || !n.seen) return;
-            const CpuContext keep = *ctx;
-            const uint32_t sp = keep.gpr[1] - 0x100;
-            Memory::Write32(sp, keep.gpr[1]);
-            ctx->gpr[1] = sp; ctx->gpr[3] = sp + 0x10; Call(ctx, kTextInfoInit);
-            const uint32_t m = CustomMessages::LabelBmg(32u, std::string(), kValueBmg);
-            if (m != 0) { ctx->gpr[1] = sp; ctx->gpr[3] = n.control; ctx->gpr[4] = m; ctx->gpr[5] = sp + 0x10; Call(ctx, kSetMessage); n.blank = true; }
-            *ctx = keep;
-        };
         if (!slide) {
             if (heldFor != gClassRow.text) {
-                heldFor = gClassRow.text; gClassNums.clear(); gClassShown = -1; gClassChanged = false; lastOption = ~0u;
+                heldFor = gClassRow.text; gClassNums.clear(); gClassShown = -1;
                 const uint32_t children = Memory::Read32(gClassRow.text + 0x68), n = Memory::Read32(gClassRow.text + 0x78);
                 for (uint32_t i = 0; children != 0 && i < n && i < 8; ++i) {
                     const uint32_t c = Memory::Read32(children + i * 4);
                     if (c == 0) continue;
                     ClassNum m; m.control = c;
                     ForEachPane(Memory::Read32(c + 0xA8 + 0x14), 0, [&](uint32_t pane, int) { if (m.textNull == 0 && PaneName(pane) == "text_null") m.textNull = pane; });
-                    if (m.textNull != 0) m.lastX = Memory::ReadFloat32(m.textNull + 0x2C);
+                    if (m.textNull != 0) ForEachPane(m.textNull, 0, [&](uint32_t pane, int depth) { if (depth == 1) m.kids.emplace_back(pane, Memory::ReadFloat32(pane + 0x2C)); });
                     gClassNums.push_back(m);
                 }
                 float best = 1e9f;
@@ -867,45 +872,27 @@ extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
                     if (std::fabs(x) < std::fabs(best)) { best = x; gClassShown = int(i); }
                 }
                 gClassRest = gClassShown >= 0 ? best : 0.0f;
-                for (size_t i = 0; i < gClassNums.size(); ++i) RT_LOGF("vs-racers", "class row value: number %zu = %08X (text +%X), text_null %.1f\n", i, gClassNums[i].control, gClassNums[i].control - gClassRow.text, gClassNums[i].lastX);
+                for (size_t i = 0; i < gClassNums.size(); ++i) {
+                    std::string kids;
+                    for (const auto& [pane, x0] : gClassNums[i].kids) kids += " " + PaneName(pane) + "@" + std::to_string(int(x0));
+                    RT_LOGF("vs-racers", "class row value: number %zu = %08X (text +%X), text_null %.1f, under it:%s\n", i, gClassNums[i].control, gClassNums[i].control - gClassRow.text,
+                            gClassNums[i].textNull ? Memory::ReadFloat32(gClassNums[i].textNull + 0x2C) : 0.0f, kids.c_str());
+                }
                 RT_LOGF("vs-racers", "class row value: %zu number controls, shown %d, rest %.1f\n", gClassNums.size(), gClassShown, gClassRest);
             }
-            for (ClassNum& h : gClassNums) if (h.textNull != 0) {
-                const float x = Memory::ReadFloat32(h.textNull + 0x2C);
-                h.still = std::fabs(x - h.lastX) > 0.25f ? 0 : std::min(h.still + 1, 1000);
-                h.lastX = x;
+            // each frame: the shown one held where it rests, the others on their own place and blank
+            for (size_t i = 0; i < gClassNums.size(); ++i) {
+                if (int(i) == gClassShown) ClassNumHold(int(i), true);
+                else { ClassNumHold(int(i), false); ClassNumBlank(ctx, int(i)); }
             }
-            const uint32_t opt = Memory::Read32(gClassRow.row + kUpDownOption);
-            if (lastOption == ~0u) lastOption = opt;
-            if (opt != lastOption && gClassShown >= 0 && gClassNums.size() >= 2) {
-                lastOption = opt;
-                const int old = gClassShown;
-                // the new number: the one furthest from where the shown one rests (parked, or still sliding out)
-                int newer = -1; float fd = -1.0f;
-                for (size_t i = 0; i < gClassNums.size(); ++i) if (int(i) != old && gClassNums[i].textNull != 0) {
-                    const float d = std::fabs(gClassNums[i].lastX - gClassRest);
-                    if (d > fd) { fd = d; newer = int(i); }
-                }
-                if (newer >= 0) gClassShown = newer;
-                gClassChanged = true;
-                blankText(old);
-                static int said = 0;
-                if (said < 20) { ++said; RT_LOGF("vs-racers", "class row value: change to option %u, number %d shown (was %.1f from rest %.1f)\n", opt, gClassShown, fd, gClassRest); }
-            }
-            if (!gClassChanged && gClassShown >= 0 && gClassNums[size_t(gClassShown)].textNull != 0) gClassRest = gClassNums[size_t(gClassShown)].lastX;
-            if (gClassShown >= 0) {
-                ClassNum& n = gClassNums[size_t(gClassShown)];
-                if (n.pending && ClassNumArrived(gClassShown)) {
-                    gClassRealText = true;
-                    SetRowValue(ctx, n.control, n.option);
-                    gClassRealText = false;
-                    n.pending = false; n.blank = false;
-                    static int said = 0;
-                    if (said < 20) { ++said; RT_LOGF("vs-racers", "class row value: number %d arrived (x %.1f), text written\n", gClassShown, n.lastX); }
+            {   // (log: the shown one's slide pane while it moves, the first 40 frames of it)
+                static int said = 0; static float last = 0.0f;
+                if (gClassShown >= 0 && gClassNums[size_t(gClassShown)].textNull != 0) {
+                    const float x = Memory::ReadFloat32(gClassNums[size_t(gClassShown)].textNull + 0x2C);
+                    if (std::fabs(x - last) > 0.25f && said < 40) { ++said; RT_LOGF("vs-racers", "class row value: number %d slide pane at %.1f, held\n", gClassShown, x); }
+                    last = x;
                 }
             }
-            // a number not shown, still holding text (not set through the handler): blanked
-            for (size_t i = 0; i < gClassNums.size(); ++i) if (int(i) != gClassShown && gClassChanged) blankText(int(i));
         }
     }
     const uint32_t option = Memory::Read32(gClassRow.row + kUpDownOption);
