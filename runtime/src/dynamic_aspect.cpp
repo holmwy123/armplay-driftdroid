@@ -1726,7 +1726,23 @@ static void ArmPlayLoadPaneMtx(CpuContext* ctx, bool textBox) {
         else if (++drawsSince > 4000) { g_armplayClipBoxPane = 0; g_armplayClipCount = 0; g_armplayClipBoxHalf = 0.0f; }
     }
     if (g_armplayClipBoxPane != 0) {
+        static float boxY = 0.0f;
+        if (textBox && pane != g_armplayClipBoxPane && g_armplayClipBoxHalf > 0.0f && std::fabs(m[1][3] - boxY) < 30.0f) {
+            static int said2 = 0;          // (for the phone: every text drawn at the row's height, the first 80 off the box's middle)
+            if (said2 < 80 && std::fabs(m[0][3] - g_armplayClipBoxX) > 2.0f) {
+                ++said2;
+                const uint32_t parent = Memory::Read32(pane + 0x0Cu), grand = parent ? Memory::Read32(parent + 0x0Cu) : 0;
+                char nm[17] = {0}, pn[17] = {0}, gn[17] = {0};
+                for (int j = 0; j < 16; ++j) {
+                    nm[j] = static_cast<char>(Memory::Read8(pane + 0xBCu + j));
+                    if (parent) pn[j] = static_cast<char>(Memory::Read8(parent + 0xBCu + j));
+                    if (grand) gn[j] = static_cast<char>(Memory::Read8(grand + 0xBCu + j));
+                }
+                std::fprintf(stderr, "[class-text] %s/%s/%s %08X at %.1f,%.1f, box %.1f,%.1f\n", gn, pn, nm, pane, m[0][3], m[1][3], g_armplayClipBoxX, boxY);
+            }
+        }
         if (pane == g_armplayClipBoxPane) {
+            boxY = m[1][3];
             g_armplayClipBoxX = m[0][3];
             g_armplayClipBoxHalf = 0.5f * std::fabs(m[0][0]) * std::fabs(Memory::ReadFloat32(pane + 0x4Cu));
         } else if (g_armplayClipBoxHalf > 0.0f) {
