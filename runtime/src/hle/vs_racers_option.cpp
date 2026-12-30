@@ -535,7 +535,9 @@ void KeepPlaces() {
                 for (uint32_t i = 0; ch != 0 && i < n && i < 4; ++i) {
                     const uint32_t c = Memory::Read32(ch + i * 4);
                     if (c == 0) continue;
-                    std::snprintf(b, sizeof b, " (%08X %.0f/%.0f)", c, Memory::ReadFloat32(c + 4), Memory::ReadFloat32(c + 4 + 0x18));
+                    std::snprintf(b, sizeof b, " (%08X %.0f/%.0f/%.0f/%.0f v%u)", c, Memory::ReadFloat32(c + 4), Memory::ReadFloat32(c + 4 + 0x18),
+                                  Memory::ReadFloat32(c + 4 + 0x30), Memory::ReadFloat32(c + 4 + 0x48),
+                                  Memory::IsObjectRam(Memory::Read32(c + 0xA8 + 0x14)) ? unsigned(Memory::Read8(Memory::Read32(c + 0xA8 + 0x14) + 0xBB) & 1) : 9u);
                     line += b;
                 }
             }
