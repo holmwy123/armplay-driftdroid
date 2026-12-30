@@ -1751,6 +1751,17 @@ static void ArmPlayLoadPaneMtx(CpuContext* ctx, bool textBox) {
                                                        g_viewportState[0], g_viewportState[1], g_viewportState[2], g_viewportState[3], g_scissorLeft, g_scissorTop, g_scissorWidth, g_scissorHeight); }
             }
             if (boxOk) for (int i = 0; i < g_armplayClipCount; ++i) if (g_armplayClipPanes[i] == pane) { number = true; break; }
+            if (textBox) {   // (diagnostics: which text boxes are drawn through here while the class page is on, the first 40 by name)
+                static std::unordered_set<uint32_t> seenT; static int saidT = 0;
+                if (saidT < 40 && seenT.insert(pane).second) {
+                    ++saidT;
+                    const uint32_t parent = Memory::Read32(pane + 0x0Cu);
+                    char nm[17] = {0}, pn[17] = {0};
+                    for (int j = 0; j < 16; ++j) { nm[j] = static_cast<char>(Memory::Read8(pane + 0xBCu + j)); if (parent) pn[j] = static_cast<char>(Memory::Read8(parent + 0xBCu + j)); }
+                    bool mine = false; for (int i = 0; i < g_armplayClipCount; ++i) mine = mine || g_armplayClipPanes[i] == pane;
+                    std::fprintf(stderr, "[class-clip] text %s/%s %08X at %.1f,%.1f%s\n", pn, nm, pane, m[0][3], m[1][3], mine ? " (a number's)" : "");
+                }
+            }
         }
         if (number) {
             const int32_t l = std::max(boxL, g_scissorLeft), t = std::max(boxT, g_scissorTop);
