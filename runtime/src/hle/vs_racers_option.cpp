@@ -707,7 +707,16 @@ extern "C" void GpClassSelect_CreateControl_8083f7b0(CpuContext* ctx) {
                 for (uint32_t i = 0; ch != 0 && i < n && i < 8; ++i) {
                     const uint32_t c = Memory::Read32(ch + i * 4);
                     if (c == 0) continue;
+                    const float was = Memory::ReadFloat32(c + 4);
                     for (uint32_t r = 0; r < 2; ++r) Memory::WriteFloat32(c + 4 + r * 0x18, Memory::ReadFloat32(c + 4 + r * 0x18) / k);
+                    // (the value's two numbers keep the value's place in their record 1 (both said 67 on the phone with the value moved to
+                    // 49, so the number was drawn 18 to the right of the box and counted as away, hidden): moved with it)
+                    const float by = Memory::ReadFloat32(c + 4) - was;
+                    const uint32_t nch = Memory::Read32(c + 0x68), nn = Memory::Read32(c + 0x78);
+                    for (uint32_t j = 0; nch != 0 && j < nn && j < 4; ++j) {
+                        const uint32_t num = Memory::Read32(nch + j * 4);
+                        if (num != 0) Memory::WriteFloat32(num + 4 + 0x18, Memory::ReadFloat32(num + 4 + 0x18) + by);
+                    }
                 }
                 int moved = 0;
                 ForEachPane(Memory::Read32(row + 0xA8 + 0x14), 0, [&](uint32_t pane, int depth) {
