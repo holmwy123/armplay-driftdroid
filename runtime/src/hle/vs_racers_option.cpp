@@ -797,7 +797,7 @@ extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
         // own positions: while one is away from where it rests it isn't drawn, so the number changes in place. ARMPLAY_CLASS_SLIDE=1:
         // the game's slide
         static const bool slide = [] { const char* v = std::getenv("ARMPLAY_CLASS_SLIDE"); return v && v[0] == '1'; }();
-        struct Held { uint32_t control; float x0; bool hidden; };
+        struct Held { uint32_t control; float x0; bool hidden; std::vector<std::pair<uint32_t, float>> panes; };
         static uint32_t heldFor = 0;
         static std::vector<Held> held;
         if (!slide) {
@@ -806,7 +806,10 @@ extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
                 const uint32_t children = Memory::Read32(gClassRow.text + 0x68), n = Memory::Read32(gClassRow.text + 0x78);
                 for (uint32_t i = 0; children != 0 && i < n && i < 8; ++i) {
                     const uint32_t c = Memory::Read32(children + i * 4);
-                    if (c != 0) held.push_back({c, Memory::ReadFloat32(c + 4), false});
+                    if (c != 0) {
+                        held.push_back({c, Memory::ReadFloat32(c + 4), false, {}});
+                        ForEachPane(Memory::Read32(c + 0xA8 + 0x14), 0, [&](uint32_t pane, int) { held.back().panes.emplace_back(pane, Memory::ReadFloat32(pane + 0x2C)); });
+                    }
                     if (c != 0) RT_LOGF("vs-racers", "class row value: number control %u at %.1f\n", i, Memory::ReadFloat32(c + 4));
                 }
                 RT_LOGF("vs-racers", "class row value: %zu number controls\n", held.size());
@@ -821,7 +824,10 @@ extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
                 // 2026-12-29. Record 2 is the slide's offset: a number parked to the side has its own, a page sliding in gives the value and
                 // the numbers the same one)
                 const float valueSlide = Memory::ReadFloat32(gClassRow.text + 4 + 0x30);
-                const bool away = std::fabs(Memory::ReadFloat32(h.control + 4)) > 1.0f || std::fabs(Memory::ReadFloat32(h.control + 4 + 0x30) - valueSlide) > 1.0f;
+                bool away = std::fabs(Memory::ReadFloat32(h.control + 4)) > 1.0f || std::fabs(Memory::ReadFloat32(h.control + 4 + 0x30) - valueSlide) > 1.0f;
+                // (2026-12-29 phone log: neither record moved, and the numbers' panes aren't drawn through the pane matrix hook: the slide
+                // is the numbers' own pane animation. Any of its panes off where it was when the row was built: away)
+                for (const auto& [pane, x0] : h.panes) if (std::fabs(Memory::ReadFloat32(pane + 0x2C) - x0) > 1.0f) { away = true; break; }
                 const uint8_t flag = Memory::Read8(root + 0xBB);
                 if (away && (flag & 1)) { Memory::Write8(root + 0xBB, flag & ~1); h.hidden = true; }
                 else if (!away && h.hidden) { Memory::Write8(root + 0xBB, flag | 1); h.hidden = false; }
