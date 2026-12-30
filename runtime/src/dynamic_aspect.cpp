@@ -1729,7 +1729,9 @@ static void ArmPlayLoadPaneMtx(CpuContext* ctx, bool textBox) {
         static float boxY = 0.0f;
         if (textBox && pane != g_armplayClipBoxPane && g_armplayClipBoxHalf > 0.0f && std::fabs(m[1][3] - boxY) < 30.0f) {
             static int said2 = 0;          // (for the phone: every text drawn at the row's height, the first 80 off the box's middle)
-            if (said2 < 80 && std::fabs(m[0][3] - g_armplayClipBoxX) > 2.0f) {
+            static std::unordered_set<uint64_t> seen2;          // (each pane at each place, to 10 units, once)
+            const uint64_t key2 = (static_cast<uint64_t>(pane) << 20) ^ static_cast<uint64_t>(static_cast<int64_t>(m[0][3] / 10.0f) & 0xFFFFF);
+            if (said2 < 80 && std::fabs(m[0][3] - g_armplayClipBoxX) > 2.0f && seen2.insert(key2).second) {
                 ++said2;
                 const uint32_t parent = Memory::Read32(pane + 0x0Cu), grand = parent ? Memory::Read32(parent + 0x0Cu) : 0;
                 char nm[17] = {0}, pn[17] = {0}, gn[17] = {0};
