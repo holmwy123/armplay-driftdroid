@@ -219,30 +219,33 @@ uint32_t BuildRow(CpuContext* ctx, uint32_t page, const RacersPage& kind, bool h
 // its text pane against the slide pane ("text_null", which the game's animation moves; its child panes the animation doesn't
 // touch), and the other number is blank. The switch is made in the game's own handler (SetRowValue), before that frame is drawn:
 // the new number becomes the shown one (held in place) and the old one is blanked.
-struct ClassNum { uint32_t control = 0, textNull = 0; std::vector<std::pair<uint32_t, float>> kids; bool blank = false; bool seen = false; };   // kids: text_null's child panes, their own x; seen: the game's handler wrote its text (SetMessage on it is safe)
+struct ClassNum { uint32_t control = 0, textNull = 0; std::vector<std::pair<uint32_t, float>> kids; bool blank = false; bool seen = false; float prevX = 0.0f; bool hasPrev = false; };   // kids: text_null's child panes, their own x; seen: the game's handler wrote its text (SetMessage on it is safe)
 std::vector<ClassNum> gClassNums;
 int gClassShown = -1;
 float gClassRest = 0.0f;
 int ClassNumIndex(uint32_t control) { for (size_t i = 0; i < gClassNums.size(); ++i) if (gClassNums[i].control == control) return int(i); return -1; }
-// the shown number's text where it rests (held = true), or back on its own place
-void ClassNumHold(int i, bool held) {
-    if (i < 0 || size_t(i) >= gClassNums.size()) return;
-    const ClassNum& n = gClassNums[size_t(i)];
-    if (n.textNull == 0) return;
-    const float off = held ? gClassRest - Memory::ReadFloat32(n.textNull + 0x2C) : 0.0f;
-    for (const auto& [pane, x0] : n.kids) if (Memory::IsObjectRam(pane)) Memory::WriteFloat32(pane + 0x2C, x0 + off);
+// (user 2026-12-30, phone: held still in the middle "it doesn't feel like it's switching") A number's text follows the game's slide
+// at a fraction of its distance (ARMPLAY_CLASS_SLIDE_SCALE, 0.22: 239 units becomes 53, inside the box), so the numbers still slide
+// past each other and fade as the game does, only inside the box. The game moves the slide pane after this runs and before the
+// frame is drawn (phone video: the held number lagged behind by a frame's move), so the pane's next place is guessed from its last
+// move.
+float ClassSlideScale() {
+    static const float f = [] { const char* v = std::getenv("ARMPLAY_CLASS_SLIDE_SCALE"); return v ? float(std::atof(v)) : 0.22f; }();
+    return f;
 }
-void ClassNumBlank(CpuContext* ctx, int i) {   // a number's text blank (label slot 32: empty)
+void ClassNumHold(int i, bool predict) {
     if (i < 0 || size_t(i) >= gClassNums.size()) return;
     ClassNum& n = gClassNums[size_t(i)];
-    if (n.blank || !n.seen) return;
-    const CpuContext keep = *ctx;
-    const uint32_t sp = keep.gpr[1] - 0x100;
-    Memory::Write32(sp, keep.gpr[1]);
-    ctx->gpr[1] = sp; ctx->gpr[3] = sp + 0x10; Call(ctx, kTextInfoInit);
-    const uint32_t m = CustomMessages::LabelBmg(32u, std::string(), kValueBmg);
-    if (m != 0) { ctx->gpr[1] = sp; ctx->gpr[3] = n.control; ctx->gpr[4] = m; ctx->gpr[5] = sp + 0x10; Call(ctx, kSetMessage); n.blank = true; }
-    *ctx = keep;
+    if (n.textNull == 0) return;
+    const float x = Memory::ReadFloat32(n.textNull + 0x2C);
+    float next = x;
+    if (predict && n.hasPrev) {
+        next = x + (x - n.prevX);
+        if ((x - gClassRest) * (next - gClassRest) < 0.0f) next = gClassRest;   // (not past where it rests)
+    }
+    if (predict) { n.prevX = x; n.hasPrev = true; }
+    const float off = -(next - gClassRest) * (1.0f - ClassSlideScale());
+    for (const auto& [pane, x0] : n.kids) if (Memory::IsObjectRam(pane)) Memory::WriteFloat32(pane + 0x2C, x0 + off);
 }
 
 // infoAt: where the Text::Info goes (0: the stack, as in the VS page's own handler, whose message is done before it returns;
@@ -270,13 +273,8 @@ void SetRowValue(CpuContext* ctx, uint32_t textControl, uint32_t option, uint32_
         if (said < 30) { ++said; RT_LOGF("vs-racers", "class row value: set %d to %08X (text +%X, number %d of %zu, shown %d)\n", racers, textControl, textControl - gClassRowText, k, gClassNums.size(), gClassShown); }
         if (k >= 0) {
             gClassNums[size_t(k)].seen = true; gClassNums[size_t(k)].blank = false;
-            if (gClassShown >= 0 && k != gClassShown) {   // a change: k is the new number
-                const int old = gClassShown;
-                gClassShown = k;
-                ClassNumBlank(ctx, old);
-                ClassNumHold(old, false);
-            }
-            if (k == gClassShown) ClassNumHold(k, true);
+            if (gClassShown >= 0 && k != gClassShown) gClassShown = k;   // a change: k is the new number
+            ClassNumHold(k, false);
         }
     }
     ctx->gpr[1] = sp; ctx->gpr[3] = textControl; ctx->gpr[4] = message; ctx->gpr[5] = info;
@@ -881,15 +879,12 @@ extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
                 RT_LOGF("vs-racers", "class row value: %zu number controls, shown %d, rest %.1f\n", gClassNums.size(), gClassShown, gClassRest);
             }
             // each frame: the shown one held where it rests, the others on their own place and blank
-            for (size_t i = 0; i < gClassNums.size(); ++i) {
-                if (int(i) == gClassShown) ClassNumHold(int(i), true);
-                else { ClassNumHold(int(i), false); ClassNumBlank(ctx, int(i)); }
-            }
+            for (size_t i = 0; i < gClassNums.size(); ++i) ClassNumHold(int(i), true);
             {   // (log: the shown one's slide pane while it moves, the first 40 frames of it)
                 static int said = 0; static float last = 0.0f;
                 if (gClassShown >= 0 && gClassNums[size_t(gClassShown)].textNull != 0) {
                     const float x = Memory::ReadFloat32(gClassNums[size_t(gClassShown)].textNull + 0x2C);
-                    if (std::fabs(x - last) > 0.25f && said < 40) { ++said; RT_LOGF("vs-racers", "class row value: number %d slide pane at %.1f, held\n", gClassShown, x); }
+                    if (std::fabs(x - last) > 0.25f && said < 40) { ++said; RT_LOGF("vs-racers", "class row value: number %d slide pane at %.1f, drawn at %.1f\n", gClassShown, x, gClassRest + (x - gClassRest) * ClassSlideScale()); }
                     last = x;
                 }
             }
