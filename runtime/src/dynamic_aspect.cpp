@@ -1732,7 +1732,16 @@ static void ArmPlayLoadPaneMtx(CpuContext* ctx, bool textBox) {
         } else if (g_armplayClipBoxHalf > 0.0f) {
             for (int i = 0; i < g_armplayClipCount; ++i) {
                 if (g_armplayClipPanes[i] != pane) continue;
-                if (std::fabs(m[0][3] - g_armplayClipBoxX) > g_armplayClipBoxHalf) for (int r = 0; r < 3; ++r) for (int c = 0; c < 4; ++c) m[r][c] = 0.0f;
+                const bool out = std::fabs(m[0][3] - g_armplayClipBoxX) > g_armplayClipBoxHalf;
+                static int said = 0;          // (for the phone: where the numbers' panes are drawn against the box, the first 60 times one is off its middle)
+                if (said < 60 && std::fabs(m[0][3] - g_armplayClipBoxX) > 2.0f) {
+                    ++said;
+                    char nm[17] = {0};
+                    for (int j = 0; j < 16; ++j) nm[j] = static_cast<char>(Memory::Read8(pane + 0xBCu + j));
+                    std::fprintf(stderr, "[class-clip] %s %08X at %.1f, box %.1f half %.1f text %d -> %s\n", nm, pane, m[0][3], g_armplayClipBoxX, g_armplayClipBoxHalf,
+                                 textBox ? 1 : 0, out ? "not drawn" : "drawn");
+                }
+                if (out) for (int r = 0; r < 3; ++r) for (int c = 0; c < 4; ++c) m[r][c] = 0.0f;
                 break;
             }
         }
