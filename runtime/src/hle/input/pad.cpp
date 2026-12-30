@@ -337,9 +337,10 @@ static void ArmPlayTestAutopilot(PADStatus* statuses)
                 const bool press = t >= 240u && (t - 240u) % 120u < 6u;
                 const uint32_t step = t >= 240u ? (t - 240u) / 120u : 99u;
                 if (press && step < 3u) p.button = PAD_BUTTON_DOWN;
-                else if (press && step < 6u) p.button = PAD_BUTTON_RIGHT;
+                else if (press && step < 5u) p.button = PAD_BUTTON_RIGHT;
+                else if (press && step == 5u) p.button = PAD_BUTTON_LEFT;          // (and one left: both slide directions, 2026-12-30)
                 else if (press && step == 6u) p.button = PAD_BUTTON_UP;          // (back to a class button: A on the row does nothing)
-                if (press && (t - 240u) % 120u == 0u && step < 7u) std::fprintf(stderr, "[armplay] autopilot: class page %s\n", step < 3u ? "down" : step < 6u ? "right" : "up");
+                if (press && (t - 240u) % 120u == 0u && step < 7u) std::fprintf(stderr, "[armplay] autopilot: class page %s\n", step < 3u ? "down" : step < 5u ? "right" : step == 5u ? "left" : "up");
                 return;
             }
         }

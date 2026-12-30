@@ -929,6 +929,20 @@ extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
             }
             // each frame: the shown one held where it rests, the others on their own place and blank
             for (size_t i = 0; i < gClassNums.size(); ++i) ClassNumHold(int(i), true);
+            {   // (log: both numbers' slide panes and their alpha while either moves, the first 60 frames)
+                static int said = 0; static float l0 = 0.0f, l1 = 0.0f;
+                if (gClassNums.size() >= 2 && gClassNums[0].textNull && gClassNums[1].textNull) {
+                    const float x0 = Memory::ReadFloat32(gClassNums[0].textNull + 0x2C), x1 = Memory::ReadFloat32(gClassNums[1].textNull + 0x2C);
+                    if ((std::fabs(x0 - l0) > 0.25f || std::fabs(x1 - l1) > 0.25f) && said < 60) {
+                        ++said;
+                        const uint32_t r0 = Memory::Read32(gClassNums[0].control + 0xA8 + 0x14), r1 = Memory::Read32(gClassNums[1].control + 0xA8 + 0x14);
+                        RT_LOGF("vs-racers", "class row value: slide: number 0 at %.1f (alpha %u/%u, root x %.1f sx %.2f), number 1 at %.1f (alpha %u/%u, root x %.1f sx %.2f), shown %d\n",
+                                x0, Memory::Read8(gClassNums[0].textNull + 0xB8), Memory::Read8(gClassNums[0].textNull + 0xB9), Memory::ReadFloat32(r0 + 0x2C), Memory::ReadFloat32(r0 + 0x44),
+                                x1, Memory::Read8(gClassNums[1].textNull + 0xB8), Memory::Read8(gClassNums[1].textNull + 0xB9), Memory::ReadFloat32(r1 + 0x2C), Memory::ReadFloat32(r1 + 0x44), gClassShown);
+                    }
+                    l0 = x0; l1 = x1;
+                }
+            }
             {   // (log: the shown one's slide pane while it moves, the first 40 frames of it)
                 static int said = 0; static float last = 0.0f;
                 if (gClassShown >= 0 && gClassNums[size_t(gClassShown)].textNull != 0) {
