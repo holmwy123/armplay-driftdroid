@@ -841,6 +841,11 @@ extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
                 }
                 h.still = moved ? 0 : std::min(h.still + 1, 1000);
                 away = away || h.still < 2;
+                // (PC log 2026-12-30: the slide is the number's text_null pane, parked at +239 and slid to 0; off its box's middle by
+                // more than 20 units: away, wherever it stands. ARMPLAY_CLASS_HIDE_ALL=1: always away, to see the hiding work)
+                for (const auto& pr : h.panes) if (PaneName(pr.first) == "text_null" && std::fabs(Memory::ReadFloat32(pr.first + 0x2C)) > 20.0f) away = true;
+                static const bool hideAll = [] { const char* v = std::getenv("ARMPLAY_CLASS_HIDE_ALL"); return v && v[0] == '1'; }();
+                if (hideAll) away = true;
                 const uint8_t flag = Memory::Read8(root + 0xBB);
                 {   // (log: each number's away/back, the first 40)
                     static int flips = 0; static std::vector<std::pair<uint32_t, bool>> last;
