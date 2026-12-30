@@ -787,7 +787,9 @@ extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
                 if (!Memory::IsObjectRam(root)) continue;
                 // (they rest at the value's middle, 0. Record 3 is where it's drawn (place + slide); on the phone the number not in use was
                 // parked off to the right with record 0 at 0, and showed there, 2026-12-29 video)
-                const bool away = std::fabs(Memory::ReadFloat32(h.control + 4)) > 1.0f || std::fabs(Memory::ReadFloat32(h.control + 4 + 0x48)) > 1.0f;
+                // (record 3 counts from the screen's middle, the value's own record 3 included: the PC showed both numbers at 67 there)
+                const float valueAt = Memory::ReadFloat32(gClassRow.text + 4 + 0x48);
+                const bool away = std::fabs(Memory::ReadFloat32(h.control + 4)) > 1.0f || std::fabs(Memory::ReadFloat32(h.control + 4 + 0x48) - valueAt) > 1.0f;
                 const uint8_t flag = Memory::Read8(root + 0xBB);
                 if (away && (flag & 1)) { Memory::Write8(root + 0xBB, flag & ~1); h.hidden = true; }
                 else if (!away && h.hidden) { Memory::Write8(root + 0xBB, flag | 1); h.hidden = false; }
