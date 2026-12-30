@@ -699,7 +699,7 @@ extern "C" void GpClassSelect_CreateControl_8083f7b0(CpuContext* ctx) {
             // (pause_w_null) moved right so the bar's squeeze is about the middle. ARMPLAY_CLASS_WIDE_K (1: off), _WIDE_DX for tests
             const uint32_t sm = Memory::Read32(MKW_GADDR(80386000));
             static const float k = [] { const char* v = std::getenv("ARMPLAY_CLASS_WIDE_K"); return v ? float(std::atof(v)) : 832.0f / 608.0f; }();
-            static const float dx = [] { const char* v = std::getenv("ARMPLAY_CLASS_WIDE_DX"); return v ? float(std::atof(v)) : 108.0f; }();
+            static const float dx = [] { const char* v = std::getenv("ARMPLAY_CLASS_WIDE_DX"); return v ? float(std::atof(v)) : 67.0f; }();   // (108 put the bar 45 too far right on the phone, 144 for 108: 67)
             if (sm != 0 && Memory::Read32(sm + 0x58) == 1 && k > 1.001f) {
                 const uint32_t ch = Memory::Read32(row + 0x68), n = Memory::Read32(row + 0x78);
                 for (uint32_t i = 0; ch != 0 && i < n && i < 8; ++i) {
@@ -783,7 +783,9 @@ extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
             for (Held& h : held) {
                 const uint32_t root = Memory::Read32(h.control + 0xA8 + 0x14);
                 if (!Memory::IsObjectRam(root)) continue;
-                const bool away = std::fabs(Memory::ReadFloat32(h.control + 4)) > 1.0f;   // (they rest at the value's middle, 0)
+                // (they rest at the value's middle, 0. Record 3 is where it's drawn (place + slide); on the phone the number not in use was
+                // parked off to the right with record 0 at 0, and showed there, 2026-12-29 video)
+                const bool away = std::fabs(Memory::ReadFloat32(h.control + 4)) > 1.0f || std::fabs(Memory::ReadFloat32(h.control + 4 + 0x48)) > 1.0f;
                 const uint8_t flag = Memory::Read8(root + 0xBB);
                 if (away && (flag & 1)) { Memory::Write8(root + 0xBB, flag & ~1); h.hidden = true; }
                 else if (!away && h.hidden) { Memory::Write8(root + 0xBB, flag | 1); h.hidden = false; }
