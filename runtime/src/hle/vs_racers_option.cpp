@@ -797,7 +797,8 @@ extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
         // own positions: while one is away from where it rests it isn't drawn, so the number changes in place. ARMPLAY_CLASS_SLIDE=1:
         // the game's slide
         static const bool slide = [] { const char* v = std::getenv("ARMPLAY_CLASS_SLIDE"); return v && v[0] == '1'; }();
-        struct Held { uint32_t control; float x0; bool hidden; std::vector<std::pair<uint32_t, float>> panes; int still = 0; float sx = 1.0f, sy = 1.0f, csx = 1.0f, csy = 1.0f; };
+        struct Held { uint32_t control; float x0; bool hidden; std::vector<std::pair<uint32_t, float>> panes; int still = 0; float sx = 1.0f, sy = 1.0f, csx = 1.0f, csy = 1.0f; uint32_t textNull = 0; bool away = false; };
+        static float restX = 0.0f;   // where the shown number's text_null rests (the one shown when the page opens)
         static uint32_t heldFor = 0;
         static std::vector<Held> held;
         if (!slide) {
@@ -812,9 +813,19 @@ extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
                     }
                     if (c != 0) RT_LOGF("vs-racers", "class row value: number control %u at %.1f\n", i, Memory::ReadFloat32(c + 4));
                 }
-                RT_LOGF("vs-racers", "class row value: %zu number controls\n", held.size());
+                // (user 2026-12-30, phone: with "text_null off 0 by more than 20 is away" the number showed at first and never came back
+                // after a change: on the phone the shown number doesn't rest at 0. Where it rests: the text_null nearest 0 when the page opens)
+                float best = 1e9f;
+                for (Held& h : held) for (const auto& pr : h.panes) if (PaneName(pr.first) == "text_null") {
+                    h.textNull = pr.first;
+                    const float x = Memory::ReadFloat32(pr.first + 0x2C);
+                    if (std::fabs(x) < std::fabs(best)) best = x;
+                }
+                restX = best < 1e8f ? best : 0.0f;
+                RT_LOGF("vs-racers", "class row value: %zu number controls, rest %.1f\n", held.size(), restX);
             }
             for (Held& h : held) {
+                h.away = false;
                 const uint32_t root = Memory::Read32(h.control + 0xA8 + 0x14);
                 if (!Memory::IsObjectRam(root)) continue;
                 // (they rest at the value's middle, 0. Record 3 is where it's drawn (place + slide); on the phone the number not in use was
@@ -843,9 +854,34 @@ extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
                 away = away || h.still < 2;
                 // (PC log 2026-12-30: the slide is the number's text_null pane, parked at +239 and slid to 0; off its box's middle by
                 // more than 20 units: away, wherever it stands. ARMPLAY_CLASS_HIDE_ALL=1: always away, to see the hiding work)
-                for (const auto& pr : h.panes) if (PaneName(pr.first) == "text_null" && std::fabs(Memory::ReadFloat32(pr.first + 0x2C)) > 20.0f) away = true;
+                if (h.textNull != 0 && std::fabs(Memory::ReadFloat32(h.textNull + 0x2C) - restX) > 20.0f) away = true;
                 static const bool hideAll = [] { const char* v = std::getenv("ARMPLAY_CLASS_HIDE_ALL"); return v && v[0] == '1'; }();
                 if (hideAll) away = true;
+                h.away = away;
+            }
+            // (never an empty box: when every number is away but all have stood still for 6 frames, the slide is over; the one whose
+            // text_null is nearest where the shown number rested is shown, and that becomes where it rests)
+            {
+                bool allAway = !held.empty(), allStill = true;
+                Held* nearest = nullptr; float nd = 1e9f;
+                for (Held& h : held) {
+                    if (!h.away) allAway = false;
+                    if (h.still < 6) allStill = false;
+                    if (h.textNull != 0) { const float d = std::fabs(Memory::ReadFloat32(h.textNull + 0x2C) - restX); if (d < nd) { nd = d; nearest = &h; } }
+                }
+                static const bool hideAll = [] { const char* v = std::getenv("ARMPLAY_CLASS_HIDE_ALL"); return v && v[0] == '1'; }();
+                if (allAway && allStill && nearest != nullptr && !hideAll) {
+                    nearest->away = false;
+                    const float x = Memory::ReadFloat32(nearest->textNull + 0x2C);
+                    static int said = 0;
+                    if (said < 10) { ++said; RT_LOGF("vs-racers", "class row value: all numbers away and still, shown %08X, rest %.1f -> %.1f\n", nearest->control, restX, x); }
+                    restX = x;
+                }
+            }
+            for (Held& h : held) {
+                const uint32_t root = Memory::Read32(h.control + 0xA8 + 0x14);
+                if (!Memory::IsObjectRam(root)) continue;
+                const bool away = h.away;
                 const uint8_t flag = Memory::Read8(root + 0xBB);
                 {   // (log: each number's away/back, the first 40)
                     static int flips = 0; static std::vector<std::pair<uint32_t, bool>> last;
