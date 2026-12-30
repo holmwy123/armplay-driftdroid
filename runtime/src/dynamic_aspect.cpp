@@ -1470,6 +1470,7 @@ int g_armplayWatchDraws[160];
 uint32_t g_armplayClipBoxPane = 0, g_armplayClipPanes[48];
 int g_armplayClipCount = 0;
 float g_armplayClipBoxX = 0.0f, g_armplayClipBoxHalf = 0.0f;
+uint32_t g_armplayClipStamp = 0;
 static void ArmPlayLoadPaneMtx(CpuContext* ctx, bool textBox) {
     const uint32_t pane = ctx->gpr[3];
     const uint32_t drawInfo = ctx->gpr[4];
@@ -1719,6 +1720,11 @@ static void ArmPlayLoadPaneMtx(CpuContext* ctx, bool textBox) {
     // (armplayBigRacesClassRacers, user 2026-12-29 phone video: the next number still showed for two frames past the right arrow as it
     // slid in) the class page's Racers number is drawn only inside its box: the box's frame pane gives where the box is drawn, and a
     // number pane whose middle is outside it is drawn as nothing (its matrix zeroed)
+    if (g_armplayClipBoxPane != 0) {          // (only while the class page runs: it stamps g_armplayClipStamp every frame; 4000 pane draws without a
+        static uint32_t seenStamp = 0, drawsSince = 0;          // new stamp and the page is gone, its panes' memory may be another's)
+        if (g_armplayClipStamp != seenStamp) { seenStamp = g_armplayClipStamp; drawsSince = 0; }
+        else if (++drawsSince > 4000) { g_armplayClipBoxPane = 0; g_armplayClipCount = 0; g_armplayClipBoxHalf = 0.0f; }
+    }
     if (g_armplayClipBoxPane != 0) {
         if (pane == g_armplayClipBoxPane) {
             g_armplayClipBoxX = m[0][3];

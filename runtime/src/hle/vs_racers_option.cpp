@@ -520,6 +520,7 @@ extern int g_armplayWatchDraws[160];
 extern uint32_t g_armplayClipBoxPane, g_armplayClipPanes[48];
 extern int g_armplayClipCount;
 extern float g_armplayClipBoxX, g_armplayClipBoxHalf;
+extern uint32_t g_armplayClipStamp;
 std::vector<HeldPlace> gClassPlaces;
 void HoldPlace(uint32_t c) { if (c != 0) gClassPlaces.push_back({c, Memory::ReadFloat32(c + 4), Memory::ReadFloat32(c + 8)}); }
 // a control's place: 4 records of 0x18 (x at +0, y at +4): 0 and 1 where the layout put it, 2 the slide-in's offset, 3 the sum (PC log)
@@ -789,6 +790,7 @@ extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
     MKW_GUEST_NEXT(8083F914)(ctx);
     if (gClassRow.page != page || gClassRow.row == 0) return;
     g_classRowFrames.fetch_add(1, std::memory_order_relaxed);
+    ++g_armplayClipStamp;          // (the number's box clip stays on while this runs)
     KeepPlaces();
     {   // (user 2026-12-29, phone video: on a change the number slid out past the right arrow and the next slid in from past it; the
         // VS rows' slide is longer than this narrower box) the value's two number controls (children of the value text) slide by their
