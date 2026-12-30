@@ -517,6 +517,9 @@ extern uint32_t g_armplayWatchPanes[160];
 extern const char* g_armplayWatchWhat[160];
 extern int g_armplayWatchCount;
 extern int g_armplayWatchDraws[160];
+extern uint32_t g_armplayClipBoxPane, g_armplayClipPanes[48];
+extern int g_armplayClipCount;
+extern float g_armplayClipBoxX, g_armplayClipBoxHalf;
 std::vector<HeldPlace> gClassPlaces;
 void HoldPlace(uint32_t c) { if (c != 0) gClassPlaces.push_back({c, Memory::ReadFloat32(c + 4), Memory::ReadFloat32(c + 8)}); }
 // a control's place: 4 records of 0x18 (x at +0, y at +4): 0 and 1 where the layout put it, 2 the slide-in's offset, 3 the sum (PC log)
@@ -724,6 +727,21 @@ extern "C" void GpClassSelect_CreateControl_8083f7b0(CpuContext* ctx) {
                 });
                 RT_LOGF("vs-racers", "class row: 16:9 menus: arrows and box 1/%.3f as far out, the bar moved %+.0f (%d)\n", k, dx, moved);
             }
+        }
+        {   // the number is drawn only inside its box (dynamic_aspect.cpp's pane drawing): the box's frame (fuchi_black of the value) and
+            // every pane of the value's two number controls
+            g_armplayClipBoxPane = 0; g_armplayClipCount = 0; g_armplayClipBoxHalf = 0.0f;
+            const uint32_t value = gClassRow.text;
+            ForEachPane(Memory::Read32(value + 0xA8 + 0x14), 0, [&](uint32_t pane, int) {
+                if (g_armplayClipBoxPane == 0 && PaneName(pane) == "fuchi_black") g_armplayClipBoxPane = pane;
+            });
+            const uint32_t nch = Memory::Read32(value + 0x68), nn = Memory::Read32(value + 0x78);
+            for (uint32_t j = 0; nch != 0 && j < nn && j < 4; ++j) {
+                const uint32_t num = Memory::Read32(nch + j * 4);
+                if (num == 0) continue;
+                ForEachPane(Memory::Read32(num + 0xA8 + 0x14), 0, [&](uint32_t pane, int) { if (g_armplayClipCount < 48) g_armplayClipPanes[g_armplayClipCount++] = pane; });
+            }
+            RT_LOGF("vs-racers", "class row value: drawn only inside its box (%08X, %d number panes)\n", g_armplayClipBoxPane, g_armplayClipCount);
         }
         {   // (diagnostics: where the row's panes are drawn, dynamic_aspect.cpp) every pane of the row and its controls, once each
             g_armplayWatchCount = 0;

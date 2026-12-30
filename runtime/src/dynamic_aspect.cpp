@@ -1467,6 +1467,9 @@ uint32_t g_armplayWatchPanes[160];
 const char* g_armplayWatchWhat[160];
 int g_armplayWatchCount = 0;
 int g_armplayWatchDraws[160];
+uint32_t g_armplayClipBoxPane = 0, g_armplayClipPanes[48];
+int g_armplayClipCount = 0;
+float g_armplayClipBoxX = 0.0f, g_armplayClipBoxHalf = 0.0f;
 static void ArmPlayLoadPaneMtx(CpuContext* ctx, bool textBox) {
     const uint32_t pane = ctx->gpr[3];
     const uint32_t drawInfo = ctx->gpr[4];
@@ -1710,6 +1713,21 @@ static void ArmPlayLoadPaneMtx(CpuContext* ctx, bool textBox) {
                     std::fprintf(stderr, "[edge-log] %s %s/%s/%s at %.2f half-width %.2f (frame halves, screen %.2f) text %d\n", race ? "race" : "menu", gn, an, pn,
                                  px / frameHalf, halfW / frameHalf, screenHalf / frameHalf, textBox ? 1 : 0);
                 }
+            }
+        }
+    }
+    // (armplayBigRacesClassRacers, user 2026-12-29 phone video: the next number still showed for two frames past the right arrow as it
+    // slid in) the class page's Racers number is drawn only inside its box: the box's frame pane gives where the box is drawn, and a
+    // number pane whose middle is outside it is drawn as nothing (its matrix zeroed)
+    if (g_armplayClipBoxPane != 0) {
+        if (pane == g_armplayClipBoxPane) {
+            g_armplayClipBoxX = m[0][3];
+            g_armplayClipBoxHalf = 0.5f * std::fabs(m[0][0]) * std::fabs(Memory::ReadFloat32(pane + 0x4Cu));
+        } else if (g_armplayClipBoxHalf > 0.0f) {
+            for (int i = 0; i < g_armplayClipCount; ++i) {
+                if (g_armplayClipPanes[i] != pane) continue;
+                if (std::fabs(m[0][3] - g_armplayClipBoxX) > g_armplayClipBoxHalf) for (int r = 0; r < 3; ++r) for (int c = 0; c < 4; ++c) m[r][c] = 0.0f;
+                break;
             }
         }
     }
