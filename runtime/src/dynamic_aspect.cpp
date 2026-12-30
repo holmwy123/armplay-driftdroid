@@ -1467,6 +1467,7 @@ uint32_t g_armplayWatchPanes[160];
 const char* g_armplayWatchWhat[160];
 int g_armplayWatchCount = 0;
 int g_armplayWatchDraws[160];
+extern "C" { extern int32_t g_scissorLeft, g_scissorTop, g_scissorWidth, g_scissorHeight; extern float g_viewportState[6]; extern float g_armplayProjOffsetX; void GXSetScissor(uint32_t left, uint32_t top, uint32_t wd, uint32_t ht); }
 uint32_t g_armplayClipBoxPane = 0, g_armplayClipPanes[48];
 int g_armplayClipCount = 0;
 float g_armplayClipBoxX = 0.0f, g_armplayClipBoxHalf = 0.0f;
@@ -1717,51 +1718,48 @@ static void ArmPlayLoadPaneMtx(CpuContext* ctx, bool textBox) {
             }
         }
     }
-    // (armplayBigRacesClassRacers, user 2026-12-29 phone video: the next number still showed for two frames past the right arrow as it
-    // slid in) the class page's Racers number is drawn only inside its box: the box's frame pane gives where the box is drawn, and a
-    // number pane whose middle is outside it is drawn as nothing (its matrix zeroed)
-    if (g_armplayClipBoxPane != 0) {          // (only while the class page runs: it stamps g_armplayClipStamp every frame; 4000 pane draws without a
-        static uint32_t seenStamp = 0, drawsSince = 0;          // new stamp and the page is gone, its panes' memory may be another's)
-        if (g_armplayClipStamp != seenStamp) { seenStamp = g_armplayClipStamp; drawsSince = 0; }
-        else if (++drawsSince > 4000) { g_armplayClipBoxPane = 0; g_armplayClipCount = 0; g_armplayClipBoxHalf = 0.0f; }
-    }
-    if (g_armplayClipBoxPane != 0) {
-        static float boxY = 0.0f;
-        if (textBox && pane != g_armplayClipBoxPane && g_armplayClipBoxHalf > 0.0f && std::fabs(m[1][3] - boxY) < 30.0f) {
-            static int said2 = 0;          // (for the phone: every text drawn at the row's height, the first 80 off the box's middle)
-            static std::unordered_set<uint64_t> seen2;          // (each pane at each place, to 10 units, once)
-            const uint64_t key2 = (static_cast<uint64_t>(pane) << 20) ^ static_cast<uint64_t>(static_cast<int64_t>(m[0][3] / 10.0f) & 0xFFFFF);
-            if (said2 < 80 && std::fabs(m[0][3] - g_armplayClipBoxX) > 2.0f && seen2.insert(key2).second) {
-                ++said2;
-                const uint32_t parent = Memory::Read32(pane + 0x0Cu), grand = parent ? Memory::Read32(parent + 0x0Cu) : 0;
-                char nm[17] = {0}, pn[17] = {0}, gn[17] = {0};
-                for (int j = 0; j < 16; ++j) {
-                    nm[j] = static_cast<char>(Memory::Read8(pane + 0xBCu + j));
-                    if (parent) pn[j] = static_cast<char>(Memory::Read8(parent + 0xBCu + j));
-                    if (grand) gn[j] = static_cast<char>(Memory::Read8(grand + 0xBCu + j));
-                }
-                std::fprintf(stderr, "[class-text] %s/%s/%s %08X at %.1f,%.1f, box %.1f,%.1f\n", gn, pn, nm, pane, m[0][3], m[1][3], g_armplayClipBoxX, boxY);
-            }
+    // (armplayBigRacesClassRacers, user 2026-12-30 phone videos: the next number showed past the right arrow as it slid in; held or
+    // shortened slides didn't feel like switching) the class page's Racers numbers slide as the game has them, but are drawn only
+    // inside their box, cut at its edges like a window: while a number's pane is drawn the GX scissor is the box (the value's
+    // "black_base", drawn before them) on top of the game's own, and the game's scissor is put back at the next other pane
+    {
+        static bool cut = false;
+        static int32_t boxL = 0, boxT = 0, boxR = 0, boxB = 0;
+        static bool boxOk = false;
+        if (g_armplayClipBoxPane != 0) {          // (only while the class page runs: it stamps g_armplayClipStamp every frame; 4000 pane draws without a
+            static uint32_t seenStamp = 0, drawsSince = 0;          // new stamp and the page is gone, its panes' memory may be another's)
+            if (g_armplayClipStamp != seenStamp) { seenStamp = g_armplayClipStamp; drawsSince = 0; }
+            else if (++drawsSince > 4000) { g_armplayClipBoxPane = 0; g_armplayClipCount = 0; g_armplayClipBoxHalf = 0.0f; boxOk = false; }
         }
-        if (pane == g_armplayClipBoxPane) {
-            boxY = m[1][3];
-            g_armplayClipBoxX = m[0][3];
-            g_armplayClipBoxHalf = 0.5f * std::fabs(m[0][0]) * std::fabs(Memory::ReadFloat32(pane + 0x4Cu));
-        } else if (g_armplayClipBoxHalf > 0.0f) {
-            for (int i = 0; i < g_armplayClipCount; ++i) {
-                if (g_armplayClipPanes[i] != pane) continue;
-                const bool out = std::fabs(m[0][3] - g_armplayClipBoxX) > g_armplayClipBoxHalf;
-                static int said = 0;          // (for the phone: where the numbers' panes are drawn against the box, the first 60 times one is off its middle)
-                if (said < 60 && std::fabs(m[0][3] - g_armplayClipBoxX) > 2.0f) {
-                    ++said;
-                    char nm[17] = {0};
-                    for (int j = 0; j < 16; ++j) nm[j] = static_cast<char>(Memory::Read8(pane + 0xBCu + j));
-                    std::fprintf(stderr, "[class-clip] %s %08X at %.1f, box %.1f half %.1f text %d -> %s\n", nm, pane, m[0][3], g_armplayClipBoxX, g_armplayClipBoxHalf,
-                                 textBox ? 1 : 0, out ? "not drawn" : "drawn");
-                }
-                if (out) for (int r = 0; r < 3; ++r) for (int c = 0; c < 4; ++c) m[r][c] = 0.0f;
-                break;
+        bool number = false;
+        if (g_armplayClipBoxPane != 0) {
+            if (pane == g_armplayClipBoxPane && g_armplayProjScaleX > 1e-6f && g_armplayProjScaleY > 1e-6f && g_viewportState[2] > 1.0f) {
+                // the box in EFB pixels: layout units -> the projection (centred, 2D) -> the viewport
+                const float hw = 0.5f * std::fabs(m[0][0]) * std::fabs(Memory::ReadFloat32(pane + 0x4Cu));
+                const float hh = 0.5f * std::fabs(m[1][1]) * std::fabs(Memory::ReadFloat32(pane + 0x50u));
+                const auto ex = [&](float x) { return g_viewportState[0] + (x * g_armplayProjScaleX + g_armplayProjOffsetX + 1.0f) * 0.5f * g_viewportState[2]; };
+                const auto ey = [&](float y) { return g_viewportState[1] + (1.0f - y * g_armplayProjScaleY) * 0.5f * g_viewportState[3]; };
+                boxL = static_cast<int32_t>(std::floor(ex(m[0][3] - hw))); boxR = static_cast<int32_t>(std::ceil(ex(m[0][3] + hw)));
+                boxT = static_cast<int32_t>(std::floor(std::min(ey(m[1][3] + hh), ey(m[1][3] - hh)))); boxB = static_cast<int32_t>(std::ceil(std::max(ey(m[1][3] + hh), ey(m[1][3] - hh))));
+                boxOk = boxR > boxL && boxB > boxT;
+                g_armplayClipBoxX = m[0][3]; g_armplayClipBoxHalf = hw;
+                static int said = 0;
+                if (said < 3) { ++said; std::fprintf(stderr, "[class-clip] box at %.1f half %.1f: EFB %d..%d x %d..%d (viewport %.0f %.0f %.0f %.0f, game scissor %d %d %d %d)\n", m[0][3], hw, boxL, boxR, boxT, boxB,
+                                                       g_viewportState[0], g_viewportState[1], g_viewportState[2], g_viewportState[3], g_scissorLeft, g_scissorTop, g_scissorWidth, g_scissorHeight); }
             }
+            if (boxOk) for (int i = 0; i < g_armplayClipCount; ++i) if (g_armplayClipPanes[i] == pane) { number = true; break; }
+        }
+        if (number) {
+            const int32_t l = std::max(boxL, g_scissorLeft), t = std::max(boxT, g_scissorTop);
+            const int32_t r = std::min(boxR, g_scissorLeft + g_scissorWidth), b = std::min(boxB, g_scissorTop + g_scissorHeight);
+            GXSetScissor(static_cast<uint32_t>(l), static_cast<uint32_t>(t), static_cast<uint32_t>(std::max(1, r - l)), static_cast<uint32_t>(std::max(1, b - t)));
+            cut = true;
+            static int said = 0;
+            if (said < 6) { ++said; char nm[17] = {0}; for (int j = 0; j < 16; ++j) nm[j] = static_cast<char>(Memory::Read8(pane + 0xBCu + j));
+                            std::fprintf(stderr, "[class-clip] number pane %s at %.1f drawn cut to the box\n", nm, m[0][3]); }
+        } else if (cut) {
+            GXSetScissor(static_cast<uint32_t>(g_scissorLeft), static_cast<uint32_t>(g_scissorTop), static_cast<uint32_t>(g_scissorWidth), static_cast<uint32_t>(g_scissorHeight));
+            cut = false;
         }
     }
     const uint32_t callerSp = ctx->gpr[1];

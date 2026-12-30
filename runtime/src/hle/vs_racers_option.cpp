@@ -230,7 +230,7 @@ int ClassNumIndex(uint32_t control) { for (size_t i = 0; i < gClassNums.size(); 
 // frame is drawn (phone video: the held number lagged behind by a frame's move), so the pane's next place is guessed from its last
 // move.
 float ClassSlideScale() {
-    static const float f = [] { const char* v = std::getenv("ARMPLAY_CLASS_SLIDE_SCALE"); return v ? float(std::atof(v)) : 0.22f; }();
+    static const float f = [] { const char* v = std::getenv("ARMPLAY_CLASS_SLIDE_SCALE"); return v ? float(std::atof(v)) : 1.0f; }();   // (1: the game's own slide, cut at the box's edges, dynamic_aspect.cpp; 0.22 felt wrong, user 2026-12-30)
     return f;
 }
 void ClassNumHold(int i, bool predict) {
@@ -780,7 +780,7 @@ extern "C" void GpClassSelect_CreateControl_8083f7b0(CpuContext* ctx) {
             g_armplayClipBoxPane = 0; g_armplayClipCount = 0; g_armplayClipBoxHalf = 0.0f;
             const uint32_t value = gClassRow.text;
             ForEachPane(Memory::Read32(value + 0xA8 + 0x14), 0, [&](uint32_t pane, int) {
-                if (g_armplayClipBoxPane == 0 && PaneName(pane) == "fuchi_black") g_armplayClipBoxPane = pane;
+                if (g_armplayClipBoxPane == 0 && PaneName(pane) == "black_base") g_armplayClipBoxPane = pane;   // (the box itself: its frame, fuchi_black, isn't drawn through the pane hook)
             });
             const uint32_t nch = Memory::Read32(value + 0x68), nn = Memory::Read32(value + 0x78);
             for (uint32_t j = 0; nch != 0 && j < nn && j < 4; ++j) {
