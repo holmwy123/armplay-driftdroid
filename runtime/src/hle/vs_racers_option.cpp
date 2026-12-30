@@ -877,6 +877,42 @@ extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
                             gClassNums[i].textNull ? Memory::ReadFloat32(gClassNums[i].textNull + 0x2C) : 0.0f, kids.c_str());
                 }
                 RT_LOGF("vs-racers", "class row value: %zu number controls, shown %d, rest %.1f\n", gClassNums.size(), gClassShown, gClassRest);
+                {   // (user 2026-12-30: the numbers should come in from the box's edge; nothing past it. Cutting the text at the box couldn't be
+                    // done: the text isn't drawn through any function hooked here, PC) The slide's own animation is shortened: its keyframes
+                    // (the layout animation's hermite keys: frame, value, slope) at +-238.9, where a number is parked off the box, become
+                    // +-ARMPLAY_CLASS_SLIDE_TO (64: the text's edge at the box's edge), so the game slides it in from the box's edge itself,
+                    // with its own timing and fade. Every such key in memory (the VS page's rows share the animation: their slide is shorter too)
+                    static const float slideTo = [] { const char* v = std::getenv("ARMPLAY_CLASS_SLIDE_TO"); return v ? float(std::atof(v)) : 64.0f; }();
+                    if (slideTo > 0.0f) {
+                        int found = 0, patched = 0;
+                        const auto scan = [&](uint32_t base, size_t len) {
+                            uint8_t* mem = Memory::GetPointer(base, len);
+                            if (mem == nullptr) return;
+                            const auto rdf = [&](size_t o) { uint32_t v = (uint32_t(mem[o]) << 24) | (uint32_t(mem[o + 1]) << 16) | (uint32_t(mem[o + 2]) << 8) | mem[o + 3]; float f; std::memcpy(&f, &v, 4); return f; };
+                            for (size_t o = 4; o + 8 <= len; o += 4) {
+                                if (mem[o] != 0x43 && mem[o] != 0xC3) continue;          // (238.9: 436EE666, -238.9: C36EE666)
+                                const float v = rdf(o);
+                                if (std::fabs(std::fabs(v) - 238.9f) > 0.05f) continue;
+                                const float frame = rdf(o - 4), slope = rdf(o + 4);
+                                if (!(frame >= 0.0f && frame <= 240.0f && std::fabs(frame - std::round(frame)) < 0.01f) || !std::isfinite(slope) || std::fabs(slope) > 1000.0f) continue;
+                                ++found;
+                                if (found <= 12) RT_LOGF("vs-racers", "class row value: slide key at %08X: frame %.0f value %.1f slope %.2f\n", uint32_t(base + o), frame, v, slope);
+                                const float nv = v < 0.0f ? -slideTo : slideTo;
+                                uint32_t bits; std::memcpy(&bits, &nv, 4);
+                                mem[o] = uint8_t(bits >> 24); mem[o + 1] = uint8_t(bits >> 16); mem[o + 2] = uint8_t(bits >> 8); mem[o + 3] = uint8_t(bits);
+                                const float ns = slope * (slideTo / 238.9f);
+                                std::memcpy(&bits, &ns, 4);
+                                mem[o + 4] = uint8_t(bits >> 24); mem[o + 5] = uint8_t(bits >> 16); mem[o + 6] = uint8_t(bits >> 8); mem[o + 7] = uint8_t(bits);
+                                ++patched;
+                            }
+                        };
+                        scan(0x80000000u, 24u * 1024u * 1024u);
+                        scan(0x90000000u, 64u * 1024u * 1024u);
+                        RT_LOGF("vs-racers", "class row value: the number slide's keys: %d found, %d now at +-%.0f\n", found, patched, slideTo);
+                        // the parked numbers (already at 238.9 from before): put where the shortened slide leaves them
+                        for (ClassNum& h : gClassNums) if (h.textNull != 0) { const float x = Memory::ReadFloat32(h.textNull + 0x2C); if (std::fabs(std::fabs(x) - 238.9f) < 0.05f) Memory::WriteFloat32(h.textNull + 0x2C, x < 0 ? -slideTo : slideTo); }
+                    }
+                }
                 {   // (diagnostics 2026-12-30: the number's text isn't drawn through TextBox_LoadMtx 8007C6B0: which function is its LoadMtx?
                     // the slot where a picture's vtable has Pane_LoadMtx, and the text pane's entry there)
                     uint32_t pic = 0;
