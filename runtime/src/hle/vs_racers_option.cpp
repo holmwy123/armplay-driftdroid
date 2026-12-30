@@ -797,7 +797,7 @@ extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
         // own positions: while one is away from where it rests it isn't drawn, so the number changes in place. ARMPLAY_CLASS_SLIDE=1:
         // the game's slide
         static const bool slide = [] { const char* v = std::getenv("ARMPLAY_CLASS_SLIDE"); return v && v[0] == '1'; }();
-        struct Held { uint32_t control; float x0; bool hidden; std::vector<std::pair<uint32_t, float>> panes; };
+        struct Held { uint32_t control; float x0; bool hidden; std::vector<std::pair<uint32_t, float>> panes; int still = 0; };
         static uint32_t heldFor = 0;
         static std::vector<Held> held;
         if (!slide) {
@@ -807,7 +807,7 @@ extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
                 for (uint32_t i = 0; children != 0 && i < n && i < 8; ++i) {
                     const uint32_t c = Memory::Read32(children + i * 4);
                     if (c != 0) {
-                        held.push_back({c, Memory::ReadFloat32(c + 4), false, {}});
+                        held.push_back({c, Memory::ReadFloat32(c + 4), false, {}, 0});
                         ForEachPane(Memory::Read32(c + 0xA8 + 0x14), 0, [&](uint32_t pane, int) { held.back().panes.emplace_back(pane, Memory::ReadFloat32(pane + 0x2C)); });
                     }
                     if (c != 0) RT_LOGF("vs-racers", "class row value: number control %u at %.1f\n", i, Memory::ReadFloat32(c + 4));
@@ -825,9 +825,18 @@ extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
                 // the numbers the same one)
                 const float valueSlide = Memory::ReadFloat32(gClassRow.text + 4 + 0x30);
                 bool away = std::fabs(Memory::ReadFloat32(h.control + 4)) > 1.0f || std::fabs(Memory::ReadFloat32(h.control + 4 + 0x30) - valueSlide) > 1.0f;
+                (void)valueSlide;
                 // (2026-12-29 phone log: neither record moved, and the numbers' panes aren't drawn through the pane matrix hook: the slide
-                // is the numbers' own pane animation. Any of its panes off where it was when the row was built: away)
-                for (const auto& [pane, x0] : h.panes) if (std::fabs(Memory::ReadFloat32(pane + 0x2C) - x0) > 1.0f) { away = true; break; }
+                // is the numbers' own pane animation. A number whose panes moved since the last frame is sliding: not drawn until it has
+                // stood still for 2 frames. Where they rest can't be told apart: both numbers' panes start off it on the PC)
+                bool moved = false;
+                for (auto& [pane, lastX] : h.panes) {
+                    const float x = Memory::ReadFloat32(pane + 0x2C);
+                    if (std::fabs(x - lastX) > 0.25f) moved = true;
+                    lastX = x;
+                }
+                h.still = moved ? 0 : std::min(h.still + 1, 1000);
+                away = away || h.still < 2;
                 const uint8_t flag = Memory::Read8(root + 0xBB);
                 {   // (log: each number's away/back, the first 40)
                     static int flips = 0; static std::vector<std::pair<uint32_t, bool>> last;
