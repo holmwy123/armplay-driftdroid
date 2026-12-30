@@ -1726,13 +1726,16 @@ static void ArmPlayLoadPaneMtx(CpuContext* ctx, bool textBox) {
         static bool cut = false;
         static int32_t boxL = 0, boxT = 0, boxR = 0, boxB = 0;
         static bool boxOk = false;
-        if (g_armplayClipBoxPane != 0) {          // (only while the class page runs: it stamps g_armplayClipStamp every frame; 4000 pane draws without a
-            static uint32_t seenStamp = 0, drawsSince = 0;          // new stamp and the page is gone, its panes' memory may be another's)
-            if (g_armplayClipStamp != seenStamp) { seenStamp = g_armplayClipStamp; drawsSince = 0; }
-            else if (++drawsSince > 4000) { g_armplayClipBoxPane = 0; g_armplayClipCount = 0; g_armplayClipBoxHalf = 0.0f; boxOk = false; }
-        }
+        // (only while the class page runs: it stamps g_armplayClipStamp every frame. 4000 pane draws without a new stamp: it isn't on
+        // screen (its panes' memory may be another's by then). Not forgotten: the page is built well before it's shown, and clearing it
+        // then meant it was never cut, PC 2026-12-30)
+        static uint32_t seenStamp = 0, drawsSince = 0;
+        if (g_armplayClipStamp != seenStamp) { seenStamp = g_armplayClipStamp; drawsSince = 0; }
+        else if (drawsSince < 100000) ++drawsSince;
+        const bool active = g_armplayClipBoxPane != 0 && drawsSince <= 4000 && seenStamp != 0;
+        if (!active) boxOk = false;
         bool number = false;
-        if (g_armplayClipBoxPane != 0) {
+        if (active) {
             if (pane == g_armplayClipBoxPane && g_armplayProjScaleX > 1e-6f && g_armplayProjScaleY > 1e-6f && g_viewportState[2] > 1.0f) {
                 // the box in EFB pixels: layout units -> the projection (centred, 2D) -> the viewport
                 const float hw = 0.5f * std::fabs(m[0][0]) * std::fabs(Memory::ReadFloat32(pane + 0x4Cu));
