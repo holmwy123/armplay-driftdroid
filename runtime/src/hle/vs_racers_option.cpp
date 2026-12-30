@@ -885,31 +885,42 @@ extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
                     static const float slideTo = [] { const char* v = std::getenv("ARMPLAY_CLASS_SLIDE_TO"); return v ? float(std::atof(v)) : 64.0f; }();
                     if (slideTo > 0.0f) {
                         int found = 0, patched = 0;
-                        const auto scan = [&](uint32_t base, size_t len) {
+                        // (2026-12-30 PC: matching 240 everywhere changed 74 keys, most of them other menus' animations. Now only near the
+                        // slide's own 238.9 keys: the same animation file, within 4 KB of them)
+                        uint32_t nearLo = ~0u, nearHi = 0;
+                        const auto scan = [&](uint32_t base, size_t len, bool patch240) {
                             uint8_t* mem = Memory::GetPointer(base, len);
                             if (mem == nullptr) return;
                             const auto rdf = [&](size_t o) { uint32_t v = (uint32_t(mem[o]) << 24) | (uint32_t(mem[o + 1]) << 16) | (uint32_t(mem[o + 2]) << 8) | mem[o + 3]; float f; std::memcpy(&f, &v, 4); return f; };
                             for (size_t o = 4; o + 8 <= len; o += 4) {
                                 if (mem[o] != 0x43 && mem[o] != 0xC3) continue;          // (238.9: 436EE666, -238.9: C36EE666, -240: C3700000)
                                 const float v = rdf(o);
-                                // (238.9: the slide in from the right and out to it; 240: out to the left and, played back, in from it, PC log 2026-12-30;
+                                const uint32_t at = uint32_t(base + o);
+                                const bool is2389 = std::fabs(std::fabs(v) - 238.9f) <= 0.05f;
+                                // (238.9: the slide in from the right and out to it; 240: out to the left and, played back, in from it, PC log;
                                 // with only the right one shortened the old number went out to the left at full length, user: "from the right looks bad")
-                                if (std::fabs(std::fabs(v) - 238.9f) > 0.05f && std::fabs(std::fabs(v) - 240.0f) > 0.05f) continue;
+                                const bool is240 = patch240 && std::fabs(std::fabs(v) - 240.0f) <= 0.05f && at + 0x1000u >= nearLo && at <= nearHi + 0x1000u;
+                                if (!is2389 && !is240) continue;
                                 const float frame = rdf(o - 4), slope = rdf(o + 4);
                                 if (!(frame >= 0.0f && frame <= 240.0f && std::fabs(frame - std::round(frame)) < 0.01f) || !std::isfinite(slope) || std::fabs(slope) > 1000.0f) continue;
+                                if (!patch240) { nearLo = std::min(nearLo, at); nearHi = std::max(nearHi, at); continue; }
                                 ++found;
-                                if (found <= 12) RT_LOGF("vs-racers", "class row value: slide key at %08X: frame %.0f value %.1f slope %.2f\n", uint32_t(base + o), frame, v, slope);
+                                if (found <= 12) RT_LOGF("vs-racers", "class row value: slide key at %08X: frame %.0f value %.1f slope %.2f\n", at, frame, v, slope);
                                 const float nv = v < 0.0f ? -slideTo : slideTo;
                                 uint32_t bits; std::memcpy(&bits, &nv, 4);
                                 mem[o] = uint8_t(bits >> 24); mem[o + 1] = uint8_t(bits >> 16); mem[o + 2] = uint8_t(bits >> 8); mem[o + 3] = uint8_t(bits);
-                                const float ns = slope * (slideTo / 238.9f);
+                                const float ns = slope * (slideTo / std::fabs(v));
                                 std::memcpy(&bits, &ns, 4);
                                 mem[o + 4] = uint8_t(bits >> 24); mem[o + 5] = uint8_t(bits >> 16); mem[o + 6] = uint8_t(bits >> 8); mem[o + 7] = uint8_t(bits);
                                 ++patched;
                             }
                         };
-                        scan(0x80000000u, 24u * 1024u * 1024u);
-                        scan(0x90000000u, 64u * 1024u * 1024u);
+                        scan(0x80000000u, 24u * 1024u * 1024u, false);          // first where the slide's own keys are,
+                        scan(0x90000000u, 64u * 1024u * 1024u, false);
+                        if (nearHi != 0) {                                        // then its keys there (238.9 and 240)
+                            const uint32_t lo = (nearLo > 0x1000u ? nearLo - 0x1000u : 0u) & ~3u, hi = nearHi + 0x1000u;
+                            scan(lo, hi - lo, true);
+                        }
                         RT_LOGF("vs-racers", "class row value: the number slide's keys: %d found, %d now at +-%.0f\n", found, patched, slideTo);
                         // the parked numbers (already at 238.9 from before): put where the shortened slide leaves them
                         for (ClassNum& h : gClassNums) if (h.textNull != 0) { const float x = Memory::ReadFloat32(h.textNull + 0x2C); if (std::fabs(std::fabs(x) - 238.9f) < 0.05f || std::fabs(std::fabs(x) - 240.0f) < 0.05f) Memory::WriteFloat32(h.textNull + 0x2C, x < 0 ? -slideTo : slideTo); }
