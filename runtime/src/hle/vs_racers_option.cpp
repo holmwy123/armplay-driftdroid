@@ -219,7 +219,7 @@ uint32_t BuildRow(CpuContext* ctx, uint32_t page, const RacersPage& kind, bool h
 // its text pane against the slide pane ("text_null", which the game's animation moves; its child panes the animation doesn't
 // touch), and the other number is blank. The switch is made in the game's own handler (SetRowValue), before that frame is drawn:
 // the new number becomes the shown one (held in place) and the old one is blanked.
-struct ClassNum { uint32_t control = 0, textNull = 0; std::vector<std::pair<uint32_t, float>> kids; bool blank = false; bool seen = false; float prevX = 0.0f; bool hasPrev = false; };   // kids: text_null's child panes, their own x; seen: the game's handler wrote its text (SetMessage on it is safe)
+struct ClassNum { uint32_t control = 0, textNull = 0; std::vector<std::pair<uint32_t, float>> kids; bool blank = false; bool seen = false; float prevX = 0.0f; bool hasPrev = false; std::vector<std::pair<uint32_t, uint8_t>> alpha; };   // alpha: every pane of the number, its own alpha   // kids: text_null's child panes, their own x; seen: the game's handler wrote its text (SetMessage on it is safe)
 std::vector<ClassNum> gClassNums;
 int gClassShown = -1;
 float gClassRest = 0.0f;
@@ -862,6 +862,7 @@ extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
                     ClassNum m; m.control = c;
                     ForEachPane(Memory::Read32(c + 0xA8 + 0x14), 0, [&](uint32_t pane, int) { if (m.textNull == 0 && PaneName(pane) == "text_null") m.textNull = pane; });
                     if (m.textNull != 0) ForEachPane(m.textNull, 0, [&](uint32_t pane, int depth) { if (depth == 1) m.kids.emplace_back(pane, Memory::ReadFloat32(pane + 0x2C)); });
+                    ForEachPane(Memory::Read32(c + 0xA8 + 0x14), 0, [&](uint32_t pane, int) { m.alpha.emplace_back(pane, Memory::Read8(pane + 0xB8)); });
                     gClassNums.push_back(m);
                 }
                 float best = 1e9f;
@@ -942,6 +943,23 @@ extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
             }
             // each frame: the shown one held where it rests, the others on their own place and blank
             for (size_t i = 0; i < gClassNums.size(); ++i) ClassNumHold(int(i), true);
+            // (user 2026-12-30, phone: with the short slide both numbers sat side by side in the box mid-change, "looks bad" both ways)
+            // Each number fades with its distance from the middle: whole at the middle, gone ARMPLAY_CLASS_FADE (40) units out, so the
+            // old one fades away as it slides out and the new one fades in as it slides in from the box's edge; one number seen at a time
+            {
+                static const float fade = [] { const char* v = std::getenv("ARMPLAY_CLASS_FADE"); return v ? float(std::atof(v)) : 40.0f; }();
+                for (ClassNum& h : gClassNums) {
+                    if (h.textNull == 0 || fade <= 0.0f) continue;
+                    const float d = std::fabs(Memory::ReadFloat32(h.textNull + 0x2C) - gClassRest);
+                    const float k = std::max(0.0f, std::min(1.0f, 1.0f - d / fade));
+                    for (const auto& [pane, a0] : h.alpha) {
+                        if (!Memory::IsObjectRam(pane)) continue;
+                        const uint8_t a = uint8_t(std::lround(float(a0) * k));
+                        Memory::Write8(pane + 0xB8, a);
+                        Memory::Write8(pane + 0xB9, a);          // (the alpha it's drawn with, for this frame)
+                    }
+                }
+            }
             {   // (log: both numbers' slide panes and their alpha while either moves, the first 60 frames)
                 static int said = 0; static float l0 = 0.0f, l1 = 0.0f;
                 if (gClassNums.size() >= 2 && gClassNums[0].textNull && gClassNums[1].textNull) {
