@@ -829,6 +829,12 @@ extern "C" void GpClassSelect_AfterControlUpdate_8083f914(CpuContext* ctx) {
                 // is the numbers' own pane animation. Any of its panes off where it was when the row was built: away)
                 for (const auto& [pane, x0] : h.panes) if (std::fabs(Memory::ReadFloat32(pane + 0x2C) - x0) > 1.0f) { away = true; break; }
                 const uint8_t flag = Memory::Read8(root + 0xBB);
+                {   // (log: each number's away/back, the first 40)
+                    static int flips = 0; static std::vector<std::pair<uint32_t, bool>> last;
+                    bool found = false;
+                    for (auto& [c, a] : last) if (c == h.control) { found = true; if (a != away && flips < 40) { ++flips; RT_LOGF("vs-racers", "class row value: number %08X %s\n", h.control, away ? "away" : "back"); } a = away; }
+                    if (!found) last.emplace_back(h.control, away);
+                }
                 if (away && (flag & 1)) { Memory::Write8(root + 0xBB, flag & ~1); h.hidden = true; }
                 else if (!away && h.hidden) { Memory::Write8(root + 0xBB, flag | 1); h.hidden = false; }
             }
