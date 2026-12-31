@@ -1000,6 +1000,31 @@ static void set_pipeline_worker_priority([[maybe_unused]] bool background) noexc
 #endif
 }
 
+
+// (ArmPlay armplayPrewarmQuietSave, 2026-12-30) Saving the Vulkan pipeline cache (Dawn's idle tasks)
+// holds the device for a long moment: on a Pixel 8 Pro (Tensor G3) each save during a 75-racer race
+// was a 0.85-1.5 s frozen frame, four of them (the staged saves every 1000 replayed recipes and the one
+// when the replay drained). Once the game is on screen, save only when the replay really compiled
+// something new (Dawn blob-cache misses since the last save); a replay served from the cache has
+// nothing new to keep. Boot-time saves and the save when the app goes to the background are unchanged.
+static uint64_t g_missesAtLastSave = 0;
+static void serialize_pipeline_caches_if_new() {
+  const auto stats = webgpu::blob_cache_stats();
+  const uint64_t misses = stats.lookups - stats.hits;
+#if defined(__ANDROID__)
+  constexpr uint64_t MinNewCompiles = 32;
+  if (g_presentationStarted.load(std::memory_order_acquire) && misses - g_missesAtLastSave < MinNewCompiles) {
+    static std::atomic_uint32_t skipped{0};
+    if (skipped.fetch_add(1, std::memory_order_relaxed) < 4) {
+      Log.info("Pipeline cache save skipped mid-play: {} new compiles since the last save", misses - g_missesAtLastSave);
+    }
+    return;
+  }
+#endif
+  g_missesAtLastSave = misses;
+  webgpu::serialize_pipeline_caches();
+}
+
 static void note_pipeline_queue_drained() {
   if (!g_prewarmActive.exchange(false, std::memory_order_acq_rel)) {
     return;
@@ -1007,7 +1032,7 @@ static void note_pipeline_queue_drained() {
   // Persist the monolithic Vulkan pipeline cache once after boot prewarm only; doing it on
   // every drained burst stalls the device lock mid-race. Later first-use compiles are
   // covered by the shutdown serialize.
-  webgpu::serialize_pipeline_caches();
+  serialize_pipeline_caches_if_new();
   const auto elapsed =
       std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - g_prewarmStart);
   const auto stats = webgpu::blob_cache_stats();
@@ -1042,7 +1067,7 @@ static void compile_pending_pipeline(PendingPipeline pending) {
     static std::atomic_uint32_t sinceSave{0};
     if (sinceSave.fetch_add(1, std::memory_order_relaxed) + 1 >= 1000) {
       sinceSave.store(0, std::memory_order_relaxed);
-      webgpu::serialize_pipeline_caches();
+      serialize_pipeline_caches_if_new();
     }
 #endif
   }
